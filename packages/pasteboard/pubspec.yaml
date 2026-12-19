@@ -1,6 +1,6 @@
 name: pasteboard
-description: Local Clip8 fork of pasteboard 0.5.0 (desktop file clipboard, Windows EmptyClipboard fix).
-version: 0.5.0+clip8.1
+description: Local VideoCompressor fork of pasteboard 0.5.0 (desktop file clipboard, Windows EmptyClipboard fix).
+version: 0.5.0+videocompressor.1
 publish_to: none
 
 environment:

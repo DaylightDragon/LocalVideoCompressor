@@ -174,6 +174,8 @@ void main() {
       en.browserForwardTooltip,
       en.browserUpTooltip,
       en.browserRefreshTooltip,
+      en.browserCopyPathTooltip,
+      en.browserPathCopied,
       en.browserComputer,
       en.browserDriveLabel('C'),
       en.browserRootLabel,

@@ -14,7 +14,7 @@ namespace hotkey_manager_windows {
 
 namespace {
 
-// Clip8 fork: hotkey_manager passes the physical key's USB HID usage as
+// VideoCompressor fork: hotkey_manager passes the physical key's USB HID usage as
 // "keyCode", but RegisterHotKey expects a Windows virtual-key code. Translate
 // the usages we support in Dart (letters, digits, numpad, F-keys, navigation)
 // to VK codes.
@@ -171,7 +171,7 @@ void HotkeyManagerWindowsPlugin::Register(
   UINT virtual_key = VirtualKeyFromArgs(args);
   if (virtual_key == 0) {
     result->Error("unsupported_key",
-                  "Clip8: this key is not supported for Windows global hotkeys");
+                  "VideoCompressor: this key is not supported for Windows global hotkeys");
     return;
   }
   std::vector<std::string> modifiers;

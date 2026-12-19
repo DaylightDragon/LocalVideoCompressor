@@ -407,9 +407,9 @@ class CompressionService {
     token.throwIfCancelled();
 
     await Directory(outputDir).create(recursive: true);
-    final tempDir = await Directory.systemTemp.createTemp('clip8_pass_');
+    final tempDir = await Directory.systemTemp.createTemp('videocompressor_pass_');
     final nonce = '${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(0x7fffffff)}';
-    final tempOut = p.join(outputDir, '.clip8_tmp_$nonce.mp4');
+    final tempOut = p.join(outputDir, '.videocompressor_tmp_$nonce.mp4');
 
     final totalWatch = Stopwatch()..start();
     var scale = 1.0;

@@ -470,7 +470,7 @@ void PasteboardPlugin::HandleMethodCall(
       return;
     }
 
-    // Clip8 fork: the original plugin did not empty the clipboard before
+    // VideoCompressor fork: the original plugin did not empty the clipboard before
     // SetClipboardData, which makes the call fail if any data is already there.
     if (!EmptyClipboard()) {
       result->Error("0", "failed to empty clipboard");

@@ -32,7 +32,7 @@ if ($hasNonAscii) {
     Write-Host "Non-ASCII project path detected; staging to $stage"
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    robocopy $root $stage /E /XD build .dart_tool dist .idea ephemeral /XF build_windows.log build_full.log clip8.iml | Out-Null
+    robocopy $root $stage /E /XD build .dart_tool dist .idea ephemeral /XF build_windows.log build_full.log *.iml | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     $buildRoot = $stage
 }

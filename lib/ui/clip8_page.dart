@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart' show HotKeyModifier;
@@ -88,6 +89,47 @@ class _VideoCompressorPageState extends State<Clip8Page> {
         unawaited(c.refreshFiles(selectNewest: true));
       }
     }
+  }
+
+  /// Mouse side buttons (Back/Forward) navigate the file browser history.
+  void _handleMouseNavButton(PointerDownEvent event) {
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (c.phase != AppPhase.idle) return;
+    final browser = _browserKey.currentState;
+    if (browser == null) return;
+    if ((event.buttons & kBackMouseButton) != 0) {
+      unawaited(browser.goBack());
+    } else if ((event.buttons & kForwardMouseButton) != 0) {
+      unawaited(browser.goForward());
+    }
+  }
+
+  void _handleBrowserBack() {
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (c.phase != AppPhase.idle) return;
+    final browser = _browserKey.currentState;
+    if (browser != null) unawaited(browser.goBack());
+  }
+
+  void _handleBrowserForward() {
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (c.phase != AppPhase.idle) return;
+    final browser = _browserKey.currentState;
+    if (browser != null) unawaited(browser.goForward());
+  }
+
+  void _handleBrowserRefresh() {
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (c.phase != AppPhase.idle) return;
+    final browser = _browserKey.currentState;
+    if (browser != null && !browser.isLoading) unawaited(browser.reload());
+  }
+
+  void _handleBrowserHome() {
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (c.phase != AppPhase.idle) return;
+    final browser = _browserKey.currentState;
+    if (browser != null) unawaited(browser.goHome());
   }
 
   Future<void> _pickFile() async {
@@ -270,17 +312,24 @@ class _VideoCompressorPageState extends State<Clip8Page> {
         if (_draggingFiles) setState(() => _draggingFiles = false);
         unawaited(_handleDroppedItems(details.files));
       },
-      child: CallbackShortcuts(
-        bindings: <ShortcutActivator, VoidCallback>{
-          const SingleActivator(LogicalKeyboardKey.enter): _handleEnter,
-          const SingleActivator(LogicalKeyboardKey.numpadEnter): _handleEnter,
-          const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
-          const SingleActivator(LogicalKeyboardKey.f5): _handleRefresh,
-          const SingleActivator(LogicalKeyboardKey.keyO, control: true): () => unawaited(_pickFile()),
-        },
-        child: Focus(
-          focusNode: _rootFocus,
-          child: Scaffold(
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _handleMouseNavButton,
+        child: CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.enter): _handleEnter,
+            const SingleActivator(LogicalKeyboardKey.numpadEnter): _handleEnter,
+            const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
+            const SingleActivator(LogicalKeyboardKey.f5): _handleRefresh,
+            const SingleActivator(LogicalKeyboardKey.browserBack): _handleBrowserBack,
+            const SingleActivator(LogicalKeyboardKey.browserForward): _handleBrowserForward,
+            const SingleActivator(LogicalKeyboardKey.browserRefresh): _handleBrowserRefresh,
+            const SingleActivator(LogicalKeyboardKey.browserHome): _handleBrowserHome,
+            const SingleActivator(LogicalKeyboardKey.keyO, control: true): () => unawaited(_pickFile()),
+          },
+          child: Focus(
+            focusNode: _rootFocus,
+            child: Scaffold(
             backgroundColor: ClipColors.bgTop,
             body: AnimatedBuilder(
               animation: c,
@@ -395,6 +444,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

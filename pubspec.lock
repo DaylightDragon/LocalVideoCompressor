@@ -235,7 +235,7 @@ packages:
       path: "packages/hotkey_manager_windows"
       relative: true
     source: path
-    version: "0.2.0+clip8.1"
+    version: "0.2.0+videocompressor.1"
   http:
     dependency: transitive
     description:
@@ -338,7 +338,7 @@ packages:
       path: "packages/pasteboard"
       relative: true
     source: path
-    version: "0.5.0+clip8.1"
+    version: "0.5.0+videocompressor.1"
   path:
     dependency: "direct main"
     description:

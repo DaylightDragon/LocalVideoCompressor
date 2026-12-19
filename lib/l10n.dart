@@ -268,6 +268,9 @@ class AppStrings {
   String get browserUpTooltip =>
       _t('На уровень выше (Backspace / Alt+←)', 'Up one level (Backspace / Alt+←)');
   String get browserRefreshTooltip => _t('Обновить папку (F5)', 'Refresh folder (F5)');
+  String get browserCopyPathTooltip => _t('Копировать путь', 'Copy path');
+  String get browserPathCopied =>
+      _t('Путь скопирован в буфер обмена', 'Path copied to clipboard');
 
   String get browserComputer => _t('Компьютер', 'Computer');
   String browserDriveLabel(String letter) => _t('Диск $letter', 'Drive $letter');

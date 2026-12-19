@@ -1,6 +1,6 @@
 name: hotkey_manager_windows
-description: Local Clip8 fork of hotkey_manager_windows 0.2.0 with correct HID-usage to Windows virtual-key mapping and error reporting.
-version: 0.2.0+clip8.1
+description: Local VideoCompressor fork of hotkey_manager_windows 0.2.0 with correct HID-usage to Windows virtual-key mapping and error reporting.
+version: 0.2.0+videocompressor.1
 publish_to: none
 
 environment:

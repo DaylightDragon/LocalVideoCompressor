@@ -147,6 +147,30 @@ class FileBrowserState extends State<FileBrowser> {
 
   Future<void> navigateTo(String directory) => _navigateToDirectory(directory);
 
+  bool get canGoBack => _canGoBack;
+  bool get canGoForward => _canGoForward;
+  bool get isLoading => _loading;
+
+  /// Navigates browser history (used by mouse side buttons and the physical
+  /// browser Back/Forward keys). No-op while the browser is blocked or busy.
+  Future<void> goBack() async {
+    if (!widget.enabled || _loading || !_canGoBack) return;
+    await _goBack();
+    _focusNode.requestFocus();
+  }
+
+  Future<void> goForward() async {
+    if (!widget.enabled || _loading || !_canGoForward) return;
+    await _goForward();
+    _focusNode.requestFocus();
+  }
+
+  Future<void> goHome() async {
+    if (!widget.enabled || _loading) return;
+    await _navigateToDirectory(homeFolder());
+    _focusNode.requestFocus();
+  }
+
   Future<void> _addFavoriteFolder() async {
     if (!widget.enabled) return;
     String? picked;
@@ -611,6 +635,24 @@ class FileBrowserState extends State<FileBrowser> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
+    // Physical browser navigation keys found on multimedia keyboards.
+    if (key == LogicalKeyboardKey.browserBack) {
+      if (_canGoBack && !_loading) unawaited(_goBack());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.browserForward) {
+      if (_canGoForward && !_loading) unawaited(_goForward());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.browserRefresh) {
+      if (!_loading) unawaited(reload());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.browserHome) {
+      if (!_loading) unawaited(_navigateToDirectory(homeFolder()));
+      return KeyEventResult.handled;
+    }
+
     if (key == LogicalKeyboardKey.arrowLeft && _isAltPressed()) {
       if (_canGoUp && !_loading) {
         unawaited(_goUp());
@@ -765,7 +807,17 @@ class FileBrowserState extends State<FileBrowser> {
           ),
           const SizedBox(width: 8),
           Expanded(child: _buildBreadcrumb()),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          IconAction(
+            icon: Icons.content_copy_rounded,
+            tooltip: S.browserCopyPathTooltip,
+            size: 28,
+            iconSize: 15,
+            onPressed: widget.enabled && !_loading && _currentDir != null
+                ? () => unawaited(_copyCurrentPath())
+                : null,
+          ),
+          const SizedBox(width: 2),
           IconAction(
             icon: Icons.refresh_rounded,
             tooltip: S.browserRefreshTooltip,
@@ -793,6 +845,24 @@ class FileBrowserState extends State<FileBrowser> {
     );
   }
 
+  Future<void> _copyCurrentPath() async {
+    final path = _currentDir;
+    if (path == null) return;
+    await Clipboard.setData(ClipboardData(text: path));
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(S.browserPathCopied, style: const TextStyle(fontWeight: FontWeight.w600)),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: ClipColors.ink,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
   Widget _buildBreadcrumb() {
     final crumbs = _buildCrumbs();
     return Container(
@@ -803,29 +873,31 @@ class FileBrowserState extends State<FileBrowser> {
         border: Border.all(color: ClipColors.border),
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (var i = 0; i < crumbs.length; i++) ...[
-              if (i > 0)
-                const Icon(Icons.chevron_right_rounded, size: 15, color: ClipColors.faint),
-              _CrumbButton(
-                crumb: crumbs[i],
-                isLast: i == crumbs.length - 1,
-                onTap: widget.enabled
-                    ? () {
-                        final target = crumbs[i].path;
-                        if (i == crumbs.length - 1) {
-                          if (!_loading) unawaited(reload());
-                        } else {
-                          unawaited(_navigateToDirectory(target));
+      child: SelectionArea(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < crumbs.length; i++) ...[
+                if (i > 0)
+                  const Icon(Icons.chevron_right_rounded, size: 15, color: ClipColors.faint),
+                _CrumbButton(
+                  crumb: crumbs[i],
+                  isLast: i == crumbs.length - 1,
+                  onTap: widget.enabled
+                      ? () {
+                          final target = crumbs[i].path;
+                          if (i == crumbs.length - 1) {
+                            if (!_loading) unawaited(reload());
+                          } else {
+                            unawaited(_navigateToDirectory(target));
+                          }
                         }
-                      }
-                    : null,
-              ),
+                      : null,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
