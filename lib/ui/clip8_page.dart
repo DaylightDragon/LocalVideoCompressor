@@ -92,17 +92,18 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   Future<void> _pickFile() async {
     if (!c.canEdit) return;
     try {
-      final sourceExists = Directory(c.config.sourceFolder).existsSync();
+      final browser = _browserKey.currentState;
+      final current = browser?.currentFolder;
+      final initial = current != null && Directory(current).existsSync() ? current : null;
       final file = await openFile(
         acceptedTypeGroups: [
           XTypeGroup(label: 'Видео', extensions: kVideoExtensions.toList()..sort()),
         ],
-        initialDirectory: sourceExists ? c.config.sourceFolder : null,
+        initialDirectory: initial,
         confirmButtonText: 'Выбрать',
       );
       if (file != null) {
         await c.selectFile(file.path);
-        final browser = _browserKey.currentState;
         if (browser != null) {
           await browser.navigateTo(p.dirname(file.path));
         }
@@ -113,16 +114,17 @@ class _VideoCompressorPageState extends State<Clip8Page> {
     _refocus();
   }
 
-  Future<void> _pickFolder() async {
+  Future<void> _pickOutputFolder() async {
     if (!c.canEdit) return;
     try {
-      final sourceExists = Directory(c.config.sourceFolder).existsSync();
+      final current = c.config.outputFolder;
+      final initial = current.isNotEmpty && Directory(current).existsSync() ? current : null;
       final folder = await getDirectoryPath(
-        initialDirectory: sourceExists ? c.config.sourceFolder : null,
-        confirmButtonText: 'Выбрать папку',
+        initialDirectory: initial,
+        confirmButtonText: 'Выбрать папку результатов',
       );
       if (folder != null) {
-        await c.changeSourceFolder(folder);
+        await c.setOutputFolder(folder);
       }
     } catch (error) {
       c.reportExternalError('Не удалось открыть диалог выбора папки: $error');
@@ -322,7 +324,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                                               children: [
                                                 _SettingsBar(
                                                   controller: c,
-                                                  onPickFolder: () => unawaited(_pickFolder()),
+                                                  onPickFolder: () => unawaited(_pickOutputFolder()),
                                                   onPickFile: () => unawaited(_pickFile()),
                                                   onRefocus: _refocus,
                                                   onLimitDialogVisibility: _setCustomLimitDialogOpen,
@@ -608,7 +610,7 @@ class _SettingsBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final editable = c.canEdit;
-    final folder = c.config.sourceFolder;
+    final folder = c.config.outputFolder;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
@@ -617,7 +619,7 @@ class _SettingsBar extends StatelessWidget {
         children: [
           Expanded(
             child: Tooltip(
-              message: '$folder\nНажмите, чтобы выбрать другую исходную папку',
+              message: '$folder\nНажмите, чтобы выбрать папку для готовых файлов',
               waitDuration: const Duration(milliseconds: 500),
               child: Material(
                 color: Colors.transparent,
@@ -635,11 +637,11 @@ class _SettingsBar extends StatelessWidget {
                           width: 28,
                           height: 28,
                           decoration: BoxDecoration(
-                            color: ClipColors.folderSoft,
+                            color: ClipColors.field,
                             borderRadius: BorderRadius.circular(3),
-                            border: Border.all(color: const Color(0xFFE4D8BE)),
+                            border: Border.all(color: ClipColors.border),
                           ),
-                          child: const Icon(Icons.folder_open_rounded, size: 16, color: ClipColors.folder),
+                          child: const Icon(Icons.archive_outlined, size: 16, color: ClipColors.textSecondary),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -647,9 +649,9 @@ class _SettingsBar extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                c.isScanning ? 'ИСХОДНАЯ ПАПКА · ОБНОВЛЯЮ…' : 'ИСХОДНАЯ ПАПКА',
-                                style: const TextStyle(
+                              const Text(
+                                'ПАПКА РЕЗУЛЬТАТОВ',
+                                style: TextStyle(
                                   color: ClipColors.muted,
                                   fontSize: 9.2,
                                   fontWeight: FontWeight.w700,
@@ -687,17 +689,6 @@ class _SettingsBar extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           _CeilingDropdown(controller: c, onRefocus: onRefocus),
-          const SizedBox(width: 6),
-          SecondaryButton(
-            label: 'Папка',
-            icon: Icons.drive_folder_upload_outlined,
-            onPressed: editable ? onPickFolder : null,
-            height: 32,
-            fontSize: 12.2,
-            iconSize: 15,
-            horizontalPadding: 10,
-            tooltip: 'Выбрать исходную папку с видео',
-          ),
           const SizedBox(width: 6),
           SecondaryButton(
             label: 'Файл',
@@ -1324,7 +1315,7 @@ class _ActionPanel extends StatelessWidget {
 
     final String hint;
     if (!hasSelection) {
-      hint = 'Выберите видео в проводнике выше. Самый свежий экспорт из исходной папки выбирается автоматически.';
+      hint = 'Выберите видео в проводнике выше или перетащите файл в окно.';
     } else if (fits) {
       hint = 'Файл уже не больше $targetLabel — сжатие не нужно. Enter скопирует оригинал в буфер для Discord.';
     } else {
@@ -1819,7 +1810,7 @@ class _ActionPanel extends StatelessWidget {
                 c.resetToIdleAndRefresh();
                 onRefocus();
               },
-              tooltip: 'Вернуться к исходной папке и выбрать следующий экспорт',
+              tooltip: 'Вернуться к проводнику и выбрать следующий файл',
             ),
           ],
         ),

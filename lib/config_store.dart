@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'file_activity.dart';
 
 class AppPaths {
   AppPaths._(this.configDir, this.configFile, this.logFile);
@@ -70,19 +71,40 @@ void migrateLegacyConfigFolder(Directory current, Directory legacy) {
     if (newConfig.existsSync() || !oldConfig.existsSync()) return;
     current.createSync(recursive: true);
 
-    // One-time adjustment while moving from Clip8 to VideoCompressor:
-    // the old default was 8 MB, and the mistaken Discord cap used during the
-    // prototype was 50 MB; both become the real unboosted default (20 MB).
-    // Deliberate values (10, 12, 25, 100, custom...) are kept, as is maxHeight.
     var migrated = oldConfig.readAsStringSync();
     try {
       final decoded = jsonDecode(migrated);
       if (decoded is Map) {
         final map = Map<String, dynamic>.from(decoded);
+        var changed = false;
+
+        // Old default limits 8 MB and the mistaken 50 MB become the real
+        // unboosted Discord default (20 MB); deliberate values are kept.
         final target = map['targetMB'];
         final value = target is num ? target.toDouble() : double.tryParse('$target');
         if (value != null && ((value - 8.0).abs() < 0.001 || (value - 50.0).abs() < 0.001)) {
           map['targetMB'] = kDefaultTargetMB;
+          changed = true;
+        }
+
+        // The single sourceFolder of the old version becomes the last opened
+        // folder so the browser starts there; favourites start empty (the user
+        // adds folders explicitly with "+").
+        if (!map.containsKey('favoriteFolders')) {
+          map['favoriteFolders'] = <String>[];
+          changed = true;
+        }
+        if (!map.containsKey('lastOpenedFolder')) {
+          final legacySource = map['sourceFolder'];
+          map['lastOpenedFolder'] =
+              legacySource is String ? legacySource.trim() : '';
+          changed = true;
+        }
+        if (map.containsKey('sourceFolder')) {
+          map.remove('sourceFolder');
+          changed = true;
+        }
+        if (changed) {
           migrated = '${const JsonEncoder.withIndent('  ').convert(map)}\n';
         }
       }
@@ -121,15 +143,14 @@ class ConfigStore {
   final AppPaths paths;
 
   ConfigLoadResult loadOrCreate() {
-    final defaultSource = defaultSourceFolder();
     final defaultOutput = defaultOutputFolder();
 
-    AppConfig defaults() => AppConfig(sourceFolder: defaultSource, outputFolder: defaultOutput);
+    AppConfig defaults() => AppConfig(outputFolder: defaultOutput);
 
     try {
       if (!paths.configFile.existsSync()) {
         final cfg = defaults()..normalize();
-        _ensureFolders(cfg, defaultSource: defaultSource);
+        _ensureFolders(cfg);
         save(cfg);
         return ConfigLoadResult(cfg, true, null);
       }
@@ -139,12 +160,19 @@ class ConfigStore {
       if (decoded is! Map) {
         throw const FormatException('Корень config.json должен быть объектом');
       }
-      final cfg = AppConfig.fromJson(
-        Map<String, dynamic>.from(decoded),
-        defaultSource: defaultSource,
-        defaultOutput: defaultOutput,
-      );
-      _ensureFolders(cfg, defaultSource: defaultSource);
+      final map = Map<String, dynamic>.from(decoded);
+      final cfg = AppConfig.fromJson(map, defaultOutput: defaultOutput);
+      _ensureFolders(cfg);
+      // Persist the new schema immediately when an old config was upgraded in
+      // place (legacy sourceFolder or missing favourites/lastOpenedFolder).
+      final needsRewrite = map.containsKey('sourceFolder') ||
+          !map.containsKey('favoriteFolders') ||
+          !map.containsKey('lastOpenedFolder');
+      if (needsRewrite) {
+        try {
+          save(cfg);
+        } catch (_) {}
+      }
       return ConfigLoadResult(cfg, false, null);
     } catch (error) {
       // Keep the broken file around instead of silently losing user settings.
@@ -157,7 +185,7 @@ class ConfigStore {
       } catch (_) {}
       final cfg = defaults()..normalize();
       try {
-        _ensureFolders(cfg, defaultSource: defaultSource);
+        _ensureFolders(cfg);
         save(cfg);
       } catch (_) {}
       final warning = 'config.json не прочитан — использую настройки по умолчанию.'
@@ -179,33 +207,82 @@ class ConfigStore {
     tmp.renameSync(paths.configFile.path);
   }
 
-  void _ensureFolders(AppConfig cfg, {required String defaultSource}) {
+  void _ensureFolders(AppConfig cfg) {
     if (cfg.outputFolder.trim().isEmpty) cfg.outputFolder = defaultOutputFolder();
     try {
       Directory(cfg.outputFolder).createSync(recursive: true);
     } catch (_) {
       // The controller reports output folder problems when compressing.
     }
-    // Auto-create only our own default inbox; never create paths the user
-    // explicitly configured (for example a disconnected external drive).
-    if (cfg.sourceFolder == defaultSource &&
-        defaultSource.contains('${p.separator}VideoCompressor${p.separator}')) {
-      try {
-        Directory(cfg.sourceFolder).createSync(recursive: true);
-      } catch (_) {}
-    }
+    // No inbox is created and no folder is baked in: on first launch the
+    // browser starts from the fallback chain (Videos → home → root/first
+    // drive) and remembers the last successfully opened folder.
   }
 }
 
-/// Default source folder for a fresh installation: a dedicated, neutral inbox
-/// inside the platform's video folder. No machine-specific paths are baked in;
-/// the user can point the app at any folder later via «Папка» (the choice is
-/// persisted in config.json).
-String defaultSourceFolder() => p.join(_defaultVideosDir(), 'VideoCompressor', 'inbox');
-
-/// Default output folder. It is always separate from the source folder so
-/// originals can never be overwritten.
+/// Default results folder (never mixed with originals).
 String defaultOutputFolder() => p.join(_defaultVideosDir(), 'VideoCompressor', 'outbox');
+
+/// Platform "Videos" folder (XDG Videos on Linux, ~/Movies on macOS).
+/// Also used as the first fallback if the last opened folder is unavailable.
+String defaultVideosFolder() => _defaultVideosDir();
+
+/// User home folder, used as the next fallback after the Videos folder.
+String homeFolder() => _homeDir();
+
+/// Folder the browser should open on startup / hotkey reset:
+/// last opened folder → Videos → home → root (Unix) or first existing drive
+/// (Windows). Only directories that exist are chosen; the final fallback is
+/// always returned even if it could not be probed.
+String resolveInitialFolder(
+  AppConfig config, {
+  String? home,
+  String? videosDir,
+  List<String>? drives,
+}) {
+  bool usable(String? path) {
+    if (path == null || path.trim().isEmpty) return false;
+    try {
+      return Directory(path).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String normalized(String path) {
+    try {
+      return p.normalize(p.absolute(path));
+    } catch (_) {
+      return path;
+    }
+  }
+
+  final last = config.lastOpenedFolder.trim();
+  if (usable(last)) return normalized(last);
+
+  final videos = videosDir ?? _defaultVideosDir();
+  if (usable(videos)) return normalized(videos);
+
+  final homeDir = home ?? _homeDir();
+  if (usable(homeDir)) return normalized(homeDir);
+
+  if (!Platform.isWindows) return '/';
+
+  List<String> available;
+  if (drives != null) {
+    available = drives;
+  } else {
+    try {
+      available = FileActivity.driveRoots();
+    } catch (_) {
+      available = const [];
+    }
+  }
+  for (final drive in available) {
+    if (usable(drive)) return normalized(drive);
+  }
+  return available.isNotEmpty ? normalized(available.first) : 'C:\\';
+}
 
 String _homeDir() {
   final env = Platform.environment;

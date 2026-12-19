@@ -17,22 +17,23 @@ void main() {
     if (await temp.exists()) await temp.delete(recursive: true);
   });
 
-  test('round-trips config JSON and applies defaults', () {
+  test('round-trips config JSON with favourites, last folder and defaults', () {
     final cfg = AppConfig.fromJson(
       {
-        'sourceFolder': r'E:\Capture\Renders',
         'outputFolder': r'C:\Users\Ivan\Videos\Clip8\outbox',
-        'targetMB': 8.0,
+        'favoriteFolders': [r'E:\Capture\Renders', r'D:\Projects'],
+        'lastOpenedFolder': r'D:\Projects',
+        'targetMB': 20.0,
         'hotkey': 'Alt+Numpad7',
         'preset': 'medium',
         'audioKbps': 96,
       },
-      defaultSource: 'inbox',
       defaultOutput: 'outbox',
     );
-    expect(cfg.sourceFolder, r'E:\Capture\Renders');
     expect(cfg.outputFolder, r'C:\Users\Ivan\Videos\Clip8\outbox');
-    expect(cfg.targetMB, 8);
+    expect(cfg.favoriteFolders, [r'E:\Capture\Renders', r'D:\Projects']);
+    expect(cfg.lastOpenedFolder, r'D:\Projects');
+    expect(cfg.targetMB, 20);
     expect(cfg.hotkey, kDefaultHotkey);
     expect(cfg.preset, 'medium');
     expect(cfg.maxListedFiles, 40);
@@ -41,16 +42,18 @@ void main() {
     final encoded = jsonEncode(cfg.toJson());
     final decoded = AppConfig.fromJson(
       jsonDecode(encoded) as Map<String, dynamic>,
-      defaultSource: 'inbox',
       defaultOutput: 'outbox',
     );
     expect(decoded.toJson(), cfg.toJson());
   });
 
-  test('normalize fixes invalid numeric and enum values', () {
+  test('normalize fixes invalid values and de-duplicates favourites', () {
+    final a = p.join(temp.path, 'One');
+    final b = p.join(temp.path, 'Two');
     final cfg = AppConfig(
-      sourceFolder: 'in',
       outputFolder: 'out',
+      favoriteFolders: ['  $a  ', '$a${p.separator}', b, '   ', a],
+      lastOpenedFolder: '  $b  ',
       targetMB: -5,
       preset: 'not-a-preset',
       audioKbps: 1,
@@ -64,6 +67,8 @@ void main() {
     expect(cfg.maxListedFiles, 5);
     expect(cfg.maxHeight, 240);
     expect(cfg.hotkey, kDefaultHotkey);
+    expect(cfg.favoriteFolders, [a, b]);
+    expect(cfg.lastOpenedFolder, b);
   });
 
   test('ConfigStore creates, saves, reloads and backs up broken JSON', () {
@@ -73,7 +78,8 @@ void main() {
     final outbox = p.join(temp.path, 'outbox');
     Directory(outbox).createSync();
 
-    // No file yet: defaults are created (20 MB, 1080p, Alt+Numpad7).
+    // No file yet: defaults are created (20 MB, 1080p, Alt+Numpad7, no
+    // favourite folders, no remembered folder).
     final first = store.loadOrCreate();
     expect(first.created, isTrue);
     expect(File(paths.configFile.path).existsSync(), isTrue);
@@ -81,10 +87,15 @@ void main() {
     expect(first.config.targetMB, 20);
     expect(first.config.maxHeight, 1080);
     expect(first.config.targetMB, kDefaultTargetMB);
+    expect(first.config.favoriteFolders, isEmpty);
+    expect(first.config.lastOpenedFolder, isEmpty);
 
+    final favoriteA = p.join(temp.path, 'FavA');
+    final favoriteB = p.join(temp.path, 'FavB');
     first.config.targetMB = 10;
     first.config.maxHeight = 720;
-    first.config.sourceFolder = p.join(temp.path, 'inbox');
+    first.config.favoriteFolders = [favoriteA, favoriteB];
+    first.config.lastOpenedFolder = favoriteB;
     first.config.outputFolder = outbox;
     first.config.hotkey = 'Alt+Numpad7';
     store.save(first.config);
@@ -94,7 +105,8 @@ void main() {
     expect(second.warning, isNull);
     expect(second.config.targetMB, 10);
     expect(second.config.maxHeight, 720);
-    expect(second.config.sourceFolder, p.join(temp.path, 'inbox'));
+    expect(second.config.favoriteFolders, [favoriteA, favoriteB]);
+    expect(second.config.lastOpenedFolder, favoriteB);
     expect(second.config.outputFolder, outbox);
 
     // A custom size (not in the preset list) survives a save/load cycle too.
@@ -106,22 +118,25 @@ void main() {
     final third = store.loadOrCreate();
     expect(third.warning, isNotNull);
     expect(third.config.targetMB, 20);
+    expect(third.config.favoriteFolders, isEmpty);
     final backups =
         dir.listSync().whereType<File>().where((f) => f.path.contains('.broken-')).toList();
     expect(backups, hasLength(1));
   });
 
-  test('fresh default config is neutral: 20 MB, inbox under VideoCompressor, no E:\\ hardcode', () {
+  test('fresh default config is neutral: 20 MB, no favourites, no E:\\ hardcode', () {
     expect(kDefaultTargetMB, 20);
     expect(kTargetPresetsMB, containsAll(<double>[8, 10, 12, 20, 25, 50, 100]));
-    expect(defaultSourceFolder(), isNot(contains(r'E:\Capture')));
-    expect(defaultSourceFolder(), contains('VideoCompressor'));
-    expect(defaultSourceFolder(), endsWith('inbox'));
+    final cfg = AppConfig(outputFolder: defaultOutputFolder());
+    expect(cfg.favoriteFolders, isEmpty);
+    expect(cfg.lastOpenedFolder, isEmpty);
     expect(defaultOutputFolder(), contains('VideoCompressor'));
     expect(defaultOutputFolder(), endsWith('outbox'));
+    expect(defaultVideosFolder(), isNot(contains(r'E:\Capture')));
+    expect(homeFolder(), isNot(contains(r'E:\Capture')));
   });
 
-  test('legacy Clip8 config migration maps old 8/50 MB defaults to 20 MB and keeps ceiling', () {
+  test('legacy Clip8 config migration maps 8/50 MB to 20 MB and keeps sourceFolder as last opened', () {
     final legacy = Directory(p.join(temp.path, 'legacy'))..createSync();
     final current = Directory(p.join(temp.path, 'current'));
     File(p.join(legacy.path, 'config.json')).writeAsStringSync(jsonEncode({
@@ -137,7 +152,9 @@ void main() {
         jsonDecode(File(p.join(current.path, 'config.json')).readAsStringSync()) as Map<String, dynamic>;
     expect(migrated['targetMB'], 20.0);
     expect(migrated['maxHeight'], 720);
-    expect(migrated['sourceFolder'], r'E:\Capture\Renders');
+    expect(migrated.containsKey('sourceFolder'), isFalse);
+    expect(migrated['favoriteFolders'], isEmpty);
+    expect(migrated['lastOpenedFolder'], r'E:\Capture\Renders');
     expect(migrated['outputFolder'], r'C:\Videos\Clip8\outbox');
     expect(File(p.join(legacy.path, 'config.json')).existsSync(), isTrue);
 
@@ -156,10 +173,76 @@ void main() {
     expect(migrated2['targetMB'], 12.0);
   });
 
-  test('default outbox is separate from the configured source folder', () {
+  test('ConfigStore upgrades an old sourceFolder config in place', () {
+    final dir = Directory(p.join(temp.path, 'upgrade'))..createSync();
+    final paths = AppPaths.inDir(dir);
+    final legacySource = p.join(temp.path, 'Renders');
+    final outbox = p.join(temp.path, 'outbox');
+    File(paths.configFile.path).writeAsStringSync(jsonEncode({
+      'sourceFolder': legacySource,
+      'outputFolder': outbox,
+      'targetMB': 12.0,
+      'maxHeight': 720,
+    }));
+
+    final loaded = ConfigStore(paths).loadOrCreate();
+    expect(loaded.created, isFalse);
+    expect(loaded.config.targetMB, 12.0);
+    expect(loaded.config.maxHeight, 720);
+    expect(loaded.config.favoriteFolders, isEmpty);
+    expect(loaded.config.lastOpenedFolder, legacySource);
+
+    final rewritten =
+        jsonDecode(File(paths.configFile.path).readAsStringSync()) as Map<String, dynamic>;
+    expect(rewritten.containsKey('sourceFolder'), isFalse);
+    expect(rewritten['favoriteFolders'], isEmpty);
+    expect(rewritten['lastOpenedFolder'], legacySource);
+  });
+
+  test('resolveInitialFolder prefers the last opened folder, then an existing fallback', () {
+    final recent = Directory(p.join(temp.path, 'Recent'))..createSync();
+    final cfg = AppConfig(
+      outputFolder: p.join(temp.path, 'outbox'),
+      lastOpenedFolder: recent.path,
+    );
+    expect(resolveInitialFolder(cfg), p.normalize(p.absolute(recent.path)));
+
+    final stale = p.join(temp.path, 'DoesNotExist');
+    cfg.lastOpenedFolder = stale;
+    final fallback = resolveInitialFolder(cfg);
+    expect(fallback, isNot(p.normalize(p.absolute(stale))));
+    expect(Directory(fallback).existsSync(), isTrue);
+  });
+
+  test('resolveInitialFolder follows Videos -> home -> root/first drive', () {
+    final videos = Directory(p.join(temp.path, 'Videos'))..createSync();
+    final home = Directory(p.join(temp.path, 'Home'))..createSync();
+    final drive = p.join(temp.path, 'Drive');
+    final missing = p.join(temp.path, 'Missing');
+    final cfg = AppConfig(
+      outputFolder: p.join(temp.path, 'outbox'),
+      lastOpenedFolder: missing,
+    );
+    expect(
+      resolveInitialFolder(cfg, home: home.path, videosDir: videos.path, drives: [drive]),
+      p.normalize(p.absolute(videos.path)),
+    );
+    expect(
+      resolveInitialFolder(cfg, home: home.path, videosDir: missing, drives: [drive]),
+      p.normalize(p.absolute(home.path)),
+    );
+    final noFallback = resolveInitialFolder(cfg, home: missing, videosDir: missing, drives: [drive]);
+    if (Platform.isWindows) {
+      expect(noFallback, p.normalize(p.absolute(drive)));
+    } else {
+      expect(noFallback, '/');
+    }
+  });
+
+  test('default outbox is separate from a favourite folder', () {
     final inbox = p.join(temp.path, 'Source');
     final outbox = p.join(temp.path, 'Outbox');
-    final cfg = AppConfig(sourceFolder: inbox, outputFolder: outbox);
-    expect(p.equals(cfg.sourceFolder, cfg.outputFolder), isFalse);
+    final cfg = AppConfig(outputFolder: outbox, favoriteFolders: [inbox]);
+    expect(cfg.favoriteFolders.single, isNot(cfg.outputFolder));
   });
 }

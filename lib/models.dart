@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:path/path.dart' as p;
+
 /// Video extensions VideoCompressor treats as compressible input files.
 const Set<String> kVideoExtensions = {
   'mp4',
@@ -42,8 +44,9 @@ const List<int> kMaxHeightPresets = [2160, 1440, 1080, 720, 480, 360];
 
 class AppConfig {
   AppConfig({
-    required this.sourceFolder,
     required this.outputFolder,
+    List<String>? favoriteFolders,
+    this.lastOpenedFolder = '',
     this.targetMB = kDefaultTargetMB,
     this.hotkey = kDefaultHotkey,
     this.preset = kDefaultPreset,
@@ -52,13 +55,19 @@ class AppConfig {
     this.ffprobePath = 'ffprobe',
     this.maxListedFiles = 40,
     this.maxHeight = 1080,
-  });
-
-  /// Folder that is scanned for new exports (read-only for VideoCompressor).
-  String sourceFolder;
+  }) : favoriteFolders = favoriteFolders ?? [];
 
   /// Folder where compressed copies are written. Originals are never touched.
   String outputFolder;
+
+  /// User-curated list of favourite folders shown at the top of the browser
+  /// sidebar. Empty on a fresh install; order is preserved.
+  List<String> favoriteFolders;
+
+  /// Last folder successfully opened in the browser. Empty on first launch,
+  /// in which case the fallback chain (Videos → home → root/first drive) is
+  /// used to pick the starting folder.
+  String lastOpenedFolder;
 
   /// Upload limit in megabytes (decimal, 1 MB = 1 000 000 bytes).
   double targetMB;
@@ -80,8 +89,9 @@ class AppConfig {
   int maxHeight;
 
   Map<String, dynamic> toJson() => {
-        'sourceFolder': sourceFolder,
         'outputFolder': outputFolder,
+        'favoriteFolders': favoriteFolders,
+        'lastOpenedFolder': lastOpenedFolder,
         'targetMB': targetMB,
         'hotkey': hotkey,
         'preset': preset,
@@ -94,7 +104,6 @@ class AppConfig {
 
   static AppConfig fromJson(
     Map<String, dynamic> json, {
-    required String defaultSource,
     required String defaultOutput,
   }) {
     double asDouble(dynamic v, double fallback) {
@@ -114,9 +123,28 @@ class AppConfig {
       return fallback;
     }
 
+    final favorites = <String>[];
+    final rawFavorites = json['favoriteFolders'];
+    if (rawFavorites is List) {
+      for (final item in rawFavorites) {
+        if (item is String && item.trim().isNotEmpty) favorites.add(item.trim());
+      }
+    }
+
+    var lastOpened = asString(json['lastOpenedFolder'], '');
+    // Backward compatibility with the old single "sourceFolder" schema
+    // (Clip8 / early VideoCompressor): it becomes the last opened folder so
+    // the browser starts where the user left off. The favourites list stays
+    // empty — it is curated explicitly by the user with the "+" button.
+    final legacySource = asString(json['sourceFolder'], '');
+    if (legacySource.isNotEmpty && lastOpened.isEmpty) {
+      lastOpened = legacySource;
+    }
+
     return AppConfig(
-      sourceFolder: asString(json['sourceFolder'], defaultSource),
       outputFolder: asString(json['outputFolder'], defaultOutput),
+      favoriteFolders: favorites,
+      lastOpenedFolder: lastOpened,
       targetMB: asDouble(json['targetMB'], kDefaultTargetMB),
       hotkey: asString(json['hotkey'], kDefaultHotkey),
       preset: asString(json['preset'], kDefaultPreset),
@@ -139,6 +167,30 @@ class AppConfig {
     hotkey = hotkey.trim().isEmpty ? kDefaultHotkey : hotkey.trim();
     ffmpegPath = ffmpegPath.trim().isEmpty ? 'ffmpeg' : ffmpegPath.trim();
     ffprobePath = ffprobePath.trim().isEmpty ? 'ffprobe' : ffprobePath.trim();
+    outputFolder = outputFolder.trim();
+    lastOpenedFolder = lastOpenedFolder.trim();
+
+    final cleaned = <String>[];
+    for (final raw in favoriteFolders) {
+      final value = raw.trim();
+      if (value.isEmpty) continue;
+      var duplicate = false;
+      for (final existing in cleaned) {
+        try {
+          if (p.equals(p.normalize(existing), p.normalize(value))) {
+            duplicate = true;
+            break;
+          }
+        } catch (_) {
+          if (existing == value) {
+            duplicate = true;
+            break;
+          }
+        }
+      }
+      if (!duplicate) cleaned.add(value);
+    }
+    favoriteFolders = cleaned;
   }
 }
 

@@ -51,34 +51,25 @@ class WindowChrome {
 
     final title = _windowTitle.toNativeUtf16();
     final dark = calloc<Int32>();
-    final captionColor = calloc<Uint32>();
-    final textColor = calloc<Uint32>();
     try {
       final hwnd = findWindow(nullptr, title);
       if (hwnd == 0) return;
 
       dark.value = 1;
       // DWMWA_USE_IMMERSIVE_DARK_MODE: attribute 20 on Windows 10 2004+,
-      // legacy attribute 19 on earlier Windows 10 builds.
-      var hr = setAttribute(hwnd, 20, dark.cast<Void>(), 4);
+      // legacy attribute 19 on earlier Windows 10 builds. This is all we set:
+      // custom caption/text colors (attributes 35/36) are Windows 11-only and
+      // on Windows 10 DWM they can paint an ugly background box behind the
+      // title text, so the standard dark title bar palette is used instead.
+      final hr = setAttribute(hwnd, 20, dark.cast<Void>(), 4);
       if (hr != 0) {
-        hr = setAttribute(hwnd, 19, dark.cast<Void>(), 4);
+        setAttribute(hwnd, 19, dark.cast<Void>(), 4);
       }
-
-      // Windows 11 only: match the caption to the app header (#141720) and
-      // keep caption text light (#E6EAF5). On Windows 10 these calls are
-      // harmless no-ops while attribute 20 above still darkens the title bar.
-      captionColor.value = 0x00201714; // COLORREF = 0x00BBGGRR
-      textColor.value = 0x00F5EAE6;
-      setAttribute(hwnd, 35, captionColor.cast<Void>(), 4); // DWMWA_CAPTION_COLOR
-      setAttribute(hwnd, 36, textColor.cast<Void>(), 4); // DWMWA_TEXT_COLOR
     } catch (_) {
       // Purely cosmetic; never break startup because of the title bar.
     } finally {
       calloc.free(title);
       calloc.free(dark);
-      calloc.free(captionColor);
-      calloc.free(textColor);
     }
   }
 

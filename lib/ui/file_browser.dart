@@ -2,18 +2,21 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../app_controller.dart';
+import '../config_store.dart';
 import '../file_activity.dart';
 import '../formatting.dart';
 import '../models.dart';
 import 'widgets.dart';
 
-/// Embedded file browser: starts in the configured source folder, can walk
-/// anywhere on the disks, shows all entries and supports list + tile views.
+/// Embedded file browser: starts in the last opened folder (falling back to
+/// Videos → home → root / first drive), can walk anywhere on the disks, shows
+/// all entries and supports list + tile views.
 /// Video files are selected into [AppController]; folders are opened on
 /// double click (or Enter on the highlighted folder).
 class FileBrowser extends StatefulWidget {
@@ -96,6 +99,7 @@ class FileBrowserState extends State<FileBrowser> {
   int _loadGeneration = 0;
   int _lastNavigateToken = 0;
   String? _lastControllerPath;
+  String _quickSignature = '';
 
   int _lastTapAtMs = 0;
   String? _lastTapPath;
@@ -110,6 +114,8 @@ class FileBrowserState extends State<FileBrowser> {
     super.initState();
     _lastNavigateToken = c.browserNavigateToken;
     _lastControllerPath = c.selectedPath;
+    _quickSignature = _quickSignatureOf(c);
+    _places = _buildPlaces();
     c.addListener(_onControllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_loadInitial());
@@ -130,12 +136,55 @@ class FileBrowserState extends State<FileBrowser> {
     if (mounted) _focusNode.requestFocus();
   }
 
+  /// Folder currently shown in the browser, or null for the Windows drives view.
+  String? get currentFolder => _currentDir;
+
   Future<void> reload() async {
     if (_loading) return;
     await _loadDirectory(_currentDir, highlightHint: _highlightedPath ?? c.selectedPath);
   }
 
   Future<void> navigateTo(String directory) => _navigateToDirectory(directory);
+
+  Future<void> _addFavoriteFolder() async {
+    if (!widget.enabled) return;
+    String? picked;
+    try {
+      picked = await getDirectoryPath(
+        initialDirectory: _currentDir,
+        confirmButtonText: 'Добавить в избранное',
+      );
+    } catch (error) {
+      c.reportExternalError('Не удалось открыть диалог выбора папки: $error');
+      return;
+    }
+    if (picked == null || picked.trim().isEmpty) return;
+    await c.addFavoriteFolder(picked);
+    if (!mounted) return;
+    await _navigateToDirectory(picked);
+  }
+
+  String _favoriteLabel(String path) {
+    String normalized;
+    try {
+      normalized = p.normalize(path);
+    } catch (_) {
+      normalized = path;
+    }
+    final base = p.basename(normalized);
+    if (base.isEmpty) return path;
+    var sameBase = 0;
+    for (final favorite in c.config.favoriteFolders) {
+      try {
+        if (p.basename(p.normalize(favorite)).toLowerCase() == base.toLowerCase()) sameBase++;
+      } catch (_) {}
+    }
+    if (sameBase > 1) {
+      final parentName = p.basename(p.dirname(normalized));
+      if (parentName.isNotEmpty) return '$parentName${p.separator}$base';
+    }
+    return base;
+  }
 
   /// Called by the page shortcut when Enter is pressed while focus is not in
   /// the browser. Returns true if the browser consumed the key (folder opened
@@ -172,30 +221,37 @@ class FileBrowserState extends State<FileBrowser> {
 
   Future<void> _loadInitial() async {
     _drives = FileActivity.driveRoots();
+    _quickSignature = _quickSignatureOf(c);
     _places = _buildPlaces();
-    final start = c.config.sourceFolder;
+    final start = c.startFolder;
     final initialHighlight = c.selectedPath;
     if (mounted) setState(() {});
     await _loadDirectory(start, highlightHint: initialHighlight);
   }
 
+  String _quickSignatureOf(AppController controller) {
+    return '${controller.config.outputFolder}\u0001${controller.config.favoriteFolders.join('\u0002')}';
+  }
+
   List<_QuickPlace> _buildPlaces() {
-    final home = Platform.isWindows
-        ? (Platform.environment['USERPROFILE'] ?? '')
-        : (Platform.environment['HOME'] ?? '');
     return [
-      _QuickPlace('Исходная папка', c.config.sourceFolder, Icons.folder_outlined),
-      if (home.isNotEmpty) _QuickPlace('Домашняя', home, Icons.home_outlined),
+      _QuickPlace('Домашняя', homeFolder(), Icons.home_outlined),
+      _QuickPlace('Видео', defaultVideosFolder(), Icons.video_library_rounded),
       _QuickPlace('Готовые файлы', c.config.outputFolder, Icons.archive_outlined),
     ];
   }
 
   void _onControllerChanged() {
     if (!mounted) return;
+    final signature = _quickSignatureOf(c);
+    if (signature != _quickSignature) {
+      _quickSignature = signature;
+      setState(() => _places = _buildPlaces());
+    }
     if (c.browserNavigateToken != _lastNavigateToken) {
       _lastNavigateToken = c.browserNavigateToken;
       _places = _buildPlaces();
-      unawaited(_navigateToDirectory(c.config.sourceFolder, recordHistory: true));
+      unawaited(_navigateToDirectory(c.startFolder, recordHistory: true));
       return;
     }
 
@@ -329,6 +385,11 @@ class FileBrowserState extends State<FileBrowser> {
         _error = error;
         _highlightedPath = highlight;
       });
+    }
+
+    // Remember the last successfully opened folder (persisted in config).
+    if (error == null && target != null) {
+      c.rememberOpenedFolder(target);
     }
 
     // If the selected file lived in this folder and disappeared, clear it.
@@ -771,17 +832,17 @@ class FileBrowserState extends State<FileBrowser> {
 
   Widget _buildSidebar() {
     final disabled = !widget.enabled || _loading;
+    final favorites = c.config.favoriteFolders;
+    const headingStyle = TextStyle(
+      fontSize: 9.4,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.9,
+      color: ClipColors.muted,
+    );
+
     Widget heading(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(11, 10, 10, 5),
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontSize: 9.4,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.9,
-              color: ClipColors.muted,
-            ),
-          ),
+          child: Text(text, style: headingStyle),
         );
 
     Widget placeItem({
@@ -790,12 +851,7 @@ class FileBrowserState extends State<FileBrowser> {
       required bool active,
       required VoidCallback? onTap,
     }) {
-      return _SidebarItem(
-        label: label,
-        icon: icon,
-        active: active,
-        onTap: onTap,
-      );
+      return _SidebarItem(label: label, icon: icon, active: active, onTap: onTap);
     }
 
     return Container(
@@ -807,6 +863,44 @@ class FileBrowserState extends State<FileBrowser> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 8),
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(11, 5, 4, 1),
+            child: Row(
+              children: [
+                const Expanded(child: Text('ИЗБРАННОЕ', style: headingStyle)),
+                IconAction(
+                  icon: Icons.add_rounded,
+                  tooltip: 'Добавить папку в избранное',
+                  size: 22,
+                  iconSize: 16,
+                  onPressed: disabled ? null : () => unawaited(_addFavoriteFolder()),
+                ),
+              ],
+            ),
+          ),
+          if (favorites.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(11, 3, 10, 5),
+              child: Text(
+                'Папок пока нет.\nНажмите +, чтобы добавить любую папку.',
+                style: TextStyle(
+                  fontSize: 10.6,
+                  color: ClipColors.muted,
+                  height: 1.32,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            )
+          else
+            for (final favorite in favorites)
+              _FavoriteSidebarItem(
+                label: _favoriteLabel(favorite),
+                path: favorite,
+                active: _currentDir != null && _samePath(_currentDir!, favorite),
+                onTap: disabled ? null : () => unawaited(_navigateToDirectory(favorite)),
+                onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
+              ),
+          const SizedBox(height: 2),
           heading('МЕСТА'),
           for (final place in _places)
             placeItem(
@@ -911,6 +1005,14 @@ class FileBrowserState extends State<FileBrowser> {
   }
 
   Widget _buildContent(List<_BrowserEntry> visible) {
+    final favoriteActions = [
+      for (final favorite in c.config.favoriteFolders)
+        SecondaryButton(
+          label: _favoriteLabel(favorite),
+          icon: Icons.folder_outlined,
+          onPressed: () => unawaited(_navigateToDirectory(favorite)),
+        ),
+    ];
     if (_loading) {
       return const Center(
         child: Column(
@@ -939,11 +1041,17 @@ class FileBrowserState extends State<FileBrowser> {
               icon: Icons.arrow_upward_rounded,
               onPressed: () => unawaited(_goUp()),
             ),
-          if (!_samePath(_currentDir ?? '', c.config.sourceFolder))
+          if (!_samePath(_currentDir ?? '', homeFolder()))
             SecondaryButton(
-              label: 'К исходной папке',
-              icon: Icons.folder_outlined,
-              onPressed: () => unawaited(_navigateToDirectory(c.config.sourceFolder)),
+              label: 'Домашняя',
+              icon: Icons.home_outlined,
+              onPressed: () => unawaited(_navigateToDirectory(homeFolder())),
+            ),
+          if (!_samePath(_currentDir ?? '', defaultVideosFolder()))
+            SecondaryButton(
+              label: 'Папка «Видео»',
+              icon: Icons.video_library_rounded,
+              onPressed: () => unawaited(_navigateToDirectory(defaultVideosFolder())),
             ),
           SecondaryButton(
             label: 'Повторить',
@@ -973,7 +1081,7 @@ class FileBrowserState extends State<FileBrowser> {
         title: _isDrivesView ? 'Диски не найдены' : 'Папка пуста',
         message: _isDrivesView
             ? 'Не удалось получить список логических дисков.'
-            : 'В этой папке нет файлов и вложенных папок. Выберите другой раздел слева или поднимитесь выше.',
+            : 'В этой папке нет файлов и вложенных папок. Выберите другой раздел слева, поднимитесь выше${favoriteActions.isEmpty ? '' : ' или откройте избранную папку'}.',
         actions: [
           if (_canGoUp)
             SecondaryButton(
@@ -981,6 +1089,7 @@ class FileBrowserState extends State<FileBrowser> {
               icon: Icons.arrow_upward_rounded,
               onPressed: () => unawaited(_goUp()),
             ),
+          ...favoriteActions,
         ],
       );
     }
@@ -1484,6 +1593,92 @@ class _SidebarItem extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FavoriteSidebarItem extends StatelessWidget {
+  const _FavoriteSidebarItem({
+    required this.label,
+    required this.path,
+    required this.active,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  final String label;
+  final String path;
+  final bool active;
+  final VoidCallback? onTap;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = active ? ClipColors.accentDark : (onTap == null ? ClipColors.faint : ClipColors.textSecondary);
+    return Material(
+      color: active ? ClipColors.accentSoft : Colors.transparent,
+      child: SizedBox(
+        height: 28,
+        child: Row(
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: path,
+                waitDuration: const Duration(milliseconds: 550),
+                child: InkWell(
+                  onTap: onTap,
+                  hoverColor: active ? ClipColors.accentSoft : const Color(0xFFEDF0F4),
+                  child: Container(
+                    height: 28,
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: active ? ClipColors.accent : Colors.transparent, width: 2),
+                      ),
+                    ),
+                    padding: const EdgeInsets.only(left: 9, right: 3),
+                    child: Row(
+                      children: [
+                        Icon(Icons.folder_outlined, size: 14.5, color: active ? ClipColors.accent : fg),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.9,
+                              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                              color: fg,
+                              height: 1.15,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: 'Убрать из избранного',
+              waitDuration: const Duration(milliseconds: 500),
+              child: InkWell(
+                onTap: onRemove,
+                hoverColor: const Color(0x14B42318),
+                child: SizedBox(
+                  width: 22,
+                  height: 28,
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 13.5,
+                    color: onRemove == null ? ClipColors.faint : ClipColors.muted,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

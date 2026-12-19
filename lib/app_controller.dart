@@ -48,8 +48,9 @@ class AppController extends ChangeNotifier {
   /// Lazy FFmpeg preview cache for the embedded file browser.
   late final ThumbnailService thumbnails;
 
-  /// Incremented when the embedded file browser should jump back to
-  /// [AppConfig.sourceFolder] (startup, hotkey show, folder change, "Ещё файл").
+  /// Incremented when the embedded file browser should jump back to the
+  /// current start folder (last opened folder, or fallback) — startup, hotkey
+  /// show, "Ещё файл", result dismissal.
   int browserNavigateToken = 0;
 
   // ---- Hotkey / notices -------------------------------------------------
@@ -124,8 +125,12 @@ class AppController extends ChangeNotifier {
       cacheDir: Directory(p.join(paths.configDir.path, 'thumbnails')),
       log: log,
     );
-    await refreshFiles(selectNewest: true);
+    await refreshFiles(selectNewest: true, folder: resolveInitialFolder(config));
   }
+
+  /// Folder the browser should open now: last successfully opened folder,
+  /// then Videos → home → root/first drive.
+  String get startFolder => resolveInitialFolder(config);
 
   Future<bool> _registerHotkeySpec(String spec) async {
     final registerer = hotkeyRegisterer;
@@ -257,13 +262,14 @@ class AppController extends ChangeNotifier {
   }
 
   // ---- Folder scanning & selection ----------------------------------------
-  Future<void> refreshFiles({bool selectNewest = true}) async {
+  Future<void> refreshFiles({bool selectNewest = true, String? folder}) async {
     if (phase != AppPhase.idle) return;
     final gen = ++_scanGeneration;
     isScanning = true;
     notifyListeners();
 
-    final scan = await VideoScanner.scan(config.sourceFolder, maxCount: config.maxListedFiles);
+    final targetFolder = folder ?? resolveInitialFolder(config);
+    final scan = await VideoScanner.scan(targetFolder, maxCount: config.maxListedFiles);
     if (gen != _scanGeneration || phase != AppPhase.idle) return;
 
     isScanning = false;
@@ -417,26 +423,84 @@ class AppController extends ChangeNotifier {
     await _selectPathInternal(null);
   }
 
-  Future<void> changeSourceFolder(String folder) async {
-    if (phase != AppPhase.idle) return;
-    final normalized = p.normalize(p.absolute(folder));
-    if (p.equals(normalized, config.sourceFolder)) {
-      await refreshFiles(selectNewest: true);
+  String _normalizeFolder(String folder) {
+    final trimmed = folder.trim();
+    if (trimmed.isEmpty) return '';
+    try {
+      var normalized = p.normalize(p.absolute(trimmed));
+      final isDriveRoot = RegExp(r'^[A-Za-z]:\\$').hasMatch(normalized);
+      if (normalized.length > 1 && normalized.endsWith(p.separator) && !isDriveRoot) {
+        normalized = normalized.substring(0, normalized.length - 1);
+      }
+      return normalized;
+    } catch (_) {
+      return trimmed;
+    }
+  }
+
+  bool _sameFolderPath(String a, String b) {
+    final na = _normalizeFolder(a);
+    final nb = _normalizeFolder(b);
+    if (na.isEmpty || nb.isEmpty) return false;
+    try {
+      return p.equals(na, nb);
+    } catch (_) {
+      return na == nb;
+    }
+  }
+
+  bool isFavoriteFolder(String folder) =>
+      config.favoriteFolders.any((favorite) => _sameFolderPath(favorite, folder));
+
+  /// Remembers the last successfully opened browser folder (persisted in
+  /// config.json). Called by the file browser after every successful load.
+  void rememberOpenedFolder(String folder) {
+    final normalized = _normalizeFolder(folder);
+    if (normalized.isEmpty) return;
+    if (config.lastOpenedFolder.isNotEmpty &&
+        _sameFolderPath(config.lastOpenedFolder, normalized)) {
       return;
     }
-    config.sourceFolder = normalized;
+    config.lastOpenedFolder = normalized;
+    unawaited(_saveConfig());
+  }
+
+  Future<void> addFavoriteFolder(String folder) async {
+    if (phase != AppPhase.idle) return;
+    final normalized = _normalizeFolder(folder);
+    if (normalized.isEmpty || isFavoriteFolder(normalized)) return;
+    config.favoriteFolders = [...config.favoriteFolders, normalized];
     await _saveConfig();
-    log.info('source folder changed: $normalized');
-    browserNavigateToken++;
-    selectedPath = null;
-    selectedFile = null;
-    selectedMedia = null;
-    selectedPlan = null;
-    detailsError = null;
-    newestFolderPath = null;
-    files = [];
-    totalVideos = 0;
-    await refreshFiles(selectNewest: true);
+    log.info('favorite folder added: $normalized');
+    notifyListeners();
+  }
+
+  Future<void> removeFavoriteFolder(String folder) async {
+    if (phase != AppPhase.idle) return;
+    final before = config.favoriteFolders.length;
+    config.favoriteFolders = config.favoriteFolders
+        .where((favorite) => !_sameFolderPath(favorite, folder))
+        .toList();
+    if (config.favoriteFolders.length == before) return;
+    await _saveConfig();
+    log.info('favorite folder removed: $folder');
+    notifyListeners();
+  }
+
+  Future<void> setOutputFolder(String folder) async {
+    if (phase != AppPhase.idle) return;
+    final normalized = _normalizeFolder(folder);
+    if (normalized.isEmpty) return;
+    if (config.outputFolder.isNotEmpty && _sameFolderPath(config.outputFolder, normalized)) {
+      return;
+    }
+    config.outputFolder = normalized;
+    try {
+      Directory(normalized).createSync(recursive: true);
+    } catch (_) {}
+    await _saveConfig();
+    log.info('output folder changed: $normalized');
+    notifyListeners();
   }
 
   Future<void> setMaxHeight(int value) async {
@@ -959,11 +1023,11 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> openSourceFolder() async {
+  Future<void> openLastFolder() async {
     try {
-      await _systemActions!.openFolder(config.sourceFolder);
+      await _systemActions!.openFolder(resolveInitialFolder(config));
     } catch (error) {
-      log.error('open source folder failed', error);
+      log.error('open last folder failed', error);
     }
   }
 
@@ -977,7 +1041,7 @@ class AppController extends ChangeNotifier {
 
   // ---- Navigation / window integration ------------------------------------
   /// Returns from the result screen to the file picker and jumps back to the
-  /// source folder with the newest export highlighted. Used by "Ещё файл" and
+  /// last opened folder with the newest video highlighted. Used by "Ещё файл" and
   /// by clicking anywhere in the browser/settings area while the result is on.
   void resetToIdleAndRefresh() {
     if (isBusy) return;

@@ -48,7 +48,7 @@ class TrayService with TrayListener {
     final menu = Menu(items: [
       MenuItem(key: _keyShow, label: 'Открыть VideoCompressor'),
       MenuItem.separator(),
-      MenuItem(key: _keyOpenSource, label: 'Открыть папку с видео'),
+      MenuItem(key: _keyOpenSource, label: 'Открыть последнюю папку'),
       MenuItem(key: _keyOpenOutput, label: 'Открыть готовые файлы'),
       MenuItem.separator(),
       MenuItem.checkbox(
@@ -84,7 +84,7 @@ class TrayService with TrayListener {
       case _keyShow:
         unawaited(controller.handleShowRequest());
       case _keyOpenSource:
-        unawaited(controller.openSourceFolder());
+        unawaited(controller.openLastFolder());
       case _keyOpenOutput:
         unawaited(controller.openOutputFolder());
       case _keyAutostart:
