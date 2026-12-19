@@ -12,6 +12,7 @@ import 'desktop/hotkey_service.dart';
 import 'desktop/single_instance.dart';
 import 'desktop/tray_service.dart';
 import 'desktop/window_chrome.dart';
+import 'l10n.dart';
 import 'logger.dart';
 
 class _MainWindowListener with WindowListener {
@@ -25,9 +26,21 @@ class _MainWindowListener with WindowListener {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Detect the UI language from the system locale: Russian systems get
+  // Russian, every other language falls back to English. Resolved before the
+  // controller, tray or window are created so all text uses one language.
+  // VIDEOCOMPRESSOR_LANG=en|ru can override it (handy for testing/screenshots).
+  final systemLocale = WidgetsBinding.instance.platformDispatcher.locale;
+  final override = Platform.environment['VIDEOCOMPRESSOR_LANG']?.trim().toLowerCase();
+  final languageCode =
+      (override == kLanguageEnglish || override == kLanguageRussian)
+          ? override!
+          : resolveLanguageCode(systemLocale);
+  S = AppStrings.forLanguageCode(languageCode);
+
   final paths = AppPaths.resolve();
   final log = Clip8Log(paths.logFile);
-  log.info('--- VideoCompressor startup (${Platform.operatingSystem} ${Platform.version.split(' ').first}) ---');
+  log.info('--- VideoCompressor startup (${Platform.operatingSystem} ${Platform.version.split(' ').first}, locale=${systemLocale.toLanguageTag()}, ui=${S.languageCode}) ---');
 
   // Single instance: a second launch asks the running VideoCompressor to show itself.
   final single = SingleInstanceService();
@@ -41,12 +54,12 @@ Future<void> main(List<String> args) async {
   await controller.init();
 
   await windowManager.ensureInitialized();
-  const options = WindowOptions(
-    size: Size(1040, 780),
-    minimumSize: Size(900, 700),
+  final options = WindowOptions(
+    size: const Size(1040, 780),
+    minimumSize: const Size(900, 700),
     center: true,
-    title: 'VideoCompressor — сжатие видео для Discord',
-    backgroundColor: Color(0xFF141720),
+    title: S.windowTitle,
+    backgroundColor: const Color(0xFF141720),
     skipTaskbar: false,
     titleBarStyle: TitleBarStyle.normal,
     windowButtonVisibility: true,
@@ -144,16 +157,16 @@ Future<void> main(List<String> args) async {
         final answer = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: const Text('Идёт сжатие видео'),
-            content: const Text('Отменить сжатие и выйти из VideoCompressor? Незавершённый файл будет удалён, оригинал не пострадает.'),
+            title: Text(S.exitBusyTitle),
+            content: Text(S.exitBusyBody),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('Остаться'),
+                child: Text(S.stay),
               ),
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('Отменить и выйти'),
+                child: Text(S.cancelAndExit),
               ),
             ],
           ),

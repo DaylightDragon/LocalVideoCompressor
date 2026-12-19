@@ -1,25 +1,24 @@
-/// Small formatting helpers with Russian UI conventions (comma decimals,
-/// non-breaking spaces between number and unit).
+import 'l10n.dart';
+
+/// Small formatting helpers following the active UI language (comma decimals
+/// in Russian, dot decimals in English; localized units and dates).
 String formatBytes(int bytes) {
   final b = bytes < 0 ? 0 : bytes;
-  if (b >= 1000000000) return '${_decimal(b / 1000000000, 2)} ГБ';
+  if (b >= 1000000000) return '${S.decimal(b / 1000000000, 2)} ${S.unitGB}';
   if (b >= 1000000) {
     final value = b / 1000000;
-    return '${_decimal(value, value >= 100 ? 1 : 1)} МБ';
+    return '${S.decimal(value, 1)} ${S.unitMB}';
   }
-  if (b >= 1000) return '${_decimal(b / 1000, 0)} КБ';
-  return '$b Б';
+  if (b >= 1000) return '${S.decimal(b / 1000, 0)} ${S.unitKB}';
+  return '$b ${S.unitB}';
 }
 
-/// Exact decimal megabytes, e.g. 8000000 -> "8,0 МБ".
-String formatMegabytes(int bytes) => '${_decimal(bytes / 1000000, 2)} МБ';
+/// Exact decimal megabytes, e.g. 8000000 -> "8,0 МБ" / "8.0 MB".
+String formatMegabytes(int bytes) => '${S.decimal(bytes / 1000000, 2)} ${S.unitMB}';
 
-String formatTarget(double mb) {
-  final text = mb == mb.roundToDouble() ? mb.round().toString() : mb.toStringAsFixed(1);
-  return text.replaceAll('.', ',');
-}
+String formatTarget(double mb) => S.targetNumber(mb);
 
-String formatTargetLabel(double mb) => '${formatTarget(mb)} МБ';
+String formatTargetLabel(double mb) => '${formatTarget(mb)} ${S.unitMB}';
 
 /// "2160 -> 4K", "1080 -> 1080p", "900 -> 900p".
 String formatResolutionCeiling(int height) {
@@ -39,15 +38,15 @@ String formatDuration(num seconds) {
 
 String formatElapsedShort(Duration d) {
   final total = d.inMilliseconds < 0 ? 0 : d.inMilliseconds;
-  if (total < 1000) return '$total мс';
+  if (total < 1000) return '$total ${S.unitMs}';
   final seconds = total / 1000;
-  if (seconds < 60) return '${_decimal(seconds, seconds < 10 ? 1 : 0)} с';
+  if (seconds < 60) return '${S.decimal(seconds, seconds < 10 ? 1 : 0)} ${S.unitSeconds}';
   return formatDuration(seconds);
 }
 
 String formatFps(double fps) {
   if (fps == fps.roundToDouble()) return fps.round().toString();
-  return _decimal(fps, 2);
+  return S.decimal(fps, 2);
 }
 
 String formatModified(DateTime modified, {DateTime? now}) {
@@ -57,10 +56,10 @@ String formatModified(DateTime modified, {DateTime? now}) {
   final day = DateTime(local.year, local.month, local.day);
   final diff = today.difference(day).inDays;
   final time = '${_two(local.hour)}:${_two(local.minute)}';
-  if (diff == 0) return 'сегодня, $time';
-  if (diff == 1) return 'вчера, $time';
-  if (local.year == current.year) return '${_two(local.day)}.${_two(local.month)}, $time';
-  return '${_two(local.day)}.${_two(local.month)}.${local.year}, $time';
+  if (diff == 0) return S.todayComma(time);
+  if (diff == 1) return S.yesterdayComma(time);
+  if (local.year == current.year) return S.dayMonthComma(local, time);
+  return S.dayMonthYearComma(local, time);
 }
 
 String formatHotkey(String spec) {
@@ -97,11 +96,6 @@ String formatHotkey(String spec) {
         return part.length == 1 ? part.toUpperCase() : part;
     }
   }).join(' + ');
-}
-
-String _decimal(num value, int digits) {
-  final text = value.toStringAsFixed(digits).replaceAll('.', ',');
-  return text;
 }
 
 String _two(int v) => v.toString().padLeft(2, '0');

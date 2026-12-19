@@ -11,6 +11,7 @@ import '../app_controller.dart';
 import '../config_store.dart';
 import '../file_activity.dart';
 import '../formatting.dart';
+import '../l10n.dart';
 import '../models.dart';
 import 'widgets.dart';
 
@@ -152,10 +153,10 @@ class FileBrowserState extends State<FileBrowser> {
     try {
       picked = await getDirectoryPath(
         initialDirectory: _currentDir,
-        confirmButtonText: 'Добавить в избранное',
+        confirmButtonText: S.browserAddFavoriteDialog,
       );
     } catch (error) {
-      c.reportExternalError('Не удалось открыть диалог выбора папки: $error');
+      c.reportExternalError('${S.pickFolderDialogFailedPrefix}: $error');
       return;
     }
     if (picked == null || picked.trim().isEmpty) return;
@@ -235,9 +236,9 @@ class FileBrowserState extends State<FileBrowser> {
 
   List<_QuickPlace> _buildPlaces() {
     return [
-      _QuickPlace('Домашняя', homeFolder(), Icons.home_outlined),
-      _QuickPlace('Видео', defaultVideosFolder(), Icons.video_library_rounded),
-      _QuickPlace('Готовые файлы', c.config.outputFolder, Icons.archive_outlined),
+      _QuickPlace(S.browserPlaceHome, homeFolder(), Icons.home_outlined),
+      _QuickPlace(S.browserPlaceVideos, defaultVideosFolder(), Icons.video_library_rounded),
+      _QuickPlace(S.browserPlaceOutput, c.config.outputFolder, Icons.archive_outlined),
     ];
   }
 
@@ -356,11 +357,11 @@ class FileBrowserState extends State<FileBrowser> {
     try {
       loaded = await _readEntries(target, generation);
     } on FileSystemException catch (e) {
-      error = 'Нет доступа к папке: ${e.message}';
+      error = S.folderAccessDenied(e.message);
     } on Clip8Exception catch (e) {
       error = e.message;
     } catch (e) {
-      error = 'Не удалось прочитать папку: $e';
+      error = S.folderReadFailed(e);
     }
     if (!mounted || generation != _loadGeneration) return;
 
@@ -421,7 +422,7 @@ class FileBrowserState extends State<FileBrowser> {
     final dirPath = target ?? '/';
     final directory = Directory(dirPath);
     if (!await directory.exists()) {
-      throw Clip8Exception('Папка не найдена: $dirPath');
+      throw Clip8Exception(S.folderNotFound(dirPath));
     }
 
     final folders = <_BrowserEntry>[];
@@ -467,19 +468,19 @@ class FileBrowserState extends State<FileBrowser> {
   String _driveLabel(String root) {
     if (Platform.isWindows) {
       final clean = root.replaceAll('\\', '').replaceAll('/', '');
-      return 'Диск $clean';
+      return S.browserDriveLabel(clean);
     }
-    if (root == '/') return 'Корень /';
-    return 'Том $root';
+    if (root == '/') return S.browserRootLabel;
+    return S.browserVolumeLabel(root);
   }
 
   List<_Crumb> _buildCrumbs() {
     if (_currentDir == null) {
-      return const [_Crumb('Компьютер', null)];
+      return [_Crumb(S.browserComputer, null)];
     }
     final crumbs = <_Crumb>[];
     if (Platform.isWindows) {
-      crumbs.add(const _Crumb('Компьютер', null));
+      crumbs.add(_Crumb(S.browserComputer, null));
       final dir = _currentDir!;
       final root = p.rootPrefix(dir);
       if (root.isNotEmpty) {
@@ -496,7 +497,7 @@ class FileBrowserState extends State<FileBrowser> {
         }
       }
     } else {
-      crumbs.add(const _Crumb('Компьютер', '/'));
+      crumbs.add(_Crumb(S.browserComputer, '/'));
       var accumulated = '';
       for (final segment in _currentDir!.split('/').where((s) => s.isNotEmpty)) {
         accumulated = '$accumulated/$segment';
@@ -741,7 +742,7 @@ class FileBrowserState extends State<FileBrowser> {
         children: [
           IconAction(
             icon: Icons.arrow_back_rounded,
-            tooltip: 'Назад',
+            tooltip: S.browserBackTooltip,
             size: 28,
             iconSize: 16,
             onPressed: editable && _canGoBack ? () => unawaited(_goBack()) : null,
@@ -749,7 +750,7 @@ class FileBrowserState extends State<FileBrowser> {
           const SizedBox(width: 1),
           IconAction(
             icon: Icons.arrow_forward_rounded,
-            tooltip: 'Вперёд',
+            tooltip: S.browserForwardTooltip,
             size: 28,
             iconSize: 16,
             onPressed: editable && _canGoForward ? () => unawaited(_goForward()) : null,
@@ -757,7 +758,7 @@ class FileBrowserState extends State<FileBrowser> {
           const SizedBox(width: 1),
           IconAction(
             icon: Icons.arrow_upward_rounded,
-            tooltip: 'На уровень выше (Backspace / Alt+←)',
+            tooltip: S.browserUpTooltip,
             size: 28,
             iconSize: 16,
             onPressed: editable && _canGoUp ? () => unawaited(_goUp()) : null,
@@ -767,7 +768,7 @@ class FileBrowserState extends State<FileBrowser> {
           const SizedBox(width: 8),
           IconAction(
             icon: Icons.refresh_rounded,
-            tooltip: 'Обновить папку (F5)',
+            tooltip: S.browserRefreshTooltip,
             size: 28,
             iconSize: 16,
             onPressed: widget.enabled && !_loading ? () => unawaited(reload()) : null,
@@ -867,10 +868,10 @@ class FileBrowserState extends State<FileBrowser> {
             padding: const EdgeInsets.fromLTRB(11, 5, 4, 1),
             child: Row(
               children: [
-                const Expanded(child: Text('ИЗБРАННОЕ', style: headingStyle)),
+                Expanded(child: Text(S.browserFavoritesHeading, style: headingStyle)),
                 IconAction(
                   icon: Icons.add_rounded,
-                  tooltip: 'Добавить папку в избранное',
+                  tooltip: S.browserAddFavoriteTooltip,
                   size: 22,
                   iconSize: 16,
                   onPressed: disabled ? null : () => unawaited(_addFavoriteFolder()),
@@ -879,11 +880,11 @@ class FileBrowserState extends State<FileBrowser> {
             ),
           ),
           if (favorites.isEmpty)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(11, 3, 10, 5),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(11, 3, 10, 5),
               child: Text(
-                'Папок пока нет.\nНажмите +, чтобы добавить любую папку.',
-                style: TextStyle(
+                S.browserFavoritesEmpty,
+                style: const TextStyle(
                   fontSize: 10.6,
                   color: ClipColors.muted,
                   height: 1.32,
@@ -901,7 +902,7 @@ class FileBrowserState extends State<FileBrowser> {
                 onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
               ),
           const SizedBox(height: 2),
-          heading('МЕСТА'),
+          heading(S.browserPlacesHeading),
           for (final place in _places)
             placeItem(
               label: place.label,
@@ -915,7 +916,7 @@ class FileBrowserState extends State<FileBrowser> {
             ),
           if (_drives.isNotEmpty) ...[
             const SizedBox(height: 4),
-            heading(Platform.isWindows ? 'ДИСКИ' : 'ТОМА'),
+            heading(Platform.isWindows ? S.browserDrivesHeading : S.browserVolumesHeading),
             for (final root in _drives)
               placeItem(
                 label: _driveLabel(root),
@@ -944,24 +945,24 @@ class FileBrowserState extends State<FileBrowser> {
   Widget _buildStatusBar(List<_BrowserEntry> visible) {
     String leftText;
     if (_loading) {
-      leftText = 'Чтение папки…';
+      leftText = S.browserReadingFolder;
     } else if (_error != null) {
-      leftText = 'Папка недоступна';
+      leftText = S.browserFolderUnavailable;
     } else if (_isDrivesView) {
-      leftText = '${_entries.length} ${_pluralRu(_entries.length, 'диск', 'диска', 'дисков')}';
+      leftText = S.browserDisksCount(_entries.length);
     } else {
       final videos = _entries.where((e) => e.isVideo).length;
       final folders = _entries.where((e) => e.isFolderLike).length;
       final other = _entries.where((e) => !e.isVideo && !e.isFolderLike).length;
-      leftText = '$videos видео · '
-          '$other ${_pluralRu(other, 'другой файл', 'других файла', 'других файлов')} · '
-          '$folders ${_pluralRu(folders, 'папка', 'папки', 'папок')}'
-          '${_onlyVideos ? ' · показаны только папки и видео' : ''}';
+      leftText = S.browserStatusBarText(
+        videos: videos,
+        other: other,
+        folders: folders,
+        onlyVideos: _onlyVideos,
+      );
     }
 
-    final rightText = _gridView
-        ? 'Плитка · двойной клик — открыть папку или сжать видео'
-        : 'Список · двойной клик — открыть папку или сжать видео';
+    final rightText = S.browserModeHint(gridView: _gridView);
 
     return Container(
       height: 26,
@@ -1014,17 +1015,17 @@ class FileBrowserState extends State<FileBrowser> {
         ),
     ];
     if (_loading) {
-      return const Center(
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
+            const SizedBox(
               width: 22,
               height: 22,
               child: CircularProgressIndicator(strokeWidth: 2.2, color: ClipColors.accent),
             ),
-            SizedBox(height: 10),
-            Text('Чтение папки…', style: TextStyle(fontSize: 12, color: ClipColors.muted)),
+            const SizedBox(height: 10),
+            Text(S.browserReadingFolder, style: const TextStyle(fontSize: 12, color: ClipColors.muted)),
           ],
         ),
       );
@@ -1032,29 +1033,29 @@ class FileBrowserState extends State<FileBrowser> {
     if (_error != null) {
       return _BrowserMessage(
         icon: Icons.folder_off_outlined,
-        title: 'Не удалось открыть папку',
+        title: S.browserOpenFolderFailedTitle,
         message: _error!,
         actions: [
           if (_canGoUp)
             SecondaryButton(
-              label: 'На уровень выше',
+              label: S.browserUpOneLevel,
               icon: Icons.arrow_upward_rounded,
               onPressed: () => unawaited(_goUp()),
             ),
           if (!_samePath(_currentDir ?? '', homeFolder()))
             SecondaryButton(
-              label: 'Домашняя',
+              label: S.browserHomeButton,
               icon: Icons.home_outlined,
               onPressed: () => unawaited(_navigateToDirectory(homeFolder())),
             ),
           if (!_samePath(_currentDir ?? '', defaultVideosFolder()))
             SecondaryButton(
-              label: 'Папка «Видео»',
+              label: S.browserVideosFolderButton,
               icon: Icons.video_library_rounded,
               onPressed: () => unawaited(_navigateToDirectory(defaultVideosFolder())),
             ),
           SecondaryButton(
-            label: 'Повторить',
+            label: S.browserRetry,
             icon: Icons.refresh_rounded,
             onPressed: () => unawaited(reload()),
           ),
@@ -1065,11 +1066,11 @@ class FileBrowserState extends State<FileBrowser> {
       if (_onlyVideos && _entries.isNotEmpty) {
         return _BrowserMessage(
           icon: Icons.filter_alt_off_outlined,
-          title: 'В этой папке нет видео',
-          message: 'Сейчас включён фильтр «Видео». Снимите его, чтобы увидеть все файлы и папки.',
+          title: S.browserNoVideosTitle,
+          message: S.browserNoVideosMessage,
           actions: [
             SecondaryButton(
-              label: 'Показать все файлы',
+              label: S.browserShowAllFiles,
               icon: Icons.filter_alt_off_outlined,
               onPressed: () => setState(() => _onlyVideos = false),
             ),
@@ -1078,14 +1079,14 @@ class FileBrowserState extends State<FileBrowser> {
       }
       return _BrowserMessage(
         icon: _isDrivesView ? Icons.storage_outlined : Icons.folder_open_outlined,
-        title: _isDrivesView ? 'Диски не найдены' : 'Папка пуста',
+        title: _isDrivesView ? S.browserDisksNotFoundTitle : S.browserFolderEmptyTitle,
         message: _isDrivesView
-            ? 'Не удалось получить список логических дисков.'
-            : 'В этой папке нет файлов и вложенных папок. Выберите другой раздел слева, поднимитесь выше${favoriteActions.isEmpty ? '' : ' или откройте избранную папку'}.',
+            ? S.browserDisksUnavailable
+            : S.browserFolderEmptyMessage(hasFavorites: favoriteActions.isNotEmpty),
         actions: [
           if (_canGoUp)
             SecondaryButton(
-              label: 'На уровень выше',
+              label: S.browserUpOneLevel,
               icon: Icons.arrow_upward_rounded,
               onPressed: () => unawaited(_goUp()),
             ),
@@ -1106,12 +1107,12 @@ class FileBrowserState extends State<FileBrowser> {
             color: Color(0xFFFAFBFC),
             border: Border(bottom: BorderSide(color: ClipColors.divider)),
           ),
-          child: const Row(
+          child: Row(
             children: [
-              SizedBox(width: _listThumbWidth + _listGap),
-              Expanded(child: _ListHeaderLabel('ИМЯ')),
-              SizedBox(width: _listSizeColumn, child: _ListHeaderLabel('РАЗМЕР', alignRight: true)),
-              SizedBox(width: _listDateColumn, child: _ListHeaderLabel('ИЗМЕНЁН', alignRight: true)),
+              const SizedBox(width: _listThumbWidth + _listGap),
+              Expanded(child: _ListHeaderLabel(S.browserColName)),
+              SizedBox(width: _listSizeColumn, child: _ListHeaderLabel(S.browserColSize, alignRight: true)),
+              SizedBox(width: _listDateColumn, child: _ListHeaderLabel(S.browserColModified, alignRight: true)),
             ],
           ),
         ),
@@ -1190,7 +1191,7 @@ class FileBrowserState extends State<FileBrowser> {
                       ],
                       if (entry.isDrive) ...[
                         const SizedBox(width: 6),
-                        const _ExtensionTag('диск'),
+                        _ExtensionTag(S.browserTagDrive),
                       ],
                       if (videoSelected) ...[
                         const SizedBox(width: 7),
@@ -1274,9 +1275,9 @@ class FileBrowserState extends State<FileBrowser> {
     final radius = BorderRadius.circular(3);
     final sizeText = entry.isFolderLike ? '—' : formatBytes(entry.sizeBytes);
     final meta = entry.isDrive
-        ? 'Логический диск'
+        ? S.browserMetaDrive
         : entry.isFolderLike
-            ? 'Папка'
+            ? S.browserMetaFolder
             : '$sizeText · ${_shortDate(entry.modified)}';
 
     return Material(
@@ -1408,9 +1409,9 @@ class _ExternalSelectionBar extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'ВЫБРАН ФАЙЛ ВНЕ ТЕКУЩЕЙ ПАПКИ',
-                    style: TextStyle(
+                  Text(
+                    S.browserExternalFileTitle,
+                    style: const TextStyle(
                       fontSize: 9.2,
                       fontWeight: FontWeight.w700,
                       letterSpacing: 0.8,
@@ -1436,19 +1437,19 @@ class _ExternalSelectionBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           SecondaryButton(
-            label: 'Перейти в папку',
+            label: S.browserGoToFolder,
             icon: Icons.folder_open_rounded,
             height: 26,
             fontSize: 11.2,
             iconSize: 13.5,
             horizontalPadding: 8,
             onPressed: enabled ? onReveal : null,
-            tooltip: 'Открыть в проводнике папку, где лежит выбранный файл',
+            tooltip: S.browserGoToFolderTooltip,
           ),
           const SizedBox(width: 4),
           IconAction(
             icon: Icons.close_rounded,
-            tooltip: 'Сбросить выбор',
+            tooltip: S.browserClearSelectionTooltip,
             size: 26,
             iconSize: 15,
             onPressed: enabled ? onClear : null,
@@ -1662,7 +1663,7 @@ class _FavoriteSidebarItem extends StatelessWidget {
               ),
             ),
             Tooltip(
-              message: 'Убрать из избранного',
+              message: S.browserRemoveFavoriteTooltip,
               waitDuration: const Duration(milliseconds: 500),
               child: InkWell(
                 onTap: onRemove,
@@ -1695,7 +1696,7 @@ class _FilterToggle extends StatelessWidget {
     final enabled = onTap != null;
     final fg = !enabled ? ClipColors.faint : (active ? ClipColors.accentDark : ClipColors.textSecondary);
     return Tooltip(
-      message: active ? 'Показаны только папки и видео — нажмите, чтобы показать все файлы' : 'Показывать только папки и видео',
+      message: active ? S.browserFilterOnTooltip : S.browserFilterOffTooltip,
       waitDuration: const Duration(milliseconds: 450),
       child: Material(
         color: active ? ClipColors.accentSoft : Colors.white,
@@ -1717,7 +1718,7 @@ class _FilterToggle extends StatelessWidget {
                   Icon(Icons.filter_alt_outlined, size: 14.5, color: fg),
                   const SizedBox(width: 5),
                   Text(
-                    'Видео',
+                    S.browserFilterVideos,
                     style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w600, color: fg, height: 1.1),
                   ),
                 ],
@@ -1777,9 +1778,9 @@ class _ViewSwitch extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          segment(Icons.view_list_rounded, false, 'Список'),
+          segment(Icons.view_list_rounded, false, S.browserViewList),
           const SizedBox(width: 1),
-          segment(Icons.grid_view_rounded, true, 'Плитка'),
+          segment(Icons.grid_view_rounded, true, S.browserViewGrid),
         ],
       ),
     );
@@ -1982,14 +1983,6 @@ class _EntryThumb extends StatelessWidget {
   }
 }
 
-String _pluralRu(int count, String one, String few, String many) {
-  final mod10 = count % 10;
-  final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
-  return many;
-}
-
 String _shortDate(DateTime? date) {
   if (date == null) return '—';
   final local = date.toLocal();
@@ -1999,8 +1992,8 @@ String _shortDate(DateTime? date) {
   final diff = today.difference(day).inDays;
   String two(int v) => v.toString().padLeft(2, '0');
   final time = '${two(local.hour)}:${two(local.minute)}';
-  if (diff == 0) return 'сегодня $time';
-  if (diff == 1) return 'вчера $time';
-  if (local.year == now.year) return '${two(local.day)}.${two(local.month)} $time';
-  return '${two(local.day)}.${two(local.month)}.${local.year % 100}';
+  if (diff == 0) return S.todayShort(time);
+  if (diff == 1) return S.yesterdayShort(time);
+  if (local.year == now.year) return S.dayMonthTime(local, time);
+  return S.dayMonthYearShort(local);
 }

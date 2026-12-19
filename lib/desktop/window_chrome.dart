@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+import '../l10n.dart';
+
 typedef _FindWindowWNative = IntPtr Function(
   Pointer<Utf16> lpClassName,
   Pointer<Utf16> lpWindowName,
@@ -29,8 +31,6 @@ typedef _DwmSetWindowAttributeDart = int Function(
 /// forcing a dark Windows title bar even when Windows itself is set to the
 /// light app theme (window_manager.setBrightness only honours the system theme).
 class WindowChrome {
-  static const String _windowTitle = 'VideoCompressor — сжатие видео для Discord';
-
   static final DynamicLibrary? _user32 =
       Platform.isWindows ? DynamicLibrary.open('user32.dll') : null;
   static final DynamicLibrary? _dwmapi =
@@ -49,7 +49,7 @@ class WindowChrome {
     final setAttribute = _dwmSetWindowAttribute;
     if (findWindow == null || setAttribute == null) return;
 
-    final title = _windowTitle.toNativeUtf16();
+    final title = S.windowTitle.toNativeUtf16();
     final dark = calloc<Int32>();
     try {
       final hwnd = findWindow(nullptr, title);

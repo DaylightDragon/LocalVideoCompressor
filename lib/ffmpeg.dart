@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'cancellation.dart';
 import 'formatting.dart';
+import 'l10n.dart';
 import 'logger.dart';
 import 'models.dart';
 
@@ -64,10 +65,7 @@ class FfmpegLocator {
   static FfmpegTools resolve(AppConfig config) {
     final ffmpeg = findExecutable(config.ffmpegPath);
     if (ffmpeg == null) {
-      throw Clip8Exception(
-        'FFmpeg не найден («${config.ffmpegPath}»). Установите FFmpeg и добавьте его в PATH '
-        'или укажите полный путь в config.json → ffmpegPath.',
-      );
+      throw Clip8Exception(S.ffmpegNotFound(config.ffmpegPath));
     }
 
     String? ffprobe;
@@ -78,10 +76,7 @@ class FfmpegLocator {
     ffprobe ??= findExecutable(p.join(p.dirname(ffmpeg), Platform.isWindows ? 'ffprobe.exe' : 'ffprobe'));
     ffprobe ??= findExecutable('ffprobe');
     if (ffprobe == null) {
-      throw Clip8Exception(
-        'ffprobe не найден рядом с FFmpeg. Обычно он ставится вместе с FFmpeg; '
-        'проверьте PATH или config.json → ffprobePath.',
-      );
+      throw Clip8Exception(S.ffprobeNotFound);
     }
     return FfmpegTools(ffmpeg: ffmpeg, ffprobe: ffprobe);
   }
@@ -106,20 +101,22 @@ class MediaProbe {
         stderrEncoding: utf8,
       );
     } on ProcessException catch (error) {
-      throw Clip8Exception('Не удалось запустить ffprobe: ${error.message}');
+      throw Clip8Exception(S.ffprobeStartFailed(error.message));
     }
     if (result.exitCode != 0) {
       final err = '${result.stderr ?? ''}'.trim();
-      throw Clip8Exception('ffprobe не смог прочитать файл (код ${result.exitCode}).${err.isEmpty ? '' : '\n${_tail(err)}'}');
+      throw Clip8Exception(
+        S.ffprobeReadFailed(result.exitCode, err.isEmpty ? '' : _tail(err)),
+      );
     }
 
     dynamic rootRaw;
     try {
       rootRaw = jsonDecode('${result.stdout}');
     } catch (error) {
-      throw Clip8Exception('ffprobe вернул некорректный ответ: $error');
+      throw Clip8Exception(S.ffprobeInvalidResponse(error));
     }
-    if (rootRaw is! Map) throw Clip8Exception('ffprobe вернул пустой ответ.');
+    if (rootRaw is! Map) throw Clip8Exception(S.ffprobeEmptyResponse);
     final root = Map<String, dynamic>.from(rootRaw);
     final format = root['format'] is Map ? Map<String, dynamic>.from(root['format'] as Map) : <String, dynamic>{};
     final streamsRaw = root['streams'];
@@ -138,11 +135,11 @@ class MediaProbe {
       video = stream;
       break;
     }
-    if (video == null) throw Clip8Exception('В файле не найдена видеодорожка.');
+    if (video == null) throw Clip8Exception(S.noVideoStream);
 
     var width = _toInt(video['width']) ?? 0;
     var height = _toInt(video['height']) ?? 0;
-    if (width <= 0 || height <= 0) throw Clip8Exception('ffprobe не сообщил разрешение видео.');
+    if (width <= 0 || height <= 0) throw Clip8Exception(S.ffprobeNoResolution);
 
     var rotation = 0;
     final sideData = video['side_data_list'];
@@ -172,7 +169,7 @@ class MediaProbe {
         if (d != null && d > (duration ?? 0)) duration = d;
       }
     }
-    if (duration == null || duration <= 0) throw Clip8Exception('Не удалось определить длительность видео.');
+    if (duration == null || duration <= 0) throw Clip8Exception(S.durationUnknown);
 
     var fps = _parseFraction(video['avg_frame_rate']);
     if (fps <= 0) fps = _parseFraction(video['r_frame_rate']);
@@ -231,7 +228,7 @@ class CompressionPlanner {
 
   static int limitBytes(double targetMB) {
     if (targetMB.isNaN || targetMB.isInfinite || targetMB <= 0) {
-      throw Clip8Exception('Некорректный лимит размера: $targetMB МБ.');
+      throw Clip8Exception(S.invalidSizeLimit(targetMB));
     }
     return math.max(100000, (targetMB * 1000000).floor());
   }
@@ -245,7 +242,7 @@ class CompressionPlanner {
     int maxHeight = 1080,
   }) {
     if (media.durationSeconds <= 0.05) {
-      throw Clip8Exception('Видео слишком короткое для сжатия.');
+      throw Clip8Exception(S.videoTooShort);
     }
     final limit = limitBytes(targetMB);
     final budget = (limit * _containerHeadroom * bitrateScale.clamp(0.05, 1.0)).floor();
@@ -264,8 +261,11 @@ class CompressionPlanner {
     if (videoKbps < 20) {
       final maxSeconds = budget * 8.0 / 1000.0 / (20 + audioKbps);
       throw Clip8Exception(
-        'Видео слишком длинное для лимита ${formatTarget(targetMB)} МБ: '
-        'нужно примерно ${formatDuration(maxSeconds)} или меньше (сейчас ${formatDuration(media.durationSeconds)}).',
+        S.videoTooLongForLimit(
+          formatTargetLabel(targetMB),
+          formatDuration(maxSeconds),
+          formatDuration(media.durationSeconds),
+        ),
       );
     }
 
@@ -379,11 +379,11 @@ class CompressionService {
     final input = p.normalize(p.absolute(inputPath));
     final inputFile = File(input);
     if (!await inputFile.exists()) {
-      throw Clip8Exception('Исходный файл не найден: $input');
+      throw Clip8Exception(S.sourceFileNotFound(input));
     }
     final inputSize = await inputFile.length();
     if (inputSize <= 0) {
-      throw Clip8Exception('Исходный файл пуст (0 байт): ${p.basename(input)}');
+      throw Clip8Exception(S.sourceFileEmpty(p.basename(input)));
     }
 
     final limit = CompressionPlanner.limitBytes(targetMB);
@@ -446,7 +446,7 @@ class CompressionService {
 
         final outFile = File(tempOut);
         if (!await outFile.exists()) {
-          throw Clip8Exception('FFmpeg завершился, но не создал выходной файл.');
+          throw Clip8Exception(S.ffmpegNoOutput);
         }
         final actual = await outFile.length();
         _log?.info('attempt $attempt output=$actual bytes limit=$limit');
@@ -474,8 +474,7 @@ class CompressionService {
         await _tryDelete(outFile);
       }
       throw Clip8Exception(
-        'Не удалось уложиться в ${formatTarget(targetMB)} МБ за $_maxAttempts попытки. '
-        'Попробуйте увеличить лимит или включить более медленный preset.',
+        S.couldNotFitLimit(formatTargetLabel(targetMB), _maxAttempts),
       );
     } on CancelledException {
       _log?.info('compression cancelled');
@@ -484,7 +483,7 @@ class CompressionService {
       rethrow;
     } catch (error) {
       _log?.error('compression failed', error);
-      throw Clip8Exception('Не удалось сжать видео: $error');
+      throw Clip8Exception(S.compressionFailed(error));
     } finally {
       await _tryDelete(File(tempOut));
       try {
@@ -642,7 +641,7 @@ class CompressionService {
         runInShell: false,
       );
     } on ProcessException catch (error) {
-      throw Clip8Exception('Не удалось запустить FFmpeg: ${error.message}');
+      throw Clip8Exception(S.ffmpegStartFailed(error.message));
     }
 
     token.onCancel(() {
@@ -710,8 +709,7 @@ class CompressionService {
     if (exitCode != 0) {
       _log?.error('pass $pass failed (exit $exitCode): $stderrText');
       throw Clip8Exception(
-        'FFmpeg завершился с ошибкой (код $exitCode).'
-        '${stderrText.isEmpty ? '' : '\n${_tail(stderrText)}'}',
+        S.ffmpegExitedWithError(exitCode, stderrText.isEmpty ? '' : _tail(stderrText)),
       );
     }
     _log?.info('pass $pass done in ${passWatch.elapsedMilliseconds} ms');

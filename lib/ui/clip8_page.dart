@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../app_controller.dart';
 import '../desktop/hotkey_service.dart';
 import '../formatting.dart';
+import '../l10n.dart';
 import '../models.dart';
 import 'file_browser.dart';
 import 'widgets.dart';
@@ -97,10 +98,10 @@ class _VideoCompressorPageState extends State<Clip8Page> {
       final initial = current != null && Directory(current).existsSync() ? current : null;
       final file = await openFile(
         acceptedTypeGroups: [
-          XTypeGroup(label: 'Видео', extensions: kVideoExtensions.toList()..sort()),
+          XTypeGroup(label: S.videoTypeGroup, extensions: kVideoExtensions.toList()..sort()),
         ],
         initialDirectory: initial,
-        confirmButtonText: 'Выбрать',
+        confirmButtonText: S.selectButton,
       );
       if (file != null) {
         await c.selectFile(file.path);
@@ -109,7 +110,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
         }
       }
     } catch (error) {
-      c.reportExternalError('Не удалось открыть диалог выбора файла: $error');
+      c.reportExternalError(S.fileDialogFailed(error));
     }
     _refocus();
   }
@@ -121,13 +122,13 @@ class _VideoCompressorPageState extends State<Clip8Page> {
       final initial = current.isNotEmpty && Directory(current).existsSync() ? current : null;
       final folder = await getDirectoryPath(
         initialDirectory: initial,
-        confirmButtonText: 'Выбрать папку результатов',
+        confirmButtonText: S.pickOutputFolderDialog,
       );
       if (folder != null) {
         await c.setOutputFolder(folder);
       }
     } catch (error) {
-      c.reportExternalError('Не удалось открыть диалог выбора папки: $error');
+      c.reportExternalError('${S.pickFolderDialogFailedPrefix}: $error');
     }
     _refocus();
   }
@@ -198,10 +199,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   Future<void> _handleDroppedItems(List<DropItem> items) async {
     if (items.isEmpty) return;
     if (c.isBusy) {
-      _showSnack(
-        'Сейчас идёт сжатие — дождитесь завершения или отмените его (Esc), затем перетащите файл.',
-        error: true,
-      );
+      _showSnack(S.dropBusySnack, error: true);
       return;
     }
 
@@ -235,14 +233,10 @@ class _VideoCompressorPageState extends State<Clip8Page> {
       final ok = await c.selectDroppedFile(videoPath);
       if (!mounted) return;
       if (ok) {
-        _showSnack(
-          inCurrentFolder
-              ? 'Выбран файл «$name»'
-              : 'Выбран файл «$name» из другой папки — можно сразу нажимать «Сжать»',
-        );
+        _showSnack(S.droppedSelected(name, fromCurrentFolder: inCurrentFolder));
         _refocus();
       } else {
-        _showSnack('Не удалось выбрать файл «$name».', error: true);
+        _showSnack(S.droppedSelectFailed(name), error: true);
       }
       return;
     }
@@ -257,9 +251,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
     }
 
     _showSnack(
-      rejectedName != null
-          ? '«$rejectedName» не поддерживается. Перетащите видеофайл: mp4, mov, mkv, webm, avi и т.п.'
-          : 'Не удалось распознать перетаскиваемый объект.',
+      rejectedName != null ? S.dropUnsupported(rejectedName) : S.dropUnrecognized,
       error: true,
     );
   }
@@ -346,7 +338,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                                               Positioned.fill(
                                                 child: Semantics(
                                                   button: true,
-                                                  label: 'Вернуться к выбору файла',
+                                                  label: S.backToFileSelectionSemantics,
                                                   child: MouseRegion(
                                                     cursor: SystemMouseCursors.click,
                                                     child: GestureDetector(
@@ -427,12 +419,8 @@ class _Header extends StatelessWidget {
         ? const Color(0xFF3A4359)
         : const Color(0xFFFFB74D).withValues(alpha: 0.6);
     final dotColor = registered ? const Color(0xFF62D19A) : const Color(0xFFFFB74D);
-    final tooltip = registered
-        ? 'Глобальная горячая клавиша: открывает VideoCompressor поверх любого окна. '
-            'Повторное нажатие, когда окно VideoCompressor в фокусе, прячет его обратно в трей. '
-            'Нажмите, чтобы изменить сочетание.'
-        : 'Горячая клавиша не зарегистрирована (вероятно, занята другой программой). '
-            'Нажмите, чтобы выбрать другое сочетание, или открывайте VideoCompressor из трея.';
+    final tooltip =
+        registered ? S.hotkeyChipTooltipRegistered : S.hotkeyChipTooltipUnregistered;
     final radius = BorderRadius.circular(3);
 
     return Container(
@@ -454,11 +442,11 @@ class _Header extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          const Column(
+          Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              const Text(
                 'VideoCompressor',
                 style: TextStyle(
                   color: Colors.white,
@@ -468,10 +456,10 @@ class _Header extends StatelessWidget {
                   height: 1.0,
                 ),
               ),
-              SizedBox(height: 3),
+              const SizedBox(height: 3),
               Text(
-                'ЛОКАЛЬНЫЙ КОМПРЕССОР ВИДЕО ДЛЯ DISCORD',
-                style: TextStyle(
+                S.headerSubtitle,
+                style: const TextStyle(
                   color: Color(0xFF8C97B0),
                   fontSize: 8.4,
                   fontWeight: FontWeight.w600,
@@ -619,7 +607,7 @@ class _SettingsBar extends StatelessWidget {
         children: [
           Expanded(
             child: Tooltip(
-              message: '$folder\nНажмите, чтобы выбрать папку для готовых файлов',
+              message: S.outputFolderTooltip(folder),
               waitDuration: const Duration(milliseconds: 500),
               child: Material(
                 color: Colors.transparent,
@@ -649,9 +637,9 @@ class _SettingsBar extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Text(
-                                'ПАПКА РЕЗУЛЬТАТОВ',
-                                style: TextStyle(
+                              Text(
+                                S.outputFolderLabel,
+                                style: const TextStyle(
                                   color: ClipColors.muted,
                                   fontSize: 9.2,
                                   fontWeight: FontWeight.w700,
@@ -691,14 +679,14 @@ class _SettingsBar extends StatelessWidget {
           _CeilingDropdown(controller: c, onRefocus: onRefocus),
           const SizedBox(width: 6),
           SecondaryButton(
-            label: 'Файл',
+            label: S.fileButton,
             icon: Icons.video_file_outlined,
             onPressed: editable ? onPickFile : null,
             height: 32,
             fontSize: 12.2,
             iconSize: 15,
             horizontalPadding: 10,
-            tooltip: 'Выбрать конкретный видеофайл через системный диалог (Ctrl+O)',
+            tooltip: S.fileButtonTooltip,
           ),
         ],
       ),
@@ -747,16 +735,14 @@ class _LimitDropdown extends StatelessWidget {
     final enabled = c.canEdit;
     return _MenuDropdown<double>(
       icon: Icons.tune_rounded,
-      label: 'Лимит',
+      label: S.limitLabel,
       value: formatTargetLabel(c.targetMB),
-      tooltip: 'Лимит размера файла для Discord. По умолчанию 20 МБ (лимит сервера без бустов); доступны '
-          '8, 10, 12, 20, 25, 50 и 100 МБ, а также пункт «Другой размер…». Выбор запоминается между запусками. '
-          'Сжатие всегда целится чуть ниже лимита.',
+      tooltip: S.limitTooltip,
       enabled: enabled,
       selected: c.targetMB,
       options: [
         for (final value in c.targetOptions) _DropdownOption<double>(value, formatTargetLabel(value)),
-        const _DropdownOption<double>(_customSizeValue, 'Другой размер…'),
+        _DropdownOption<double>(_customSizeValue, S.customSizeOption),
       ],
       onSelected: (value) => unawaited(_handleSelected(context, value)),
     );
@@ -792,11 +778,11 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
     final raw = _textController.text.trim().replaceAll(',', '.');
     final parsed = double.tryParse(raw);
     if (parsed == null || !parsed.isFinite) {
-      setState(() => _error = 'Введите число, например 45 или 49,5.');
+      setState(() => _error = S.enterNumberError);
       return;
     }
     if (parsed < 0.5 || parsed > 2000) {
-      setState(() => _error = 'Допустимый диапазон: от 0,5 до 2000 МБ.');
+      setState(() => _error = S.rangeError);
       return;
     }
     final normalized = double.parse(parsed.toStringAsFixed(1));
@@ -838,15 +824,15 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
                       child: const Icon(Icons.tune_rounded, size: 17, color: ClipColors.accent),
                     ),
                     const SizedBox(width: 9),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Другой размер файла',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ClipColors.text),
+                        S.customSizeTitle,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ClipColors.text),
                       ),
                     ),
                     IconAction(
                       icon: Icons.close_rounded,
-                      tooltip: 'Закрыть',
+                      tooltip: S.closeTooltip,
                       size: 28,
                       iconSize: 18,
                       onPressed: () => Navigator.of(context).pop(),
@@ -854,10 +840,9 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  'Лимит в мегабайтах: 1 МБ = 1 000 000 байт, шаг — 0,1 МБ. '
-                  'Готовый файл гарантированно не превысит это значение (кодирование целится примерно в 96,5% лимита).',
-                  style: TextStyle(fontSize: 12.0, color: ClipColors.textSecondary, height: 1.35),
+                Text(
+                  S.customSizeHelp,
+                  style: const TextStyle(fontSize: 12.0, color: ClipColors.textSecondary, height: 1.35),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -879,8 +864,8 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
                   },
                   onSubmitted: (_) => _apply(),
                   decoration: InputDecoration(
-                    hintText: '49,5',
-                    suffixText: 'МБ',
+                    hintText: S.customSizeHint,
+                    suffixText: S.unitMB,
                     errorText: _error,
                     filled: true,
                     fillColor: ClipColors.field,
@@ -909,7 +894,7 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     SecondaryButton(
-                      label: 'Отмена',
+                      label: S.cancel,
                       onPressed: () => Navigator.of(context).pop(),
                       height: 34,
                       fontSize: 12.4,
@@ -917,7 +902,7 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
                     ),
                     const SizedBox(width: 6),
                     PrimaryButton(
-                      label: 'Применить',
+                      label: S.apply,
                       icon: Icons.check_rounded,
                       onPressed: _apply,
                       height: 34,
@@ -946,11 +931,9 @@ class _CeilingDropdown extends StatelessWidget {
     final enabled = c.canEdit;
     return _MenuDropdown<int>(
       icon: Icons.aspect_ratio_rounded,
-      label: 'Потолок',
+      label: S.ceilingLabel,
       value: formatResolutionCeiling(c.config.maxHeight),
-      tooltip: 'Потолок разрешения результата. VideoCompressor не апскейлит: если исходник меньше, он останется как есть. '
-          'Потолок ограничивает высоту при любом соотношении сторон (16:9, 4:3, 9:16, 21:9 и т.д.) — пропорции сохраняются. '
-          'Меньший потолок даёт более чистую картинку в пределах того же лимита.',
+      tooltip: S.ceilingTooltip,
       enabled: enabled,
       selected: c.config.maxHeight,
       options: [
@@ -1085,18 +1068,18 @@ class _DetailsStrip extends StatelessWidget {
     final c = controller;
     final file = c.selectedFile;
     if (file == null || c.selectedPath == null) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(horizontal: 2),
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Row(
           children: [
-            Icon(Icons.info_outline_rounded, size: 14, color: ClipColors.muted),
-            SizedBox(width: 6),
+            const Icon(Icons.info_outline_rounded, size: 14, color: ClipColors.muted),
+            const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Видео не выбрано — кликните по видеофайлу в проводнике выше или нажмите «Файл».',
+                S.noVideoSelectedHint,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.8, color: ClipColors.muted, fontWeight: FontWeight.w500),
+                style: const TextStyle(fontSize: 11.8, color: ClipColors.muted, fontWeight: FontWeight.w500),
               ),
             ),
           ],
@@ -1112,39 +1095,40 @@ class _DetailsStrip extends StatelessWidget {
     String line2;
     Color line2Color = ClipColors.textSecondary;
     if (c.selectedIsWriting && c.phase == AppPhase.idle) {
-      line2 = 'Файл ещё дописывается — можно нажать «Сжать», VideoCompressor сам дождётся завершения рендера.';
+      line2 = S.fileStillWritingLine;
       line2Color = ClipColors.warning;
     } else if (error != null) {
       line2 = error;
       line2Color = ClipColors.danger;
     } else if (media == null || plan == null) {
-      line2 = loading ? 'Чтение параметров файла…' : 'Параметры пока неизвестны.';
+      line2 = loading ? S.readingFileDetails : S.detailsUnknown;
       line2Color = ClipColors.muted;
     } else if (c.selectedFitsLimit) {
       line2 = '${formatBytes(file.sizeBytes)} ≤ ${formatTargetLabel(c.targetMB)}  ·  '
-          '${formatDuration(media.durationSeconds)}  ·  ${media.width}×${media.height} @ ${formatFps(media.fps)} fps  ·  сжатие не требуется';
+          '${formatDuration(media.durationSeconds)}  ·  ${media.width}×${media.height} @ ${formatFps(media.fps)} fps  ·  '
+          '${S.noCompressionNeededSuffix}';
     } else {
       final resolution = plan.resize
           ? '${media.width}×${media.height} → ${plan.outputWidth}×${plan.outputHeight}'
           : '${plan.outputWidth}×${plan.outputHeight}';
       line2 = '${formatBytes(file.sizeBytes)} → ≈ ${formatMegabytes(plan.budgetBytes)}  ·  '
           '${formatDuration(media.durationSeconds)}  ·  $resolution @ ${formatFps(plan.outputFps)} fps  ·  '
-          '~${plan.videoKbps} кбит/с видео${plan.hasAudio ? ' + ${plan.audioKbps} аудио' : ''}';
+          '~${S.videoBitrate(plan.videoKbps)}${plan.hasAudio ? ' + ${S.audioBitrate(plan.audioKbps)}' : ''}';
     }
 
     Widget pill;
     if (c.selectedIsWriting && c.phase == AppPhase.idle) {
-      pill = const StatusPill(
-        text: 'ещё пишется — подожду',
+      pill = StatusPill(
+        text: S.pillWriting,
         foreground: ClipColors.warning,
         background: ClipColors.warningBg,
         border: ClipColors.warningBorder,
         spinner: true,
-        tooltip: 'Файл ещё пишется (рендерится). Нажмите «Сжать» (Enter) — VideoCompressor подождёт, пока рендер закончится, и только потом начнёт сжатие. Оригинал не изменяется.',
+        tooltip: S.pillWritingTooltip,
       );
     } else if (error != null) {
       pill = StatusPill(
-        text: media == null ? 'недоступно' : 'лимит не подходит',
+        text: media == null ? S.pillUnavailable : S.pillLimitUnsuitable,
         foreground: ClipColors.danger,
         background: ClipColors.dangerBg,
         border: ClipColors.dangerBorder,
@@ -1152,40 +1136,40 @@ class _DetailsStrip extends StatelessWidget {
         tooltip: error,
       );
     } else if (c.phase == AppPhase.encoding) {
-      pill = const StatusPill(
-        text: 'сжимаю…',
+      pill = StatusPill(
+        text: S.pillCompressing,
         foreground: ClipColors.accentDark,
         background: ClipColors.accentSoft,
         border: ClipColors.accentBorder,
         spinner: true,
       );
     } else if (c.phase == AppPhase.result) {
-      pill = const StatusPill(
-        text: 'готово',
+      pill = StatusPill(
+        text: S.pillDone,
         foreground: ClipColors.success,
         background: ClipColors.successBg,
         border: ClipColors.successBorder,
         icon: Icons.check_circle_outline_rounded,
       );
     } else if (c.selectedFitsLimit) {
-      pill = const StatusPill(
-        text: 'уже ≤ лимита',
+      pill = StatusPill(
+        text: S.pillAlreadyFits,
         foreground: ClipColors.success,
         background: ClipColors.successBg,
         border: ClipColors.successBorder,
         icon: Icons.check_circle_outline_rounded,
       );
     } else if (media == null && loading) {
-      pill = const StatusPill(
-        text: 'проверяю…',
+      pill = StatusPill(
+        text: S.pillChecking,
         foreground: ClipColors.textSecondary,
         background: ClipColors.field,
         border: ClipColors.divider,
         spinner: true,
       );
     } else {
-      pill = const StatusPill(
-        text: 'готов к сжатию',
+      pill = StatusPill(
+        text: S.pillReady,
         foreground: ClipColors.success,
         background: ClipColors.successBg,
         border: ClipColors.successBorder,
@@ -1311,27 +1295,27 @@ class _ActionPanel extends StatelessWidget {
     final fits = c.selectedFitsLimit;
     final targetLabel = formatTargetLabel(c.targetMB);
 
-    final label = fits ? 'Скопировать в буфер для Discord' : 'Сжать до $targetLabel';
+    final label = fits ? S.copyToDiscordLabel : S.compressToLabel(targetLabel);
     final icon = fits ? Icons.content_copy_rounded : Icons.bolt_rounded;
 
     final String hint;
     if (!hasSelection) {
-      hint = 'Выберите видео в проводнике выше или перетащите файл в окно.';
+      hint = S.idleHintNoSelection;
     } else if (fits) {
-      hint = 'Файл уже не больше $targetLabel — сжатие не нужно. Enter скопирует оригинал в буфер для Discord.';
+      hint = S.idleHintFits(targetLabel);
     } else {
-      hint = 'Enter — начать. Оригинал не изменяется; готовый файл автоматически попадёт в буфер обмена.';
+      hint = S.idleHintCompress;
     }
 
     final String subline;
     Color sublineColor = ClipColors.muted;
     IconData sublineIcon = Icons.folder_outlined;
     if (hasSelection && c.selectedIsWriting) {
-      subline = 'Файл ещё дописывается — можно нажать «Сжать», VideoCompressor подождёт завершения рендера.';
+      subline = S.fileStillWritingLine;
       sublineColor = ClipColors.warning;
       sublineIcon = Icons.hourglass_top_rounded;
     } else {
-      subline = 'Сохраню в: ${c.config.outputFolder}';
+      subline = S.saveToSubline(c.config.outputFolder);
     }
 
     return Column(
@@ -1419,7 +1403,7 @@ class _ActionPanel extends StatelessWidget {
   Widget _buildWaiting(BuildContext context) {
     final c = controller;
     final ws = c.waitStatus;
-    final name = c.activeInputName ?? 'файл';
+    final name = c.activeInputName ?? S.fileFallbackName;
     final waited = ws?.waited ?? Duration.zero;
 
     return Row(
@@ -1440,12 +1424,12 @@ class _ActionPanel extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                c.cancelling ? 'Останавливаю ожидание…' : 'Жду завершения рендера…',
+                c.cancelling ? S.waitingStopping : S.waitingTitle,
                 style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: ClipColors.text),
               ),
               const SizedBox(height: 3),
               Text(
-                '«$name» ещё записывается. Сжатие начнётся автоматически, как только файл перестанет меняться и рендер отпустит его.',
+                S.waitingDescription(name),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11.9, color: ClipColors.textSecondary, height: 1.3),
@@ -1455,15 +1439,15 @@ class _ActionPanel extends StatelessWidget {
                 spacing: 14,
                 runSpacing: 4,
                 children: [
-                  MetaItem(icon: Icons.hourglass_bottom_rounded, text: 'жду ${formatDuration(waited.inSeconds)}'),
+                  MetaItem(icon: Icons.hourglass_bottom_rounded, text: S.waitingFor(formatDuration(waited.inSeconds))),
                   if (ws != null && ws.sizeBytes > 0)
                     MetaItem(icon: Icons.sd_storage_outlined, text: formatBytes(ws.sizeBytes)),
                   if (ws != null && ws.locked)
-                    const MetaItem(icon: Icons.lock_outline_rounded, text: 'файл открыт на запись'),
+                    MetaItem(icon: Icons.lock_outline_rounded, text: S.waitingFileOpenForWrite),
                   if (ws != null && ws.stableSeconds > 0)
                     MetaItem(
                       icon: Icons.timer_outlined,
-                      text: 'не меняется ${formatElapsedShort(Duration(milliseconds: (ws.stableSeconds * 1000).round()))}',
+                      text: S.waitingNotChanging(formatElapsedShort(Duration(milliseconds: (ws.stableSeconds * 1000).round()))),
                     ),
                 ],
               ),
@@ -1472,7 +1456,7 @@ class _ActionPanel extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         SecondaryButton(
-          label: c.cancelling ? 'Останавливаю…' : 'Отмена (Esc)',
+          label: c.cancelling ? S.stoppingButton : S.cancelEscButton,
           icon: Icons.close_rounded,
           onPressed: c.cancelling ? null : c.cancelCurrent,
           height: 34,
@@ -1494,10 +1478,10 @@ class _ActionPanel extends StatelessWidget {
     final eta = progress?.eta;
     final elapsed = progress?.elapsed ?? Duration.zero;
 
-    final phaseTitle = pass == 1 ? 'Проход 1 из 2 · анализ и сбор статистики' : 'Проход 2 из 2 · финальное кодирование';
+    final phaseTitle = S.passTitle(pass);
     final percent = (overall * 100).clamp(0, 100).toStringAsFixed(0);
-    final etaText = eta == null ? 'осталось — оцениваю…' : 'осталось ~${formatDuration(eta.inSeconds)}';
-    final speedText = speed <= 0 ? 'скорость —' : 'скорость ${_formatSpeed(speed)}×';
+    final etaText = eta == null ? S.etaEstimating : S.etaLeft(formatDuration(eta.inSeconds));
+    final speedText = speed <= 0 ? S.speedUnknown : S.speedValue(_formatSpeed(speed));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1530,7 +1514,7 @@ class _ActionPanel extends StatelessWidget {
                       if (attempt > 1) ...[
                         const SizedBox(width: 8),
                         StatusPill(
-                          text: 'попытка $attempt из 3',
+                          text: S.attemptOf(attempt, 3),
                           foreground: ClipColors.warning,
                           background: ClipColors.warningBg,
                           border: ClipColors.warningBorder,
@@ -1547,11 +1531,11 @@ class _ActionPanel extends StatelessWidget {
                     children: [
                       MetaItem(icon: Icons.speed_rounded, text: speedText),
                       MetaItem(icon: Icons.timer_outlined, text: etaText),
-                      MetaItem(icon: Icons.schedule_rounded, text: 'прошло ${formatDuration(elapsed.inSeconds)}'),
+                      MetaItem(icon: Icons.schedule_rounded, text: S.elapsedTime(formatDuration(elapsed.inSeconds))),
                       if (plan != null)
                         MetaItem(
                           icon: Icons.hd_outlined,
-                          text: '${plan.outputWidth}×${plan.outputHeight} · ~${plan.totalKbps} кбит/с',
+                          text: '${plan.outputWidth}×${plan.outputHeight} · ~${plan.totalKbps} ${S.kbpsUnit}',
                         ),
                     ],
                   ),
@@ -1576,7 +1560,7 @@ class _ActionPanel extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 SecondaryButton(
-                  label: c.cancelling ? 'Останавливаю…' : 'Отмена (Esc)',
+                  label: c.cancelling ? S.stoppingButton : S.cancelEscButton,
                   icon: Icons.close_rounded,
                   onPressed: c.cancelling ? null : c.cancelCurrent,
                   height: 32,
@@ -1589,9 +1573,9 @@ class _ActionPanel extends StatelessWidget {
         ),
         if (c.cancelling) ...[
           const SizedBox(height: 7),
-          const Text(
-            'Останавливаю FFmpeg и удаляю временные файлы…',
-            style: TextStyle(fontSize: 11.4, color: ClipColors.muted),
+          Text(
+            S.stoppingFfmpegNote,
+            style: const TextStyle(fontSize: 11.4, color: ClipColors.muted),
           ),
         ],
       ],
@@ -1605,15 +1589,15 @@ class _ActionPanel extends StatelessWidget {
     final skipped = r.skipped;
     final saved = (r.savedFraction * 100).round();
     final title = skipped
-        ? 'Файл уже укладывается в лимит'
-        : 'Готово: ${formatBytes(r.outputBytes)}  ·  −$saved%';
+        ? S.resultFitsTitle
+        : S.resultDoneTitle(formatBytes(r.outputBytes), saved);
     final outName = p.basename(r.outputPath);
 
     final details = skipped
-        ? '$outName  ·  ${formatBytes(r.outputBytes)} ≤ ${formatTargetLabel(r.limitMB)}  ·  скопирую оригинал без изменений'
+        ? S.resultFitsDetails(outName, formatBytes(r.outputBytes), formatTargetLabel(r.limitMB))
         : '$outName  ·  ${plan!.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps  ·  '
             '${formatDuration(plan.durationSeconds)}  ·  ${formatBytes(r.inputBytes)} → ${formatBytes(r.outputBytes)}'
-            '${r.attempts > 1 ? '  ·  попыток: ${r.attempts}' : ''}';
+            '${r.attempts > 1 ? S.resultAttemptsSuffix(r.attempts) : ''}';
 
     IconData hintIcon;
     String hintText;
@@ -1623,43 +1607,39 @@ class _ActionPanel extends StatelessWidget {
 
     if (c.copyingResult) {
       hintIcon = Icons.sync_rounded;
-      hintText = 'Копирую файл в буфер обмена…';
+      hintText = S.resultCopyingClipboard;
       hintFg = ClipColors.accentDark;
       hintBg = ClipColors.accentSoft;
       hintBorder = ClipColors.accentBorder;
     } else if (c.clipboardHasResult) {
       if (c.openingDiscord) {
         hintIcon = Icons.open_in_new_rounded;
-        hintText = 'Файл в буфере. Открываю Discord…';
+        hintText = S.resultOpeningDiscord;
         hintFg = ClipColors.success;
         hintBg = ClipColors.successBg;
         hintBorder = ClipColors.successBorder;
       } else if (c.discordOpenFailed) {
         hintIcon = Icons.info_outline_rounded;
-        hintText = 'Файл уже в буфере, но открыть Discord автоматически не удалось. '
-            'Откройте Discord вручную и нажмите Ctrl+V.';
+        hintText = S.resultDiscordOpenFailed;
         hintFg = ClipColors.warning;
         hintBg = ClipColors.warningBg;
         hintBorder = ClipColors.warningBorder;
       } else if (c.revealError != null) {
         hintIcon = Icons.info_outline_rounded;
-        hintText = 'Файл уже в буфере обмена. ${c.revealError}';
+        hintText = S.resultInClipboardWithError(c.revealError!);
         hintFg = ClipColors.warning;
         hintBg = ClipColors.warningBg;
         hintBorder = ClipColors.warningBorder;
       } else {
         hintIcon = Icons.check_circle_outline_rounded;
-        hintText = 'Файл уже в буфере обмена. Откройте Discord и нажмите Ctrl+V — '
-            'или нажмите «Скопировать и открыть Discord».';
+        hintText = S.resultInClipboard;
         hintFg = ClipColors.success;
         hintBg = ClipColors.successBg;
         hintBorder = ClipColors.successBorder;
       }
     } else {
       hintIcon = Icons.error_outline_rounded;
-      hintText = 'Не удалось положить файл в буфер обмена'
-          '${c.clipboardError == null ? '' : ' (${c.clipboardError})'}. '
-          'Нажмите «Скопировать файл» ещё раз или перетащите файл из папки вручную.';
+      hintText = S.resultClipboardFailed(c.clipboardError == null ? '' : ' (${c.clipboardError})');
       hintFg = ClipColors.danger;
       hintBg = ClipColors.dangerBg;
       hintBorder = ClipColors.dangerBorder;
@@ -1762,8 +1742,8 @@ class _ActionPanel extends StatelessWidget {
           children: [
             PrimaryButton(
               label: c.openingDiscord
-                  ? 'Открываю Discord…'
-                  : (c.copyingResult ? 'Копирую…' : 'Скопировать и открыть Discord'),
+                  ? S.openingDiscordButton
+                  : (c.copyingResult ? S.copyingButton : S.copyAndOpenDiscord),
               icon: Icons.forum_rounded,
               height: 36,
               fontSize: 12.8,
@@ -1776,7 +1756,7 @@ class _ActionPanel extends StatelessWidget {
                     },
             ),
             SecondaryButton(
-              label: c.copyingResult ? 'Копирую…' : 'Скопировать файл',
+              label: c.copyingResult ? S.copyingButton : S.copyFile,
               icon: Icons.content_copy_rounded,
               height: 36,
               fontSize: 12.2,
@@ -1787,10 +1767,10 @@ class _ActionPanel extends StatelessWidget {
                       unawaited(c.copyResultAgain());
                       onRefocus();
                     },
-              tooltip: 'Положить готовый файл в буфер обмена (потом Ctrl+V в Discord)',
+              tooltip: S.copyFileTooltip,
             ),
             SecondaryButton(
-              label: 'Показать в папке',
+              label: S.showInFolder,
               icon: Icons.folder_open_rounded,
               height: 36,
               fontSize: 12.2,
@@ -1802,7 +1782,7 @@ class _ActionPanel extends StatelessWidget {
               tooltip: r.outputPath,
             ),
             SecondaryButton(
-              label: 'Ещё файл',
+              label: S.nextFile,
               icon: Icons.refresh_rounded,
               height: 36,
               fontSize: 12.2,
@@ -1811,7 +1791,7 @@ class _ActionPanel extends StatelessWidget {
                 c.resetToIdleAndRefresh();
                 onRefocus();
               },
-              tooltip: 'Вернуться к проводнику и выбрать следующий файл',
+              tooltip: S.nextFileTooltip,
             ),
           ],
         ),
@@ -1883,14 +1863,14 @@ class _Footer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Row(
+    return Row(
       children: [
         Expanded(
           child: Text(
-            'ОРИГИНАЛЫ НЕ ИЗМЕНЯЮТСЯ  ·  FFMPEG  ·  ЛОКАЛЬНО',
+            S.footerLeft,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 9.4,
               letterSpacing: 0.7,
               color: ClipColors.muted,
@@ -1898,12 +1878,12 @@ class _Footer extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(width: 12),
+        const SizedBox(width: 12),
         Text(
-          'Enter — действие  ·  F5 — обновить  ·  Ctrl+O — файл  ·  Esc — в трей',
+          S.footerRight,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 10.4, color: ClipColors.muted, fontWeight: FontWeight.w500),
+          style: const TextStyle(fontSize: 10.4, color: ClipColors.muted, fontWeight: FontWeight.w500),
         ),
       ],
     );
@@ -1941,7 +1921,7 @@ class _DropOverlay extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            busy ? 'СЕЙЧАС ИДЁТ СЖАТИЕ' : 'ОТПУСТИТЕ ВИДЕО',
+            busy ? S.dropOverlayBusyTitle : S.dropOverlayTitle,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 18,
@@ -1953,9 +1933,7 @@ class _DropOverlay extends StatelessWidget {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 540),
             child: Text(
-              busy
-                  ? 'Дождитесь завершения текущего сжатия или отмените его (Esc), затем перетащите файл ещё раз.'
-                  : 'Файл будет выбран для сжатия, даже если он лежит в другой папке. Переходить в его директорию не нужно.',
+              busy ? S.dropOverlayBusyBody : S.dropOverlayBody,
               textAlign: TextAlign.center,
               style: const TextStyle(color: Color(0xFFB9C4DA), fontSize: 12.4, height: 1.35),
             ),
@@ -2040,13 +2018,13 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
     final keyName = hotkeyKeyNameForPhysicalKey(physical);
     if (keyName == null) {
       setState(() {
-        _error = 'Эта клавиша пока не поддерживается. Используйте буквы, цифры, Numpad, F1–F12, Space, Enter, стрелки или навигационные клавиши.';
+        _error = S.hotkeyDialogUnsupportedKey;
       });
       return KeyEventResult.handled;
     }
     if (modifiers.isEmpty) {
       setState(() {
-        _error = 'Добавьте хотя бы один модификатор: Ctrl, Alt, Shift или Win.';
+        _error = S.hotkeyDialogNeedModifier;
       });
       return KeyEventResult.handled;
     }
@@ -2054,7 +2032,7 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
     final spec = buildHotkeySpec(modifiers: modifiers, keyName: keyName);
     if (!isValidHotkeySpec(spec)) {
       setState(() {
-        _error = 'Это сочетание не поддерживается. Попробуйте другое.';
+        _error = S.hotkeyDialogUnsupportedCombo;
       });
       return KeyEventResult.handled;
     }
@@ -2105,15 +2083,15 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                       child: const Icon(Icons.keyboard_rounded, size: 17, color: ClipColors.accent),
                     ),
                     const SizedBox(width: 9),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Глобальная горячая клавиша',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ClipColors.text),
+                        S.hotkeyDialogTitle,
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ClipColors.text),
                       ),
                     ),
                     IconAction(
                       icon: Icons.close_rounded,
-                      tooltip: 'Закрыть',
+                      tooltip: S.closeTooltip,
                       size: 28,
                       iconSize: 18,
                       onPressed: () => Navigator.of(context).pop(),
@@ -2121,9 +2099,9 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  'Нажмите новое сочетание клавиш. Старая клавиша временно отключена, пока открыт этот диалог.',
-                  style: TextStyle(fontSize: 12.2, color: ClipColors.textSecondary, height: 1.35),
+                Text(
+                  S.hotkeyDialogDescription,
+                  style: const TextStyle(fontSize: 12.2, color: ClipColors.textSecondary, height: 1.35),
                 ),
                 const SizedBox(height: 12),
                 Focus(
@@ -2147,9 +2125,9 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'НОВОЕ СОЧЕТАНИЕ',
-                            style: TextStyle(
+                          Text(
+                            S.hotkeyDialogNewComboLabel,
+                            style: const TextStyle(
                               fontSize: 9.4,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 0.9,
@@ -2158,7 +2136,7 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            _capturedSpec == null ? 'Нажмите сочетание клавиш…' : formatHotkey(_capturedSpec!),
+                            _capturedSpec == null ? S.hotkeyDialogPressCombo : formatHotkey(_capturedSpec!),
                             style: const TextStyle(
                               fontSize: 19,
                               fontWeight: FontWeight.w800,
@@ -2174,9 +2152,7 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  _error ??
-                      'Например: Alt + Numpad 7, Ctrl + Alt + V или Ctrl + Shift + F9. '
-                          'Нужен хотя бы один модификатор: Ctrl, Alt, Shift или Win.',
+                  _error ?? S.hotkeyDialogExample,
                   style: TextStyle(
                     fontSize: 11.6,
                     color: _error != null ? ClipColors.danger : ClipColors.muted,
@@ -2188,7 +2164,7 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                 Row(
                   children: [
                     SecondaryButton(
-                      label: 'Сбросить на Alt+Numpad7',
+                      label: S.hotkeyDialogReset,
                       onPressed: _resetToDefault,
                       height: 34,
                       fontSize: 12.0,
@@ -2197,7 +2173,7 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                     ),
                     const Spacer(),
                     SecondaryButton(
-                      label: 'Отмена',
+                      label: S.cancel,
                       onPressed: () => Navigator.of(context).pop(),
                       height: 34,
                       fontSize: 12.4,
@@ -2205,7 +2181,7 @@ class _HotkeyDialogState extends State<_HotkeyDialog> {
                     ),
                     const SizedBox(width: 6),
                     PrimaryButton(
-                      label: 'Сохранить',
+                      label: S.save,
                       icon: Icons.check_rounded,
                       height: 34,
                       fontSize: 12.6,

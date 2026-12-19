@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
+import 'l10n.dart';
+
 /// Video extensions VideoCompressor treats as compressible input files.
 const Set<String> kVideoExtensions = {
   'mp4',
@@ -379,7 +381,7 @@ class CancelledException implements Exception {
   const CancelledException();
 
   @override
-  String toString() => 'Отменено';
+  String toString() => S.cancelled;
 }
 
 String _formatNumber(double value) {

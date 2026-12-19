@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'l10n.dart';
 import 'models.dart';
 
 /// Lists video files directly inside [folder], newest first.
@@ -12,10 +13,10 @@ class VideoScanner {
   static Future<FileScanResult> scan(String folder, {int maxCount = 40}) async {
     final trimmed = folder.trim();
     if (trimmed.isEmpty) {
-      return const FileScanResult(
-        files: [],
+      return FileScanResult(
+        files: const [],
         totalVideos: 0,
-        error: 'Папка с видео не выбрана.',
+        error: S.folderNotSelected,
         folderMissing: true,
       );
     }
@@ -31,7 +32,7 @@ class VideoScanner {
       return FileScanResult(
         files: const [],
         totalVideos: 0,
-        error: 'Папка не найдена: $trimmed',
+        error: S.folderNotFound(trimmed),
         folderMissing: true,
       );
     }
@@ -57,13 +58,13 @@ class VideoScanner {
       return FileScanResult(
         files: const [],
         totalVideos: 0,
-        error: 'Не удалось прочитать папку: ${error.message}',
+        error: S.folderReadFailed(error.message),
       );
     } catch (error) {
       return FileScanResult(
         files: const [],
         totalVideos: 0,
-        error: 'Не удалось прочитать папку: $error',
+        error: S.folderReadFailed(error),
       );
     }
 

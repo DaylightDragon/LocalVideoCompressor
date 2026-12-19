@@ -14,6 +14,7 @@ import 'ffmpeg.dart';
 import 'file_activity.dart';
 import 'file_scanner.dart';
 import 'formatting.dart';
+import 'l10n.dart';
 import 'logger.dart';
 import 'models.dart';
 import 'thumbnails.dart';
@@ -176,7 +177,7 @@ class AppController extends ChangeNotifier {
     final normalized = spec.trim();
     if (!isValidHotkeySpec(normalized)) {
       await resumeCurrentHotkey();
-      return 'Такое сочетание не поддерживается.';
+      return S.hotkeyUnsupportedShort;
     }
 
     final previousConfigured = config.hotkey;
@@ -201,8 +202,7 @@ class AppController extends ChangeNotifier {
     hotkeyFallbackUsed = !previousValid;
     log.error('hotkey: could not register "$normalized"; rollback="$rollbackSpec" restored=$restored');
     notifyListeners();
-    return 'Не удалось назначить ${formatHotkey(normalized)}: возможно, сочетание уже занято другой программой. '
-        'Оставлено ${formatHotkey(rollbackSpec)}.';
+    return S.hotkeyAssignFailed(formatHotkey(normalized), formatHotkey(rollbackSpec));
   }
 
   String get hotkeyDisplay => formatHotkey(activeHotkeySpec);
@@ -210,15 +210,12 @@ class AppController extends ChangeNotifier {
   String? get systemNotice {
     final parts = <String>[];
     if (!hotkeyRegistered) {
-      parts.add(
-        'Горячая клавиша ${formatHotkey(activeHotkeySpec)} не занята (возможно, её использует другая программа). '
-        'Открывайте VideoCompressor из системного трея.',
-      );
+      parts.add(S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
     } else if (hotkeyFallbackUsed) {
-      parts.add('Горячая клавиша из config.json не распознана — использую ${formatHotkey(activeHotkeySpec)}.');
+      parts.add(S.hotkeyConfigNotRecognized(formatHotkey(activeHotkeySpec)));
     }
     if (configWarning != null) parts.add(configWarning!);
-    if (configSaveError != null) parts.add('Настройки не сохранены: $configSaveError');
+    if (configSaveError != null) parts.add(S.settingsNotSaved(configSaveError!));
     return parts.isEmpty ? null : parts.join(' ');
   }
 
@@ -336,7 +333,7 @@ class AppController extends ChangeNotifier {
         // pointing at the real newest file in the scanned folder.
         files = [file, ...files];
       } catch (error) {
-        actionError = 'Не удалось открыть файл: $error';
+        actionError = '${S.openFileFailedPrefix}: $error';
         notifyListeners();
         return;
       }
@@ -587,7 +584,7 @@ class AppController extends ChangeNotifier {
       if (gen != _detailsGeneration) return;
       selectedMedia = null;
       selectedPlan = null;
-      detailsError = 'Не удалось прочитать параметры: $error';
+      detailsError = '${S.readDetailsFailedPrefix}: $error';
     } finally {
       if (gen == _detailsGeneration) {
         detailsLoading = false;
@@ -787,7 +784,7 @@ class AppController extends ChangeNotifier {
 
       if (stat == null) {
         if (sawFile || waitWatch.elapsedMilliseconds > 4000) {
-          throw Clip8Exception('Файл исчез или стал недоступен: ${p.basename(path)}');
+          throw Clip8Exception(S.fileDisappeared(p.basename(path)));
         }
       } else {
         sawFile = true;
@@ -852,7 +849,7 @@ class AppController extends ChangeNotifier {
 
     try {
       if (!await File(path).exists()) {
-        throw Clip8Exception('Файл больше не существует: ${p.basename(path)}');
+        throw Clip8Exception(S.fileNoLongerExists(p.basename(path)));
       }
 
       await _waitUntilReady(path, token);
@@ -906,7 +903,7 @@ class AppController extends ChangeNotifier {
       final copied = await _putResultOnClipboard('auto-copy');
       copyingResult = false;
       clipboardHasResult = copied;
-      clipboardError = copied ? null : 'не удалось записать файл в буфер обмена';
+      clipboardError = copied ? null : S.clipboardWriteFailed;
       notifyListeners();
       log.info('auto clipboard copy: ${copied ? 'ok' : 'failed'}');
 
@@ -917,10 +914,10 @@ class AppController extends ChangeNotifier {
       }
     } on CancelledException {
       log.info('compression cancelled by user');
-      _returnToIdle(idleMessage: 'Сжатие отменено. Оригинал не изменён.');
+      _returnToIdle(idleMessage: S.compressionCancelled);
     } catch (error) {
       log.error('compression failed', error);
-      final message = error is Clip8Exception ? error.message : 'Непредвиденная ошибка: $error';
+      final message = error is Clip8Exception ? error.message : S.unexpectedError(error);
       _returnToIdle(error: message);
     } finally {
       token.clearListeners();
@@ -986,7 +983,7 @@ class AppController extends ChangeNotifier {
     final copied = await _putResultOnClipboard('copy-again');
     copyingResult = false;
     clipboardHasResult = copied;
-    clipboardError = copied ? null : 'не удалось записать файл в буфер обмена';
+    clipboardError = copied ? null : S.clipboardWriteFailed;
     notifyListeners();
   }
 
@@ -1000,7 +997,7 @@ class AppController extends ChangeNotifier {
 
     final copied = await _putResultOnClipboard('discord');
     clipboardHasResult = copied;
-    clipboardError = copied ? null : 'не удалось записать файл в буфер обмена';
+    clipboardError = copied ? null : S.clipboardWriteFailed;
     if (copied) {
       final opened = await _systemActions!.openDiscord();
       discordOpenFailed = !opened;
@@ -1018,7 +1015,7 @@ class AppController extends ChangeNotifier {
       await _systemActions!.revealFile(current.outputPath);
     } catch (error) {
       log.error('reveal failed', error);
-      revealError = 'Не удалось открыть проводник: $error';
+      revealError = '${S.revealFailedPrefix}: $error';
       notifyListeners();
     }
   }

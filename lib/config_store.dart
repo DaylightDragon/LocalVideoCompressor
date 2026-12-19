@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'models.dart';
 import 'file_activity.dart';
+import 'l10n.dart';
 
 class AppPaths {
   AppPaths._(this.configDir, this.configFile, this.logFile);
@@ -158,7 +159,7 @@ class ConfigStore {
       final raw = paths.configFile.readAsStringSync();
       final decoded = jsonDecode(raw);
       if (decoded is! Map) {
-        throw const FormatException('Корень config.json должен быть объектом');
+        throw FormatException(S.configRootMustBeObject);
       }
       final map = Map<String, dynamic>.from(decoded);
       final cfg = AppConfig.fromJson(map, defaultOutput: defaultOutput);
@@ -188,8 +189,9 @@ class ConfigStore {
         _ensureFolders(cfg);
         save(cfg);
       } catch (_) {}
-      final warning = 'config.json не прочитан — использую настройки по умолчанию.'
-          '${backupPath != null ? ' Старый файл сохранён как ${p.basename(backupPath)}.' : ''}';
+      final warning = S.configUnreadableWarning(
+        backupPath == null ? null : p.basename(backupPath),
+      );
       return ConfigLoadResult(cfg, true, '$warning ($error)');
     }
   }

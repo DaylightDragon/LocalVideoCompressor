@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_controller.dart';
+import 'l10n.dart';
 import 'ui/clip8_page.dart';
 import 'ui/widgets.dart';
 
@@ -25,6 +27,13 @@ class Clip8App extends StatelessWidget {
 
     return MaterialApp(
       title: 'VideoCompressor',
+      locale: S.locale,
+      supportedLocales: const [Locale('en'), Locale('ru')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
       debugShowCheckedModeBanner: false,
       navigatorKey: appNavigatorKey,
       theme: ThemeData(

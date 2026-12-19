@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:tray_manager/tray_manager.dart';
 
 import '../app_controller.dart';
+import '../l10n.dart';
 import '../logger.dart';
 import 'autostart_service.dart';
 
@@ -33,7 +34,7 @@ class TrayService with TrayListener {
       // tray_manager expects .ico on Windows and .png on macOS/Linux.
       final iconPath = Platform.isWindows ? 'assets/icons/tray_icon.ico' : 'assets/icons/tray_icon.png';
       await trayManager.setIcon(iconPath);
-      await trayManager.setToolTip('VideoCompressor — сжатие видео для Discord (${controller.hotkeyDisplay})');
+      await trayManager.setToolTip(S.trayTooltip(controller.hotkeyDisplay));
     } catch (error) {
       log.error('tray icon init failed', error);
     }
@@ -46,18 +47,18 @@ class TrayService with TrayListener {
       autostartEnabled = await autostart.isEnabled();
     } catch (_) {}
     final menu = Menu(items: [
-      MenuItem(key: _keyShow, label: 'Открыть VideoCompressor'),
+      MenuItem(key: _keyShow, label: S.trayOpenApp),
       MenuItem.separator(),
-      MenuItem(key: _keyOpenSource, label: 'Открыть последнюю папку'),
-      MenuItem(key: _keyOpenOutput, label: 'Открыть готовые файлы'),
+      MenuItem(key: _keyOpenSource, label: S.trayOpenLastFolder),
+      MenuItem(key: _keyOpenOutput, label: S.trayOpenOutput),
       MenuItem.separator(),
       MenuItem.checkbox(
         key: _keyAutostart,
-        label: 'Запускать при входе в систему',
+        label: S.trayAutostart,
         checked: autostartEnabled,
       ),
       MenuItem.separator(),
-      MenuItem(key: _keyExit, label: 'Выход'),
+      MenuItem(key: _keyExit, label: S.trayExit),
     ]);
     try {
       await trayManager.setContextMenu(menu);
@@ -99,9 +100,7 @@ class TrayService with TrayListener {
     final ok = await autostart.setEnabled(target);
     if (!ok) {
       controller.reportExternalError(
-        target
-            ? 'Не удалось включить автозапуск. Проверьте права на папку автозагрузки.'
-            : 'Не удалось отключить автозапуск.',
+        target ? S.autostartEnableFailed : S.autostartDisableFailed,
       );
     }
     await rebuildMenu();
