@@ -163,6 +163,121 @@ void main() {
     expect(plan.outputWidth, lessThan(plan.outputHeight));
   });
 
+  test('ceiling is a height cap for any aspect ratio and keeps proportions', () {
+    const sources = <String, (int, int)>{
+      '16:9': (1920, 1080),
+      '16:10': (1920, 1200),
+      '3:2': (1620, 1080),
+      '4:3': (1440, 1080),
+      '1:1': (1080, 1080),
+      '9:16': (1080, 1920),
+      '2.39:1': (2560, 1072),
+      '21:9': (2560, 1080),
+      '32:9': (3840, 1080),
+    };
+    for (final entry in sources.entries) {
+      final sw = entry.value.$1;
+      final sh = entry.value.$2;
+      for (final ceiling in [2160, 1440, 1080, 720, 480, 360]) {
+        // Short clip with a generous limit: the planner picks the highest
+        // allowed tier, so the height cap is directly observable.
+        final plan = CompressionPlanner.create(
+          media(width: sw, height: sh, duration: 6),
+          50,
+          maxHeight: ceiling,
+        );
+        final expectedHeight = sh >= ceiling ? ceiling : (sh.isOdd ? sh - 1 : sh);
+        expect(plan.outputHeight, expectedHeight, reason: '${entry.key} @ $ceiling');
+        expect(plan.outputHeight, lessThanOrEqualTo(ceiling));
+        expect(plan.outputWidth.isEven, isTrue);
+        expect(plan.outputHeight.isEven, isTrue);
+        expect(plan.outputWidth, lessThanOrEqualTo(sw));
+        final sourceRatio = sw / sh;
+        final outputRatio = plan.outputWidth / plan.outputHeight;
+        expect(
+          (outputRatio - sourceRatio).abs() / sourceRatio,
+          lessThan(0.01),
+          reason: '${entry.key} @ $ceiling → ${plan.outputWidth}x${plan.outputHeight}',
+        );
+      }
+    }
+  });
+
+  test('ultrawide video keeps the full ceiling height instead of shrinking to 16:9 width', () {
+    final wide21 = CompressionPlanner.create(
+      media(width: 2560, height: 1080, duration: 10),
+      20,
+      maxHeight: 720,
+    );
+    expect(wide21.outputHeight, 720);
+    expect(wide21.outputWidth, 1706);
+
+    final wide32 = CompressionPlanner.create(
+      media(width: 3840, height: 1080, duration: 10),
+      20,
+      maxHeight: 720,
+    );
+    expect(wide32.outputHeight, 720);
+    expect(wide32.outputWidth, 2560);
+
+    final vertical = CompressionPlanner.create(
+      media(width: 1080, height: 1920, duration: 10),
+      20,
+      maxHeight: 720,
+    );
+    expect(vertical.outputHeight, 720);
+    expect(vertical.outputWidth, 404);
+
+    final square = CompressionPlanner.create(
+      media(width: 1080, height: 1080, duration: 10),
+      20,
+      maxHeight: 720,
+    );
+    expect(square.outputHeight, 720);
+    expect(square.outputWidth, 720);
+
+    final classic4x3 = CompressionPlanner.create(
+      media(width: 1440, height: 1080, duration: 10),
+      20,
+      maxHeight: 720,
+    );
+    expect(classic4x3.outputHeight, 720);
+    expect(classic4x3.outputWidth, 960);
+  });
+
+  test('non-standard ceiling also applies to non-16:9 aspect ratios', () {
+    final plan = CompressionPlanner.create(
+      media(width: 1440, height: 1080, duration: 10),
+      20,
+      maxHeight: 900,
+    );
+    expect(plan.outputHeight, 900);
+    expect(plan.outputWidth, 1200);
+    expect(plan.outputHeight, lessThanOrEqualTo(900));
+
+    final oddCeiling = CompressionPlanner.create(
+      media(width: 2560, height: 1080, duration: 10),
+      20,
+      maxHeight: 901,
+    );
+    expect(oddCeiling.outputHeight, 900);
+    expect(oddCeiling.outputHeight.isEven, isTrue);
+    expect(oddCeiling.outputWidth.isEven, isTrue);
+  });
+
+  test('non-16:9 source below the ceiling is never upscaled', () {
+    for (final (w, h) in [(640, 480), (480, 640), (800, 800), (1000, 420), (360, 640)]) {
+      final plan = CompressionPlanner.create(
+        media(width: w, height: h, duration: 15),
+        20,
+        maxHeight: 1080,
+      );
+      expect(plan.outputWidth, w);
+      expect(plan.outputHeight, h);
+      expect(plan.resize, isFalse);
+    }
+  });
+
   test('small source is never upscaled', () {
     final plan = CompressionPlanner.create(media(width: 640, height: 360, duration: 30), 8);
     expect(plan.outputWidth, 640);

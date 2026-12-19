@@ -207,32 +207,24 @@ class CompressionPlanner {
   static const double defaultMinBpp = 0.030;
   static const double _containerHeadroom = 0.965;
 
-  /// Standard tiers from largest to smallest. A ceiling never upscales: a
-  /// 1080p source stays 1080p even when the ceiling is 4K.
-  static const List<(int, int)> _standardTiers = [
-    (3840, 2160),
-    (2560, 1440),
-    (1920, 1080),
-    (1280, 720),
-    (960, 540),
-    (854, 480),
-    (640, 360),
-  ];
+  /// Standard height tiers from largest to smallest. The ceiling is a height
+  /// cap for any aspect ratio: width always follows the source aspect ratio,
+  /// so 4:3, 9:16, 1:1 and ultrawide videos keep their proportions. A ceiling
+  /// never upscales: a 1080p source stays 1080p even when the ceiling is 4K.
+  static const List<int> _standardHeights = [2160, 1440, 1080, 720, 540, 480, 360];
 
-  /// Returns the standard tiers allowed by [maxHeight], largest first. For a
-  /// non-standard ceiling (e.g. 900) a 16:9 tier with that exact height is
-  /// inserted at the top.
-  static List<(int, int)> _tiersForCeiling(int maxHeight) {
+  /// Returns the height tiers allowed by [maxHeight], largest first. For a
+  /// non-standard ceiling (e.g. 900) that exact (even) height is inserted at
+  /// the top.
+  static List<int> _tiersForCeiling(int maxHeight) {
     final ceiling = maxHeight.clamp(240, 4320);
-    final tiers = <(int, int)>[];
-    final hasExactStandard = _standardTiers.any((tier) => tier.$2 == ceiling);
-    if (!hasExactStandard) {
-      final evenHeight = ceiling.isOdd ? ceiling - 1 : ceiling;
-      final evenWidth = math.max(2, ((evenHeight * 16 / 9).round() ~/ 2) * 2);
-      tiers.add((evenWidth, evenHeight));
+    final tiers = <int>[];
+    final standardCeiling = ceiling.isOdd ? ceiling - 1 : ceiling;
+    if (!_standardHeights.contains(standardCeiling)) {
+      tiers.add(standardCeiling);
     }
-    for (final tier in _standardTiers) {
-      if (tier.$2 <= ceiling) tiers.add(tier);
+    for (final height in _standardHeights) {
+      if (height <= ceiling) tiers.add(height);
     }
     return tiers;
   }
@@ -291,7 +283,7 @@ class CompressionPlanner {
     for (final candidateFps in fpsCandidates) {
       var tierIndex = tiers.length - 1;
       for (var i = 0; i < tiers.length; i++) {
-        final fit = _fit(media.width, media.height, tiers[i].$1, tiers[i].$2);
+        final fit = _fit(media.width, media.height, tiers[i]);
         final bpp = videoKbps * 1000.0 / (fit.$1 * fit.$2 * candidateFps);
         if (bpp >= minBpp) {
           tierIndex = i;
@@ -302,7 +294,7 @@ class CompressionPlanner {
       if (tierIndex < bestTier || (tierIndex == bestTier && candidateFps > bestFps)) {
         bestTier = tierIndex;
         bestFps = candidateFps;
-        final fit = _fit(media.width, media.height, tiers[tierIndex].$1, tiers[tierIndex].$2);
+        final fit = _fit(media.width, media.height, tiers[tierIndex]);
         bestWidth = fit.$1;
         bestHeight = fit.$2;
       }
@@ -333,11 +325,16 @@ class CompressionPlanner {
     );
   }
 
-  /// Fits [sw]x[sh] into [bw]x[bh] without upscaling, keeping even dimensions.
-  static (int, int) _fit(int sw, int sh, int bw, int bh) {
-    final factor = math.min(1.0, math.min(bw / sw, bh / sh));
+  /// Caps the height at [maxHeight] (never upscaling) and keeps the source
+  /// aspect ratio with even width/height for yuv420p. Works for any aspect:
+  /// the width is derived from the source ratio rather than a 16:9 box, so
+  /// ultrawide video keeps the full allowed height instead of shrinking to
+  /// fit a 16:9 width.
+  static (int, int) _fit(int sw, int sh, int maxHeight) {
+    final height = sh > maxHeight ? maxHeight : sh;
+    final factor = height / sh;
     var w = math.max(2, (sw * factor).round());
-    var h = math.max(2, (sh * factor).round());
+    var h = math.max(2, height.round());
     if (w.isOdd) w -= 1;
     if (h.isOdd) h -= 1;
     return (math.max(2, w), math.max(2, h));

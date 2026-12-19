@@ -949,6 +949,7 @@ class _CeilingDropdown extends StatelessWidget {
       label: 'Потолок',
       value: formatResolutionCeiling(c.config.maxHeight),
       tooltip: 'Потолок разрешения результата. VideoCompressor не апскейлит: если исходник меньше, он останется как есть. '
+          'Потолок ограничивает высоту при любом соотношении сторон (16:9, 4:3, 9:16, 21:9 и т.д.) — пропорции сохраняются. '
           'Меньший потолок даёт более чистую картинку в пределах того же лимита.',
       enabled: enabled,
       selected: c.config.maxHeight,
