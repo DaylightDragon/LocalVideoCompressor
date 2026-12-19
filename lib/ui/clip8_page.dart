@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart' show HotKeyModifier;
 import 'package:path/path.dart' as p;
+import 'package:window_manager/window_manager.dart';
 
 import '../app_controller.dart';
 import '../desktop/hotkey_service.dart';
@@ -331,7 +332,14 @@ class _VideoCompressorPageState extends State<Clip8Page> {
             focusNode: _rootFocus,
             child: Scaffold(
             backgroundColor: ClipColors.bgTop,
-            body: AnimatedBuilder(
+            body: DragToResizeArea(
+              enableResizeEdges: const [
+                ResizeEdge.topLeft,
+                ResizeEdge.top,
+                ResizeEdge.topRight,
+              ],
+              resizeEdgeSize: 4,
+              child: AnimatedBuilder(
               animation: c,
               builder: (context, _) {
                 final notice = c.systemNotice;
@@ -441,6 +449,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                   ),
                 );
               },
+              ),
             ),
           ),
         ),
@@ -473,101 +482,262 @@ class _Header extends StatelessWidget {
         registered ? S.hotkeyChipTooltipRegistered : S.hotkeyChipTooltipUnregistered;
     final radius = BorderRadius.circular(3);
 
-    return Container(
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: const BoxDecoration(
-        color: ClipColors.headerStart,
-        border: Border(bottom: BorderSide(color: Color(0xFF2B3244))),
-      ),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: Image.asset(
-              'assets/icons/app_icon.png',
-              width: 30,
-              height: 30,
-              filterQuality: FilterQuality.high,
+    return DragToMoveArea(
+      child: Container(
+        height: 62,
+        padding: const EdgeInsets.only(left: 16, right: 8, top: 3, bottom: 3),
+        decoration: const BoxDecoration(
+          color: ClipColors.headerStart,
+          border: Border(bottom: BorderSide(color: Color(0xFF2B3244))),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: Image.asset(
+                'assets/icons/app_icon.png',
+                width: 30,
+                height: 30,
+                filterQuality: FilterQuality.high,
+              ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'VideoCompressor',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 14.8,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.25,
-                  height: 1.0,
+            const SizedBox(width: 10),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'VideoCompressor',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 14.8,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.25,
+                    height: 1.0,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                S.headerSubtitle,
-                style: const TextStyle(
-                  color: Color(0xFF8C97B0),
-                  fontSize: 8.4,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 1.15,
-                  height: 1.0,
+                const SizedBox(height: 3),
+                Text(
+                  S.headerSubtitle,
+                  style: const TextStyle(
+                    color: Color(0xFF8C97B0),
+                    fontSize: 8.4,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1.15,
+                    height: 1.0,
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const Spacer(),
-          Tooltip(
-            message: tooltip,
-            waitDuration: const Duration(milliseconds: 400),
-            child: Material(
-              color: const Color(0xFF1D2332),
-              shape: RoundedRectangleBorder(
-                borderRadius: radius,
-                side: BorderSide(color: chipBorder),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onHotkeyTap,
-                hoverColor: Colors.white.withValues(alpha: 0.06),
-                splashColor: Colors.white.withValues(alpha: 0.09),
-                child: SizedBox(
-                  height: 30,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-                        ),
-                        const SizedBox(width: 8),
-                        Icon(Icons.keyboard_rounded, size: 14, color: chipFg.withValues(alpha: 0.8)),
-                        const SizedBox(width: 6),
-                        Text(
-                          c.hotkeyDisplay,
-                          style: TextStyle(
-                            color: chipFg,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
+              ],
+            ),
+            const Spacer(),
+            Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _WindowControls(controller: c),
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Tooltip(
+                    message: tooltip,
+                    waitDuration: const Duration(milliseconds: 400),
+                    child: Material(
+                      color: const Color(0xFF1D2332),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: radius,
+                        side: BorderSide(color: chipBorder),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onHotkeyTap,
+                        hoverColor: Colors.white.withValues(alpha: 0.06),
+                        splashColor: Colors.white.withValues(alpha: 0.09),
+                        child: SizedBox(
+                          height: 30,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                                ),
+                                const SizedBox(width: 8),
+                                Icon(Icons.keyboard_rounded, size: 14, color: chipFg.withValues(alpha: 0.8)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  c.hotkeyDisplay,
+                                  style: TextStyle(
+                                    color: chipFg,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                                const SizedBox(width: 7),
+                                Icon(Icons.edit_outlined, size: 12.5, color: chipFg.withValues(alpha: 0.7)),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 7),
-                        Icon(Icons.edit_outlined, size: 12.5, color: chipFg.withValues(alpha: 0.7)),
-                      ],
+                      ),
                     ),
                   ),
                 ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WindowControls extends StatefulWidget {
+  const _WindowControls({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_WindowControls> createState() => _WindowControlsState();
+}
+
+class _WindowControlsState extends State<_WindowControls> with WindowListener {
+  bool _maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    unawaited(_syncMaximized());
+  }
+
+  Future<void> _syncMaximized() async {
+    try {
+      final maximized = await windowManager.isMaximized();
+      if (mounted && maximized != _maximized) {
+        setState(() => _maximized = maximized);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (mounted) setState(() => _maximized = true);
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (mounted) setState(() => _maximized = false);
+  }
+
+  @override
+  void onWindowRestore() {
+    unawaited(_syncMaximized());
+  }
+
+  Future<void> _toggleMaximize() async {
+    try {
+      if (await windowManager.isMaximized()) {
+        await windowManager.unmaximize();
+      } else {
+        await windowManager.maximize();
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _WindowButton(
+          icon: Icons.remove_rounded,
+          tooltip: S.windowMinimize,
+          onTap: () => unawaited(windowManager.minimize()),
+        ),
+        _WindowButton(
+          icon: _maximized ? Icons.filter_none_rounded : Icons.crop_square_rounded,
+          tooltip: _maximized ? S.windowRestore : S.windowMaximize,
+          onTap: () => unawaited(_toggleMaximize()),
+        ),
+        _WindowButton(
+          icon: Icons.close_rounded,
+          tooltip: S.windowCloseToTray,
+          close: true,
+          onTap: () => unawaited(widget.controller.hideToTray()),
+        ),
+      ],
+    );
+  }
+}
+
+class _WindowButton extends StatefulWidget {
+  const _WindowButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.close = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool close;
+
+  @override
+  State<_WindowButton> createState() => _WindowButtonState();
+}
+
+class _WindowButtonState extends State<_WindowButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final background = _hovered
+        ? (widget.close ? const Color(0xFFD94343) : Colors.white.withValues(alpha: 0.10))
+        : Colors.transparent;
+    final foreground = _hovered && widget.close ? Colors.white : const Color(0xFFC8D2E4);
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: Semantics(
+        button: true,
+        label: widget.tooltip,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) {
+            if (!_hovered) setState(() => _hovered = true);
+          },
+          onExit: (_) {
+            if (_hovered) setState(() => _hovered = false);
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: Container(
+              width: 28,
+              height: 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(3),
+              ),
+              child: Icon(
+                widget.icon,
+                size: widget.close ? 14.5 : 13.5,
+                color: foreground,
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }

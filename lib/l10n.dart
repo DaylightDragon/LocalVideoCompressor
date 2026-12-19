@@ -272,9 +272,14 @@ class AppStrings {
   String get browserPathCopied =>
       _t('Путь скопирован в буфер обмена', 'Path copied to clipboard');
   String get browserOpenInPlayerTooltip =>
-      _t('Открыть в системном плеере', 'Open in system player');
+      _t('Двойной клик — открыть в системном плеере', 'Double-click to open in system player');
   String get openPlayerFailedPrefix =>
       _t('Не удалось открыть видео в плеере', 'Could not open the video in the player');
+
+  String get windowMinimize => _t('Свернуть', 'Minimize');
+  String get windowMaximize => _t('Развернуть', 'Maximize');
+  String get windowRestore => _t('Восстановить', 'Restore');
+  String get windowCloseToTray => _t('Скрыть в трей', 'Hide to tray');
 
   String get browserComputer => _t('Компьютер', 'Computer');
   String browserDriveLabel(String letter) => _t('Диск $letter', 'Drive $letter');

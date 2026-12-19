@@ -584,21 +584,17 @@ class FileBrowserState extends State<FileBrowser> {
     unawaited(c.openInSystemPlayer(entry.path));
   }
 
-  /// Wraps a video preview in an independent tap target: single click opens
-  /// the video in the system player instead of selecting/compressing the row.
-  Widget _actionableThumb(_BrowserEntry entry, Widget child) {
+  /// Wraps a video preview in an independent tap target: single click selects
+  /// the video, double click opens it in the system player. On hover a faint
+  /// play icon is overlaid over the thumbnail.
+  Widget _actionableThumb(_BrowserEntry entry, Widget child, {required bool compact}) {
     if (!entry.isVideo || !widget.enabled) return child;
-    return Tooltip(
-      message: S.browserOpenInPlayerTooltip,
-      waitDuration: const Duration(milliseconds: 600),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => _openVideoInPlayer(entry),
-          child: child,
-        ),
-      ),
+    return _VideoThumbHover(
+      tooltip: S.browserOpenInPlayerTooltip,
+      iconSize: compact ? 18 : 32,
+      onTap: () => _selectEntry(entry),
+      onDoubleTap: () => _openVideoInPlayer(entry),
+      child: child,
     );
   }
 
@@ -1277,6 +1273,7 @@ class FileBrowserState extends State<FileBrowser> {
                   height: _listThumbHeight,
                   compact: true,
                 ),
+                compact: true,
               ),
               const SizedBox(width: _listGap),
               Expanded(
@@ -1439,6 +1436,7 @@ class FileBrowserState extends State<FileBrowser> {
                   ],
                 ),
               ),
+             compact: false,
             ),
             Expanded(
               child: Container(
@@ -1968,6 +1966,81 @@ class _BrowserMessage extends StatelessWidget {
 
 /// Thumbnail cell: real FFmpeg preview for videos, flat icon tiles for folders
 /// and other files, extension badge for non-video files.
+class _VideoThumbHover extends StatefulWidget {
+  const _VideoThumbHover({
+    required this.tooltip,
+    required this.iconSize,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.child,
+  });
+
+  final String tooltip;
+  final double iconSize;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final Widget child;
+
+  @override
+  State<_VideoThumbHover> createState() => _VideoThumbHoverState();
+}
+
+class _VideoThumbHoverState extends State<_VideoThumbHover> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) {
+          if (!_hovered) setState(() => _hovered = true);
+        },
+        onExit: (_) {
+          if (_hovered) setState(() => _hovered = false);
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onDoubleTap: widget.onDoubleTap,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              widget.child,
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _hovered ? 1 : 0,
+                    duration: const Duration(milliseconds: 110),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                      child: Center(
+                        child: Icon(
+                          Icons.play_arrow_rounded,
+                          size: widget.iconSize,
+                          color: Colors.white.withValues(alpha: 0.66),
+                          shadows: const [
+                            Shadow(color: Color(0x66000000), blurRadius: 5),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _EntryThumb extends StatelessWidget {
   const _EntryThumb({
     required this.controller,

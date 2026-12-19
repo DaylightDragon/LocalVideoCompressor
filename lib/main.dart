@@ -11,7 +11,6 @@ import 'desktop/autostart_service.dart';
 import 'desktop/hotkey_service.dart';
 import 'desktop/single_instance.dart';
 import 'desktop/tray_service.dart';
-import 'desktop/window_chrome.dart';
 import 'l10n.dart';
 import 'logger.dart';
 
@@ -61,13 +60,12 @@ Future<void> main(List<String> args) async {
     title: S.windowTitle,
     backgroundColor: const Color(0xFF141720),
     skipTaskbar: false,
-    titleBarStyle: TitleBarStyle.normal,
-    windowButtonVisibility: true,
+    titleBarStyle: TitleBarStyle.hidden,
+    windowButtonVisibility: false,
   );
   await windowManager.waitUntilReadyToShow(options, () async {
     await windowManager.show();
     await windowManager.focus();
-    unawaited(WindowChrome.applyDarkTitleBar());
   });
 
   var exiting = false;
@@ -82,8 +80,7 @@ Future<void> main(List<String> args) async {
       }
       await windowManager.show();
       await windowManager.focus();
-      unawaited(WindowChrome.applyDarkTitleBar());
-    } catch (error) {
+      } catch (error) {
       log.error('show window failed', error);
     }
   }
