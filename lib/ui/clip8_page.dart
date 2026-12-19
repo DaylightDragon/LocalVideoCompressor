@@ -355,12 +355,9 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                       Expanded(
                         child: Stack(
                           children: [
-                            Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 1320),
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                                  child: Column(
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                              child: Column(
                                     children: [
                                       if (showNotice) ...[
                                         _NoticeBanner(text: notice),
@@ -434,8 +431,6 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                                     ],
                                   ),
                                 ),
-                              ),
-                            ),
                             if (_draggingFiles)
                               Positioned.fill(
                                 child: IgnorePointer(
