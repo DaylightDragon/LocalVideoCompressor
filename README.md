@@ -1,73 +1,75 @@
 # VideoCompressor
 
-Прототип локального «конвейера» для сжатия обрезанных видео под лимит Discord (по умолчанию **20 МБ** — лимит обычного сервера без бустов; лимит настраивается).
-Кроссплатформенный десктоп на **Flutter** (Windows / Linux / macOS): без браузера, очередей, загрузки на сторонние сервисы и без Qt.
-Интерфейс автоматически выбирает язык по языку системы: русский для русской системы и английский для всех остальных (подробнее — «Язык интерфейса»).
+**English** | [Русский](README.ru.md)
 
-## Какую боль решает
+A prototype of a local pipeline for compressing trimmed videos to fit Discord's upload limit (default **20 MB** — the limit on a regular unboosted server; the limit is configurable).
+Cross-platform desktop app built with **Flutter** (Windows / Linux / macOS): no browser, no queues, no third-party upload services and no Qt.
+The interface picks its language automatically from the system language: Russian on Russian systems, English for all others (see [Interface language](#interface-language)).
 
-Раньше путь выглядел так: открыть папку с экспортами → открыть сайт-компрессор → перетащить файл → подождать очередь → скачать → переименовать → найти в загрузках → перетащить в Discord.
+## What problem it solves
 
-Теперь:
+The old workflow looked like this: open the exports folder → open an online compressor → drag the file → wait in the queue → download → rename → find it in Downloads → drag it into Discord.
 
-1. Экспортируешь обрезанное видео в любую папку. Встроенный проводник сам открывает **последнюю открытую папку**, а нужные папки можно добавлять в **«Избранное»** кнопкой `+` в боковой панели (по умолчанию список пуст — на его месте подсказка). Если сохранённой папки ещё нет или она недоступна, проводник открывает папку «Видео» → домашнюю папку → корень/первый диск.
-2. В любом приложении жмёшь **Alt + Numpad 7**.
-3. Открывается VideoCompressor, где уже выбран **самый свежий** видеофайл в открытой папке.
-4. Жмёшь **Enter**.
-   - Если файл ещё рендерится — VideoCompressor сам ждёт завершения и только потом запускает сжатие.
-   - Если файл уже меньше лимита — ничего не пережимает, просто копирует его в буфер.
-5. Через несколько секунд готовый файл уже **в буфере обмена как файл**. Открываешь Discord и жмёшь **Ctrl+V** (или кнопку **«Скопировать и открыть Discord»** в VideoCompressor).
-6. Оригинал не изменяется: результат пишется в отдельную папку `outbox`.
+Now:
 
-Файл не обязательно искать в проводнике: его можно **перетащить мышкой из любой папки прямо в окно** — он сразу станет выбранным (с пометкой, что он из другой папки), останется нажать «Сжать».
+1. Export the trimmed video to any folder. The built-in browser opens the **last opened folder** on its own, and useful folders can be added to **Favorites** with the `+` button in the sidebar (the list is empty by default — a hint is shown in its place). If there is no saved folder yet or it is unavailable, the browser opens the Videos folder → home folder → root / first drive.
+2. Press **Alt + Numpad 7** in any app.
+3. VideoCompressor opens with the **newest** video file in the opened folder already selected.
+4. Press **Enter**.
+   - If the file is still rendering, VideoCompressor waits for it to finish and only then starts compression.
+   - If the file is already smaller than the limit, it is not re-encoded at all — it is simply copied to the clipboard.
+5. A few seconds later the finished file is **on the clipboard as a file**. Open Discord and press **Ctrl+V** (or click **Copy and open Discord** in VideoCompressor).
+6. The original is never modified: the result is written to a separate `outbox` folder.
 
-## Быстрый старт (Windows)
+You do not have to look for the file in Explorer either: you can **drag it from any folder straight into the window** — it becomes selected immediately (marked as coming from another folder), and all that is left is to press **Compress**.
 
-Проект лежит в `D:\Stuff\Development\Tools\LocalVideoCompressor`.
-Готовая сборка: `dist\windows\VideoCompressor\VideoCompressor.exe` (портable-папка, можно переносить целиком; архив — `dist\VideoCompressor-windows-x64.zip`).
+## Quick start (Windows)
 
-Требования:
+The project lives at `D:\Stuff\Development\Tools\LocalVideoCompressor`.
+Ready build: `dist\windows\VideoCompressor\VideoCompressor.exe` (a portable folder that can be moved as a whole; archive — `dist\VideoCompressor-windows-x64.zip`).
+
+Requirements:
 - Windows 10/11 x64.
-- **FFmpeg и ffprobe в `PATH`** (или пути к ним в `config.json` → `ffmpegPath` / `ffprobePath`). Проверка: `ffmpeg -version`.
+- **FFmpeg and ffprobe on `PATH`** (or their paths in `config.json` → `ffmpegPath` / `ffprobePath`). Check: `ffmpeg -version`.
 
-Первый запуск:
-- VideoCompressor показывается окном и остаётся в системном трее.
-- Нажми **Alt + Numpad 7** (NumLock включён) — окно появится поверх всех и обновит список. **Повторное нажатие**, когда окно VideoCompressor уже в фокусе, прячет его обратно в трей. Если окно просто перекрыто другим приложением, нажатие сначала поднимет VideoCompressor на передний план.
-- Сочетание можно изменить прямо в приложении: нажми на чип с клавишей в правом верхнем углу шапки, введи новое сочетание (нужен хотя бы один из `Ctrl` / `Alt` / `Shift` / `Win`) и нажми «Сохранить». Новая клавиша сразу регистрируется и сохраняется в `config.json`.
-- Папку для готовых файлов можно сменить в карточке настроек — кликом по строке «ПАПКА РЕЗУЛЬТАТОВ» (выбор сохраняется в `config.json`).
-- Закрытие крестиком или **Esc** прячет окно в трей, горячая клавиша продолжает работать.
-- В контекстном меню иконки в трее: «Открыть VideoCompressor», «Открыть последнюю папку», «Открыть готовые файлы», «Запускать при входе в систему», «Выход».
-- Повторный запуск `VideoCompressor.exe` не создаёт второе окно, а показывает уже запущенное.
+First launch:
+- VideoCompressor appears as a window and stays in the system tray.
+- Press **Alt + Numpad 7** (NumLock on) — the window comes to the front and refreshes the list. **Pressing it again** while VideoCompressor is focused hides it back to the tray. If the window is merely covered by another app, the press brings VideoCompressor to the foreground.
+- The shortcut can be changed right in the app: click the hotkey chip in the top-right corner of the header, enter a new combination (at least one of `Ctrl` / `Alt` / `Shift` / `Win` is required) and click **Save**. The new key is registered immediately and saved in `config.json`.
+- The folder for finished files can be changed in the settings card by clicking the **OUTPUT FOLDER** row (the choice is saved in `config.json`).
+- Closing with the X or **Esc** hides the window to the tray; the hotkey keeps working.
+- Tray icon context menu: "Open VideoCompressor", "Open last folder", "Open output folder", "Launch at system startup", "Exit".
+- Launching `VideoCompressor.exe` again does not create a second window; it shows the running one.
 
-Горячие клавиши внутри окна: `Enter` — сжать выбранное видео / подтвердить действие (на папке — открыть её), `Esc` — отмена во время сжатия или свернуть в трей, `F5` — обновить текущую папку, `Ctrl+O` — выбрать файл через системный диалог. В проводнике работают стрелки, `Backspace` / `Alt+←` — на уровень выше, `Tab` — переход по элементам управления.
+In-window shortcuts: `Enter` — compress the selected video / confirm an action (on a folder — open it), `Esc` — cancel compression or hide to tray, `F5` — refresh the current folder, `Ctrl+O` — pick a file via the system dialog. In the browser arrows work, `Backspace` / `Alt+←` — go up one level, `Tab` — move between controls.
 
-## Настройки и пути
+## Settings and paths
 
-Конфиг создаётся при первом запуске. Лимит, потолок разрешения, список избранных папок, последняя открытая папка, папка результатов и горячая клавиша сохраняются в нём и переживают перезапуск:
+The config is created on first launch. The limit, resolution ceiling, favorite folders, last opened folder, output folder and hotkey are stored in it and survive restarts:
 
-| ОС | config.json | Лог |
+| OS | config.json | Log |
 |---|---|---|
 | Windows | `%APPDATA%\VideoCompressor\config.json` | `%APPDATA%\VideoCompressor\videocompressor.log` |
-| macOS | `~/Library/Application Support/VideoCompressor/config.json` | там же `videocompressor.log` |
-| Linux | `~/.config/videocompressor/config.json` (или `$XDG_CONFIG_HOME/videocompressor`) | там же `videocompressor.log` |
+| macOS | `~/Library/Application Support/VideoCompressor/config.json` | `videocompressor.log` next to it |
+| Linux | `~/.config/videocompressor/config.json` (or `$XDG_CONFIG_HOME/videocompressor`) | `videocompressor.log` next to it |
 
-Переменная окружения `VIDEOCOMPRESSOR_CONFIG_DIR` переопределяет папку конфига (старое имя `CLIP8_CONFIG_DIR` тоже принимается).
+The `VIDEOCOMPRESSOR_CONFIG_DIR` environment variable overrides the config folder (the legacy `CLIP8_CONFIG_DIR` name is also accepted).
 
-Папки по умолчанию (чистая установка, никаких «зашитых» путей вроде `E:\...`): избранных папок нет, а результаты по умолчанию пишутся в отдельную папку `outbox`:
+Default folders (clean install, no hard-coded paths like `E:\...`): there are no favorite folders, and results are written to a separate `outbox` folder by default:
 
-| ОС | Избранные папки по умолчанию | Куда пишутся результаты |
+| OS | Default favorite folders | Where results are written |
 |---|---|---|
-| Windows | нет (пустой список с подсказкой) | `%USERPROFILE%\Videos\VideoCompressor\outbox` |
-| macOS | нет | `~/Movies/VideoCompressor/outbox` |
-| Linux | нет | `~/Videos/VideoCompressor/outbox` |
+| Windows | none (empty list with a hint) | `%USERPROFILE%\Videos\VideoCompressor\outbox` |
+| macOS | none | `~/Movies/VideoCompressor/outbox` |
+| Linux | none | `~/Videos/VideoCompressor/outbox` |
 
-Папка результатов создаётся автоматически; никакая «входящая» папка (`inbox`) больше не создаётся.
+The output folder is created automatically; no "inbox" folder is created anymore.
 
-**Стартовая папка проводника:** последняя успешно открытая папка (`lastOpenedFolder`) → папка «Видео» (`%USERPROFILE%\Videos`; на macOS `~/Movies`, на Linux `~/Videos` с учётом `XDG_VIDEOS_DIR`) → домашняя папка → корень (`/`) на Unix или первый существующий диск на Windows. Выбираются только существующие каталоги; последний фолбек возвращается всегда. Если папка недоступна, проводник покажет ошибку, а слева всегда можно выбрать «Домашняя», «Видео», «Готовые файлы» или другой диск/том.
+**Browser starting folder:** last successfully opened folder (`lastOpenedFolder`) → Videos folder (`%USERPROFILE%\Videos`; on macOS `~/Movies`, on Linux `~/Videos` respecting `XDG_VIDEOS_DIR`) → home folder → root (`/`) on Unix or the first existing drive on Windows. Only existing directories are chosen; the final fallback is always returned. If a folder is unavailable, the browser shows an error, and you can always pick Home, Videos, Output files or another drive/volume on the left.
 
-**Переход со старой версии Clip8:** перед первым запуском закройте старый Clip8 из трея («Выход»), иначе он продолжит занимать горячую клавишу. При первом запуске VideoCompressor ищет старый конфиг (`%APPDATA%\Clip8\config.json`; на macOS/Linux — аналогичную старую папку), копирует его в новую папку и оставляет старую как резервную копию. Старые дефолтные значения лимита 8 и 50 МБ при этом заменяются на актуальные 20 МБ; нестандартный выбор (10, 12, 25, 100, свой размер), потолок и `outputFolder` сохраняются. Старое единственное поле `sourceFolder` превращается в последнюю открытую папку (`lastOpenedFolder`), так что проводник открывается там же; список избранного (`favoriteFolders`) при этом остаётся пустым — папки в него добавляются вручную кнопкой `+`. Кэш превью тоже копируется. Старый `sourceFolder` в уже существующем `config.json` обновляется на месте при первом запуске.
+**Migrating from the old Clip8 version:** close the old Clip8 from the tray ("Exit") before the first launch, otherwise it will keep holding the hotkey. On first launch VideoCompressor looks for the old config (`%APPDATA%\Clip8\config.json`; on macOS/Linux — the equivalent old folder), copies it to the new folder and keeps the old one as a backup. The old default limits of 8 and 50 MB are replaced with the current 20 MB; a non-default choice (10, 12, 25, 100, a custom size), the ceiling and `outputFolder` are preserved. The old single `sourceFolder` field becomes the last opened folder (`lastOpenedFolder`), so the browser opens in the same place; the favorites list (`favoriteFolders`) stays empty — folders are added to it manually with the `+` button. The preview cache is copied too. An old `sourceFolder` in an existing `config.json` is upgraded in place on first launch.
 
-Пример `config.json` (чистая установка):
+Example `config.json` (clean install):
 
 ```json
 {
@@ -85,133 +87,132 @@
 }
 ```
 
-- `favoriteFolders` — список избранных папок в боковой панели (по умолчанию пуст). В интерфейсе: `+` добавляет любую папку через системный диалог, `×` рядом с папкой удаляет её из избранного. Порядок сохраняется, дубликаты отбрасываются. Сами папки на диске не удаляются.
-- `lastOpenedFolder` — последняя успешно открытая в проводнике папка; обновляется при каждой навигации и переживает перезапуск. Пустая строка на чистой установке включает цепочку фолбеков выше.
+- `favoriteFolders` — list of favorite folders in the sidebar (empty by default). In the UI: `+` adds any folder via the system dialog, `×` next to a folder removes it from favorites. Order is preserved, duplicates are dropped. The folders themselves are never deleted from disk.
+- `lastOpenedFolder` — last folder successfully opened in the browser; updated on every navigation and survives restarts. An empty string on a clean install enables the fallback chain above.
+- `targetMB` — limit in decimal megabytes, **20** by default (the limit on a regular Discord server without boosts). In the UI: `8 / 10 / 12 / 20 / 25 / 50 / 100 MB` and **"Custom size…"** (any value from 0.5 to 2000 MB in 0.1 steps; saved in the config).
+- `maxHeight` — **resolution ceiling** of the result: caps the frame **height** for any aspect ratio. In the UI: "Ceiling: 4K / 1440p / 1080p / 720p / 480p / 360p", default `1080`; the choice is remembered between launches. VideoCompressor **never upscales**: if the source is smaller, it stays as it is. Proportions are preserved: with a 720p ceiling a 16:9 1920×1080 clip becomes 1280×720, 4:3 1440×1080 → 960×720, square 1080×1080 → 720×720, vertical 1080×1920 → 404×720, ultrawide 21:9 2560×1080 → 1706×720. Width and height are always even (a `yuv420p` requirement); if rounding the pixel width cannot represent the exact ratio, FFmpeg sets SAR so the display aspect ratio stays the source's. A non-standard value (e.g. `900`) sets a tier with height 900: 16:9 1920×1080 → 1600×900, 4:3 1440×1080 → 1200×900.
+- `preset` — x264 preset (`medium` by default; `slow` etc. can be set in the config).
+- `audioKbps` — target audio bitrate (96 by default; reduced automatically for long/tight clips).
+- `hotkey` — global hotkey, `Alt+Numpad7` by default. The easiest way to change it is right in VideoCompressor (click the hotkey chip in the header), but `config.json` works too. Supports `Ctrl/Alt/Shift/Win` modifiers and letters, digits, Numpad, F1–F12, Space, Enter, arrows, Home/End/PageUp/PageDown/Insert/Delete, etc. If the string is invalid or the key is taken, VideoCompressor shows a warning and stays available from the tray.
+- `maxListedFiles` — internal limit for auto-selecting the newest export on startup / hotkey (40 by default). The built-in browser shows all files in the current folder; this value does not affect it.
 
-- `targetMB` — лимит в десятичных мегабайтах, по умолчанию **20** (лимит обычного сервера Discord без бустов). В интерфейсе: `8 / 10 / 12 / 20 / 25 / 50 / 100 МБ` и пункт **«Другой размер…»** (своё значение от 0,5 до 2000 МБ с шагом 0,1; сохраняется в конфиге).
-- `maxHeight` — **потолок разрешения** результата: ограничивает **высоту** кадра при любом соотношении сторон. В интерфейсе: «Потолок: 4K / 1440p / 1080p / 720p / 480p / 360p», по умолчанию `1080`; выбор запоминается между запусками. VideoCompressor **никогда не апскейлит**: если исходник меньше, он останется как есть. Пропорции исходника сохраняются: при потолке 720p ролик 16:9 1920×1080 станет 1280×720, 4:3 1440×1080 → 960×720, квадрат 1080×1080 → 720×720, вертикальный 1080×1920 → 404×720, ультравайд 21:9 2560×1080 → 1706×720. Ширина и высота всегда чётные (требование `yuv420p`); если из-за округления пиксельная ширина не даёт точную дробь, FFmpeg выставляет SAR так, чтобы отображаемое соотношение сторон осталось исходным. Нестандартное значение (например, `900`) задаёт тариф с высотой 900: 16:9 1920×1080 → 1600×900, 4:3 1440×1080 → 1200×900.
-- `preset` — пресет x264 (`medium` по умолчанию; `slow` и т.д. можно указать в конфиге).
-- `audioKbps` — целевой битрейт аудио (96 по умолчанию; снижается автоматически на длинных/тесных роликах).
-- `hotkey` — глобальная горячая клавиша, по умолчанию `Alt+Numpad7`. Удобнее всего менять её прямо в окне VideoCompressor (клик по чипу с клавишей в шапке), но можно и в `config.json`. Поддерживаются модификаторы `Ctrl/Alt/Shift/Win` и буквы, цифры, Numpad, F1–F12, Space, Enter, стрелки, Home/End/PageUp/PageDown/Insert/Delete и т.п. Если строка некорректна или клавиша занята, VideoCompressor покажет предупреждение и останется доступным из трея.
-- `maxListedFiles` — служебный лимит для авто-выбора самого свежего экспорта при старте/по горячей клавише (по умолчанию 40). Встроенный проводник показывает все файлы текущей папки, это значение на него не влияет.
+## Interface language
 
-## Язык интерфейса
+- On startup VideoCompressor detects the system language (`PlatformDispatcher.locale`): Russian (`ru`, `ru-RU`, etc.) enables the **Russian** interface; any other system language falls back to **English**.
+- The language is chosen once at startup; restart VideoCompressor to apply a system language change.
+- Both languages localize every screen, dialog, tooltip, tray menu, window title, error and warning message (FFmpeg, browser, config, clipboard), as well as units, decimal separator, dates, durations and pluralized counters ("3 папки" / "3 folders"). Standard Flutter widgets are localized via `flutter_localizations`.
+- For testing or screenshots you can force the language with the `VIDEOCOMPRESSOR_LANG=en` or `VIDEOCOMPRESSOR_LANG=ru` environment variable before launch. The language is not stored in `config.json` — without the variable it always follows the system.
 
-- При запуске VideoCompressor определяет язык системы (`PlatformDispatcher.locale`): если он русский (`ru`, `ru-RU` и т.п.) — включается **русский** интерфейс, для любого другого языка системы — **английский** (фолбек).
-- Язык выбирается один раз при старте; чтобы применить смену языка системы, перезапустите VideoCompressor.
-- На обоих языках локализованы все экраны, диалоги, подсказки, меню трея, заголовок окна, сообщения об ошибках и предупреждения (FFmpeg, проводник, конфиг, буфер обмена), а также единицы измерения, десятичный разделитель, даты, длительности и склонения счётчиков («3 папки» / «3 folders»). Стандартные элементы Flutter локализуются через `flutter_localizations`.
-- Принудительно выбрать язык для проверки или скриншотов можно переменной окружения `VIDEOCOMPRESSOR_LANG=en` или `VIDEOCOMPRESSOR_LANG=ru` перед запуском. В `config.json` язык не хранится — без переменной он всегда следует за системой.
+## Built-in browser and previews
 
-## Встроенный проводник и превью
+The main part of the window is a custom file manager, not just a list of recent videos:
 
-Главная часть окна — собственный файловый менеджер, а не только список последних видео:
+- **Navigation:** back/forward, up one level, clickable breadcrumbs (`Computer → E: → Capture → Renders → …`), a sidebar with three sections: **Favorites** (empty by default — shows the hint "No folders yet. Press + to add any folder"; `+` adds any folder, `×` removes it from favorites; favorite folders also appear as quick links in the empty state of the browser), **Places** (Home, Videos, Output files) and the list of drives/volumes. On Windows these are drive letters (`C:`, `D:`, `E:`, …); on Linux the "Volumes" section is built from `/proc/mounts` (real filesystems: ext4, btrfs, xfs, vfat, ntfs, cifs, nfs, FUSE volumes, etc. plus `/`), on macOS — `/` and mount points from `/Volumes/*`. Any mount point opens as a regular folder; you can navigate to any other folder or drive and return to the last opened folder via the tray item "Open last folder" or by reopening with the hotkey.
+- **What is shown:** all folders (at the top, alphabetically) and all files in the current folder (by modification time, newest first). Videos are detected by extension `mp4, mov, mkv, webm, avi, m4v, wmv, flv, ts, mts, m2ts, mpg, mpeg, 3gp, ogv`; other files are visible too but marked with a gray icon and an extension tag. The **Videos** filter in the toolbar hides everything except folders and videos.
+- **Two views:** **list** ("Name / Size / Modified" table) and **tiles** (card grid, column count adapts to window width). The switch is two square buttons on the right of the toolbar; the choice lasts until the end of the session.
+- **Video previews:** for visible video files FFmpeg lazily renders a 320×180 frame (at 1 s, or from the start for short clips) and stores it in the `%APPDATA%\VideoCompressor\thumbnails` cache (macOS/Linux — next to `config.json`). At most three previews are generated at once; folders and non-videos get flat placeholder tiles. The cache is reused between launches; its key includes path, size and modification time.
+- **Selection and opening:** a single click on a video selects it (highlight, details line and compress button update); a single click on a folder/file just moves the cursor. Double click on a folder or drive opens it; double click on a video selects it and starts compression immediately. Arrows move the cursor (respecting columns in tile view), `Enter` on a folder opens it, on a video starts compression, `Backspace` / `Alt+←` goes up one level.
+- **Drag & drop from any folder:** drag a video file from Explorer / Finder / a file manager onto anywhere in the window. While dragging, a dark overlay "Drop the video" appears over the workspace; on drop the file is selected immediately, even if its folder is not open in the browser — no need to navigate to it, just press Compress. The browser then shows a pinned blue bar **"File selected outside the current folder"** with the name, full path and buttons "Go to folder" (opens its directory) and "Clear selection". If the file is in the current folder, no bar appears — it is simply highlighted in the list/tiles. Dropping a folder opens it in the browser; dropping several files selects the first video file. Dropping during compression is ignored (the overlay warns); from the result screen dropping immediately selects a new file and returns to selection.
+- During compression and on the result screen the browser is disabled and dimmed. From the result screen you can get back to choosing the next file with the **Next file** button, by clicking anywhere in the browser, settings bar or details line, or by showing the window again with the hotkey — VideoCompressor returns to the last opened folder and highlights the newest file. While compression is running, clicks in the browser are ignored.
 
-- **Навигация:** возврат/вперёд, на уровень выше, кликабельные «хлебные крошки» (`Компьютер → E: → Capture → Renders → …`), боковая панель с тремя разделами: **«Избранное»** (по умолчанию пусто — показывается подсказка «Папок пока нет. Нажмите +, чтобы добавить любую папку»; `+` добавляет любую папку, `×` удаляет её из избранного; кроме того, избранные папки появляются в пустом состоянии проводника как быстрые ссылки), **«Места»** (Домашняя, Видео, Готовые файлы) и список дисков/томов. На Windows это логические диски (`C:`, `D:`, `E:`, …); на Linux раздел «Тома» строится по `/proc/mounts` (реальные файловые системы: ext4, btrfs, xfs, vfat, ntfs, cifs, nfs, FUSE-тома и т.д. плюс `/`), на macOS — `/` и точки монтирования из `/Volumes/*`. Любая точка монтирования открывается как обычная папка; можно перейти в любую другую папку и на другой диск, а к последней открытой папке вернуться через пункт трея «Открыть последнюю папку» или повторное открытие по горячей клавише.
-- **Что показывается:** все папки (сверху, по алфавиту) и все файлы текущей папки (по времени изменения, новые сверху). Видео определяются по расширениям `mp4, mov, mkv, webm, avi, m4v, wmv, flv, ts, mts, m2ts, mpg, mpeg, 3gp, ogv`; остальные файлы тоже видны, но помечены серым значком и тегом расширения. Фильтр **«Видео»** в панели инструментов скрывает всё, кроме папок и видео.
-- **Два режима:** **список** (таблица «Имя / Размер / Изменён») и **плитка** (сетка карточек, число колонок подстраивается под ширину окна). Переключатель — две квадратные кнопки справа в панели инструментов; выбор режима сохраняется до конца сеанса.
-- **Превью видео:** для видимых видеофайлов FFmpeg лениво делает кадр 320×180 (на 1-й секунде, для коротких — с начала) и кладёт его в кэш `%APPDATA%\VideoCompressor\thumbnails` (macOS/Linux — рядом с `config.json`). Одновременно генерируется не больше трёх превью; у папок и не-видео — плоские плитки-заглушки. Кэш переиспользуется между запусками, ключ учитывает путь, размер и время изменения файла.
-- **Выбор и открытие:** одиночный клик по видео выбирает его (подсветка, строка деталей и кнопка сжатия обновляются), одиночный клик по папке/файлу просто ставит курсор. Двойной клик по папке или диску открывает её, двойной клик по видео — выбирает и сразу запускает сжатие. Стрелки перемещают курсор (в плитке — с учётом колонок), `Enter` на папке открывает её, на видео — запускает сжатие, `Backspace` / `Alt+←` поднимает на уровень выше.
-- **Drag & drop из любой папки:** перетащите видеофайл из Проводника / Finder / файлового менеджера в любое место окна. Во время перетаскивания поверх рабочей области показывается тёмный оверлей «Отпустите видео»; после отпускания файл сразу выбирается, даже если его папка не открыта в проводнике — переходить в неё не нужно, достаточно нажать «Сжать». В проводнике при этом появляется закреплённая синяя плашка **«Выбран файл вне текущей папки»** с именем, полным путём и кнопками «Перейти в папку» (открывает его директорию) и «Сбросить выбор». Если файл лежит в текущей папке, плашки нет — он просто подсвечивается в списке/плитке. Если перетащить папку, проводник откроет её; если перетащить несколько файлов, выбирается первый видеофайл. Во время сжатия дроп игнорируется (оверлей предупреждает), а с экрана результата дроп сразу выбирает новый файл и возвращает к выбору.
-- На время сжатия и на экране результата проводник блокируется и приглушается. С экрана результата можно выйти к выбору следующего файла кнопкой **«Ещё файл»**, кликом в любом месте проводника, панели настроек или строки деталей, либо повторным показом окна по горячей клавише — VideoCompressor возвращается в последнюю открытую папку и выделяет самый свежий файл. Пока идёт сжатие, клики по проводнику игнорируются.
+## How compression works
 
-## Как работает сжатие
+- **Source is read-only.** The original is never renamed, moved or modified. x264 temporary files and the intermediate MP4 are created in the system `%TEMP%` and in `outbox` (a hidden temp file), then deleted. The finished file is named `<original>_<limit>mb.mp4` (for 20 MB — `_20mb.mp4`; on collision — `_20mb_2.mp4`, etc.).
+- **Two x264 passes** (2-pass ABR): H.264 High, `yuv420p`, `+faststart`, AAC stereo 48 kHz; metadata and extra tracks are stripped. The MP4 container is Discord-compatible.
+- **Budget and size guarantee.** The limit is converted to bytes as `floor(targetMB × 1,000,000)`: 20 MB = 20,000,000 bytes, 50 MB = 50,000,000 bytes (decimal megabytes, not MiB). Encoding gets 96.5% of the limit (headroom for the MP4 container and ABR fluctuations). Total bitrate = `budget × 8 / duration`; audio is subtracted from it and the rest goes to video. After the second pass the actual file size is checked in bytes: if it is larger than the limit, a retry runs with the bitrate reduced proportionally to the overshoot (up to 3 attempts total). If it still does not fit, an error is shown and the file is not delivered. Therefore the finished file is **always ≤ the limit**: for 20 MB that is at most 20,000,000 bytes (not 20.1 MB); typically about 19.3 MB due to the 3.5% headroom.
+- **Resolution and fps:**
+  - height tiers: 4K (2160) → 1440p → 1080p → 720p → 540p → 480p → 360p, but never above `maxHeight` or the source height; width always follows the source aspect ratio for any ratio (16:9, 4:3, 3:2, 1:1, 9:16, 21:9, 32:9…). Previously ultrawide video was squeezed into the 16:9 tier width (21:9 at a 720p ceiling got 1280×540) — now the ceiling genuinely caps height: 21:9 2560×1080 at 720p gives 1706×720, 32:9 3840×1080 → 2560×720;
+  - fps: source fps, capped at 60; if the source is > 30 fps, a 30 fps candidate is also considered — chosen **only if** it buys a higher resolution tier (e.g. for a long 1440p60 clip 960×540@30 instead of 640×360@60);
+  - each tier's bits per pixel is computed (threshold 0.030) and the highest tier that passes is chosen.
+- **Audio:** AAC ~96 kbps (64/48 kbps on tight budgets). Long videos may drop to a lower resolution — expected with a fixed limit (20 MB by default).
+- **Errors and cancellation:** cancelling kills the FFmpeg process, deletes temporary files and never touches the original. FFmpeg error text goes to `videocompressor.log` and the UI.
 
-- **Только чтение исходника.** Оригинал не переименовывается, не перемещается и не изменяется. Временные файлы x264 и промежуточный MP4 создаются в системном `%TEMP%` и в `outbox` (скрытый временный файл), затем удаляются. Готовый файл получает имя `<оригинал>_<лимит>mb.mp4` (для 20 МБ — `_20mb.mp4`; при коллизии — `_20mb_2.mp4` и т.д.).
-- **Два прохода x264** (2-pass ABR): H.264 High, `yuv420p`, `+faststart`, AAC stereo 48 кГц, метаданные и лишние дорожки вырезаются. Контейнер MP4 — совместим с Discord.
-- **Бюджет и гарантия размера.** Лимит переводится в байты как `floor(targetMB × 1 000 000)`: 20 МБ = 20 000 000 байт, 50 МБ = 50 000 000 байт (десятичные мегабайты, а не МиБ). На кодирование выделяется 96,5% лимита (запас на контейнер MP4 и колебания ABR). Общий битрейт = `бюджет × 8 / длительность`, из него вычитается аудио, остаток — видео. После второго прохода фактический размер файла проверяется по байтам: если он больше лимита, запускается повтор с битрейтом, уменьшенным пропорционально превышению (всего до 3 попыток). Если уложиться не удалось — показывается ошибка, файл не отдаётся. Поэтому готовый файл **всегда ≤ лимита**: для 20 МБ это максимум 20 000 000 байт (не 20,1 МБ); обычно выходит ~19,3 МБ из-за запаса 3,5%.
-- **Разрешение и fps:**
-  - тарифы по высоте: 4K (2160) → 1440p → 1080p → 720p → 540p → 480p → 360p, но не выше `maxHeight` и не выше исходной высоты; ширина всегда следует пропорциям исходника при любом соотношении сторон (16:9, 4:3, 3:2, 1:1, 9:16, 21:9, 32:9…). Раньше ультравайд ужимался в ширину 16:9-тарифа (21:9 при потолке 720p получал 1280×540) — теперь потолок честно ограничивает высоту: 21:9 2560×1080 при 720p даёт 1706×720, 32:9 3840×1080 → 2560×720;
-  - fps: исходный, но не выше 60; если исходник > 30 fps, рассматривается также вариант 30 fps — он выбирается **только если** даёт более крупный тариф разрешения (например, для длинного 1440p60-ролика 960×540@30 вместо 640×360@60);
-  - для каждого тарифа считается bits per pixel (порог 0.030), выбирается старший подходящий.
-- **Аудио:** AAC ~96 кбит/с (на тесном бюджете — 64/48 кбит/с). Длинные видео могут уйти в меньшее разрешение — это ожидаемо при фиксированном лимите (по умолчанию 20 МБ).
-- **Ошибки и отмена:** отмена убивает процесс FFmpeg, удаляет временные файлы, оригинал не трогается. Текст ошибок FFmpeg попадает в `videocompressor.log` и в интерфейс.
+## Waiting for the render
 
-## Ожидание рендера
+If the selected file is still being written:
 
-Если выбранный файл ещё пишется:
+- an amber status "still writing — I will wait" appears in the list and the details line;
+- you can press **Compress** (Enter) right away — VideoCompressor switches to the "Waiting for the render to finish…" state and shows the file size, how long it has been waiting and whether the file is still held open for writing;
+- as soon as the file is ready, compression starts automatically.
 
-- в списке и в строке деталей появляется янтарный статус «пишется / ещё пишется — подожду»;
-- можно сразу нажать «Сжать» (Enter) — VideoCompressor перейдёт в состояние «Жду завершения рендера…», покажет размер, сколько ждёт и держится ли файл на записи;
-- как только файл готов, сжатие начнётся автоматически.
-
-Как определяется готовность:
-- **Windows:** файл проверяется через `CreateFileW` с доступом на чтение и share-mode «только чтение» — если рендерер держит файл открытым на запись, проверка не проходит. Плюс размер и mtime должны не меняться ~2,25 с. Для старых файлов без писателя есть быстрый путь (~0,25 с).
-- **Linux/macOS:** без нативного определения блокировки — используется стабильность размера/mtime (3 опроса по 750 мс) и «возраст» файла. Если рендерер делает паузу >2,25 с, закрыв файл, теоретически можно начать раньше; на практике для экспорта это редкость.
+How readiness is detected:
+- **Windows:** the file is checked via `CreateFileW` with read access and read-only share mode — if the renderer holds the file open for writing, the check fails. Size and mtime must also stay unchanged for ~2.25 s. For older files with no writer there is a fast path (~0.25 s).
+- **Linux/macOS:** no native lock detection — size/mtime stability is used (3 polls of 750 ms) plus file "age". If the renderer pauses for >2.25 s while having closed the file, compression could theoretically start early; in practice this is rare for exports.
 
 ## Discord
 
-- После сжатия файл **автоматически кладётся в системный буфер обмена как файл** (Windows `CF_HDROP` + `Preferred DropEffect=copy`, macOS `NSPasteboard` file URL, Linux URI-list через GTK clipboard). В Discord достаточно `Ctrl+V` в поле сообщения.
-- Кнопка **«Скопировать и открыть Discord»** ещё раз кладёт файл в буфер и открывает приложение через `discord://-/channels/@me`.
-- Если вставка в Discord не сработала (бывает на Linux/в некоторых сборках), нажми «Показать в папке» и перетащи файл вручную. Файл лежит в `outbox`.
-- VideoCompressor **ничего не отправляет в Discord сам** — только готовит файл в буфере и при желании открывает клиент.
+- After compression the file is **automatically placed on the system clipboard as a file** (Windows `CF_HDROP` + `Preferred DropEffect=copy`, macOS `NSPasteboard` file URL, Linux URI-list via GTK clipboard). In Discord just press `Ctrl+V` in the message box.
+- The **Copy and open Discord** button puts the file on the clipboard again and opens the app via `discord://-/channels/@me`.
+- If pasting into Discord does not work (happens on Linux / some builds), click **Show in folder** and drag the file manually. The file lives in `outbox`.
+- VideoCompressor **never sends anything to Discord by itself** — it only prepares the file on the clipboard and optionally opens the client.
 
-## Проверка на реальном файле
+## Real-file test
 
-> Исторический прогон выполнялся при старом лимите 8 МБ; формула битрейта, авто-повторы и проверка фактического размера с тех пор не менялись, изменились только значения по умолчанию (20 МБ) и оформление.
+> The historical run was done with the old 8 MB limit; the bitrate formula, auto-retries and actual-size check have not changed since — only the defaults (20 MB) and the UI changed.
 
-Тест проводился на `E:\Capture\Renders\ngLevelGd1.mp4` (14,12 с, 1920×1080, 60 fps, H.264 ~10,1 Мбит/с + AAC ~317 кбит/с, 18 469 368 байт).
-Оригинал не изменялся: SHA-256 до/после совпал (`E10DF0BE…B2EFB`), `LastWriteTime` и число файлов в `E:\Capture\Renders` не изменились.
+The test was run on `E:\Capture\Renders\ngLevelGd1.mp4` (14.12 s, 1920×1080, 60 fps, H.264 ~10.1 Mbps + AAC ~317 kbps, 18,469,368 bytes).
+The original was not modified: SHA-256 before/after matched (`E10DF0BE…B2EFB`), `LastWriteTime` and the file count in `E:\Capture\Renders` did not change.
 
-### VideoCompressor, потолок 1080p (по умолчанию)
+### VideoCompressor, 1080p ceiling (default)
 
-- результат: `ngLevelGd1_8mb.mp4`, **7 631 650 байт** (7,63 МБ), H.264 High@4.2, **1920×1080, 60 fps**, 847 кадров (все исходные), видео ~4,21 Мбит/с, AAC stereo 48 кГц ~104 кбит/с;
-- качество против исходника (60 fps): **VMAF 79,80** (min 51,3, harmonic 78,8), **SSIM All 0,9449** (Y 0,9330), **PSNR avg 31,01 дБ** (Y 29,48);
-- время two-pass `medium`: ~8,5 с.
+- result: `ngLevelGd1_8mb.mp4`, **7,631,650 bytes** (7.63 MB), H.264 High@4.2, **1920×1080, 60 fps**, 847 frames (all source frames), video ~4.21 Mbps, AAC stereo 48 kHz ~104 kbps;
+- quality vs the original (60 fps): **VMAF 79.80** (min 51.3, harmonic 78.8), **SSIM All 0.9449** (Y 0.9330), **PSNR avg 31.01 dB** (Y 29.48);
+- two-pass `medium` time: ~8.5 s.
 
-### VideoCompressor с потолком 720p
+### VideoCompressor with a 720p ceiling
 
-- результат: **7 738 812 байт**, **1280×720, 60 fps**, видео ~4,27 Мбит/с;
-- проверено, что селектор «Потолок: 720p» меняет план и реальный вывод (`scale=1280:720`), fps сохраняется;
-- **готовые файлы лежат в `C:\Users\Ivan\Videos\VideoCompressor\outbox`:** `ngLevelGd1_8mb.mp4` (1080p60) и `ngLevelGd1_720p_8mb.mp4` (720p60).
+- result: **7,738,812 bytes**, **1280×720, 60 fps**, video ~4.27 Mbps;
+- verified that the "Ceiling: 720p" selector changes the plan and the actual output (`scale=1280:720`), fps is preserved;
+- **finished files are in `C:\Users\Ivan\Videos\VideoCompressor\outbox`:** `ngLevelGd1_8mb.mp4` (1080p60) and `ngLevelGd1_720p_8mb.mp4` (720p60).
 
-### Сравнение с `ngLevelGd1C.mp4` (сторонний сервис)
+### Comparison with `ngLevelGd1C.mp4` (third-party service)
 
-| | Исходник | Сервис `ngLevelGd1C.mp4` | VideoCompressor `ngLevelGd1_8mb.mp4` |
+| | Source | Service `ngLevelGd1C.mp4` | VideoCompressor `ngLevelGd1_8mb.mp4` |
 |---|---|---|---|
-| Размер | 18 469 368 Б | 7 794 537 Б | 7 631 650 Б |
-| Разрешение | 1920×1080 | 1920×1080 | 1920×1080 |
+| Size | 18,469,368 B | 7,794,537 B | 7,631,650 B |
+| Resolution | 1920×1080 | 1920×1080 | 1920×1080 |
 | **FPS** | **60** | **30** | **60** |
-| Кадров | 847 | 424 | 847 |
-| Видео | H.264 Main ~10,1 Мбит/с | H.264 High@4.0 ~4,19 Мбит/с | H.264 High@4.2 ~4,21 Мбит/с |
-| Аудио | AAC ~317 кбит/с | AAC ~212 кбит/с | AAC ~104 кбит/с |
-| VMAF к оригиналу | — | **96,71** (min 82,0, harm 96,5) при 30 fps | **79,80** (min 51,3, harm 78,8) при 60 fps |
-| SSIM All / Y | — | 0,9650 / 0,9601 | 0,9449 / 0,9330 |
-| PSNR avg / Y | — | 33,20 / 31,75 дБ | 31,01 / 29,48 дБ |
+| Frames | 847 | 424 | 847 |
+| Video | H.264 Main ~10.1 Mbps | H.264 High@4.0 ~4.19 Mbps | H.264 High@4.2 ~4.21 Mbps |
+| Audio | AAC ~317 kbps | AAC ~212 kbps | AAC ~104 kbps |
+| VMAF vs original | — | **96.71** (min 82.0, harm 96.5) at 30 fps | **79.80** (min 51.3, harm 78.8) at 60 fps |
+| SSIM All / Y | — | 0.9650 / 0.9601 | 0.9449 / 0.9330 |
+| PSNR avg / Y | — | 33.20 / 31.75 dB | 31.01 / 29.48 dB |
 
-Методика: VMAF/SSIM/PSNR считались FFmpeg/libvmaf против исходника с выравниванием по частоте кадров (для сервиса — исходник, дискретизированный до 30 fps; для VideoCompressor — 60 fps). Байт на кадр: сервис ~17,5 КБ/кадр, VideoCompressor ~8,8 КБ/кадр.
+Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the original with frame-rate alignment (for the service — the source decimated to 30 fps; for VideoCompressor — 60 fps). Bytes per frame: service ~17.5 KB/frame, VideoCompressor ~8.8 KB/frame.
 
-**Вывод:** сервис трактует лимит как «прежде всего качество кадра»: режет 60 → 30 fps и отдаёт ~212 кбит/с аудио. За счёт вдвое меньшего числа кадров на кадр приходится вдвое больше бит — отдельный кадр заметно чище (VMAF 96,7 против 79,8; на кропах меньше артефактов на мелких частицах и краях). VideoCompressor по умолчанию сохраняет все 60 fps и плавность движения, но каждый кадр сжат сильнее и аудио скромнее; субъективно картинка тоже близка к исходнику, но при быстром движении и мелких деталях уступает сервису по чистоте кадра. Если для конкретного ролика важнее качество кадра, а не 60 fps, эффективнее не «Потолок 720p», а снизить fps до 30 (сейчас это автоматика только для длинных роликов, где 30 fps даёт более высокое разрешение; ручной настройки fps в UI пока нет — в планах).
+**Conclusion:** the service treats the limit as "frame quality first": it cuts 60 → 30 fps and keeps ~212 kbps audio. With half as many frames, each frame gets twice as many bits — individual frames are noticeably cleaner (VMAF 96.7 vs 79.8; fewer artefacts on fine particles and edges in crops). By default VideoCompressor keeps all 60 fps and motion smoothness, but each frame is compressed harder and audio is more modest; subjectively the picture is also close to the original, but in fast motion and fine detail it is behind the service in per-frame clarity. If per-frame quality matters more than 60 fps for a particular clip, it is more effective not to use "Ceiling 720p" but to drop fps to 30 (currently automatic only for long clips where 30 fps buys a higher resolution; there is no manual fps setting in the UI yet — planned).
 
-## Кроссплатформенность
+## Cross-platform
 
-- Один код на Flutter для Windows, Linux, macOS. Платформенные зависимости: `window_manager` (окно/трей), `tray_manager` (иконка в трее), `hotkey_manager` (глобальная клавиша), `file_selector` (диалоги), `pasteboard` (файловый буфер), `url_launcher` (Discord), `ffi` (Win32-проверка блокировки файла).
-- **Windows-сборка собрана и проверена** на этой машине (см. выше).
-- **Linux/macOS:** исходники и нативные раннеры созданы (`linux/`, `macos/`), добавлен CI-workflow `.github/workflows/build.yml` для сборки под все три ОС. На этой машине их запуск не проверялся.
-  - Linux-зависимости: `clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (keybinder нужен `hotkey_manager`, appindicator — трею).
-  - macOS: `flutter build macos --release`; в `Runner/*.entitlements` **выключен App Sandbox**, иначе прототип не смог бы запускать пользовательский FFmpeg и читать произвольные папки. Для распространения понадобится подпись/нотаризация.
-  - На Linux/macOS ожидание рендера опирается только на стабильность размера/mtime (см. выше).
-- Локальные форки плагинов лежат в `packages/` (подключены через `path` в `pubspec.yaml`, чтобы не зависеть от несовместимых версий с pub.dev):
-  - `packages/hotkey_manager_windows` — исправлены глобальные хоткеи: оригинал 0.2.0 передавал в `RegisterHotKey` USB HID usage вместо виртуального кода клавиши и не проверял ошибку регистрации. Теперь HID usage переводится в VK (буквы, цифры, Numpad, F1–F12, навигация), ошибки возвращаются в Dart.
-  - `packages/pasteboard` — исправлен Windows `writeFiles`: оригинал не вызывал `EmptyClipboard()` перед `SetClipboardData(CF_HDROP)` (файл не копировался, если буфер был не пуст) и не проверял ошибки; добавлен `Preferred DropEffect = copy`. macOS/Linux-реализация взята из 0.5.0.
+- One Flutter codebase for Windows, Linux and macOS. Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord), `ffi` (Win32 file lock check).
+- **Windows build is built and tested** on this machine (see above).
+- **Linux/macOS:** sources and native runners exist (`linux/`, `macos/`), and a CI workflow `.github/workflows/build.yml` builds for all three OSes. They have not been run on this machine.
+  - Linux dependencies: `clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (keybinder for `hotkey_manager`, appindicator for the tray).
+  - macOS: `flutter build macos --release`; in `Runner/*.entitlements` **App Sandbox is disabled**, otherwise the prototype could not launch the user's FFmpeg or read arbitrary folders. Distribution will require signing/notarization.
+  - On Linux/macOS render waiting relies only on size/mtime stability (see above).
+- Local plugin forks live in `packages/` (wired via `path` in `pubspec.yaml` to avoid incompatible pub.dev versions):
+  - `packages/hotkey_manager_windows` — fixes global hotkeys: the original 0.2.0 passed a USB HID usage to `RegisterHotKey` instead of a virtual key code and did not check the registration error. Now the HID usage is translated to a VK (letters, digits, Numpad, F1–F12, navigation), and errors are returned to Dart.
+  - `packages/pasteboard` — fixes Windows `writeFiles`: the original did not call `EmptyClipboard()` before `SetClipboardData(CF_HDROP)` (the file was not copied when the clipboard was non-empty) and did not check errors; `Preferred DropEffect = copy` was added. The macOS/Linux implementation is taken from 0.5.0.
 
-## Сборка и разработка
+## Building and development
 
 ```powershell
 flutter pub get
 flutter analyze
-flutter test                 # 45 юнит-тестов: планировщик, сканер, конфиг/миграция, формат, локализация, хоткеи
-flutter run -d windows       # отладка
+flutter test                 # 45 unit tests: planner, scanner, config/migration, formatting, localization, hotkeys
+flutter run -d windows       # debugging
 ```
 
-**Windows-релиз одной командой:**
+**One-command Windows release:**
 
 ```powershell
 pwsh -File tools\build_windows.ps1
 ```
 
-Скрипт собирает `dist\windows\VideoCompressor\` и архив `dist\VideoCompressor-windows-x64.zip`. Сейчас проект расположен в ASCII-пути, поэтому сборка идёт прямо на месте. Если перенести проект в путь с кириллицей или другими не-ASCII символами (Flutter/CMake/MSVC на таких путях падает), скрипт автоматически скопирует его в `C:\Users\Public\video_compressor_build_stage`, соберёт там и вернёт готовый билд в `dist`.
+The script builds `dist\windows\VideoCompressor\` and the archive `dist\VideoCompressor-windows-x64.zip`. The project currently lives in an ASCII path, so the build runs in place. If you move the project to a path with Cyrillic or other non-ASCII characters (Flutter/CMake/MSVC fails on such paths), the script automatically copies it to `C:\Users\Public\video_compressor_build_stage`, builds there and copies the finished build back to `dist`.
 
-Для Linux/macOS (на соответствующих ОС):
+For Linux/macOS (on the respective OSes):
 
 ```bash
 flutter pub get
@@ -219,47 +220,47 @@ flutter build linux --release      # build/linux/x64/release/bundle/
 flutter build macos --release      # build/macos/Build/Products/Release/VideoCompressor.app
 ```
 
-Структура:
+Structure:
 
 ```
 lib/
-  main.dart                 запуск: single-instance, окно, трей, хоткей
-  app.dart                  MaterialApp/тема
-  app_controller.dart       состояние, сканирование, ожидание рендера, автокопирование
-  ffmpeg.dart               поиск FFmpeg, ffprobe, планировщик битрейта/разрешения, 2-pass
-  file_activity.dart        Win32 CreateFileW (FFI) + список дисков/томов: GetLogicalDrives / /proc/mounts / /Volumes
-  file_scanner.dart         фоновый список видео исходной папки для авто-выбора свежего экспорта (read-only)
-  thumbnails.dart           ленивые превью видео через FFmpeg + дисковый кэш
-  config_store.dart         пути по ОС, config.json, значения по умолчанию, миграция старого конфига Clip8
-  l10n.dart                 русские и английские строки, определение языка системы, склонения, даты и единицы
+  main.dart                 startup: single instance, window, tray, hotkey
+  app.dart                  MaterialApp/theme
+  app_controller.dart       state, scanning, render waiting, auto-copy
+  ffmpeg.dart               FFmpeg/ffprobe lookup, bitrate/resolution planner, 2-pass encode
+  file_activity.dart        Win32 CreateFileW (FFI) + drives/volumes: GetLogicalDrives / /proc/mounts / /Volumes
+  file_scanner.dart         background video list for auto-selecting the newest export (read-only)
+  thumbnails.dart           lazy FFmpeg video previews + disk cache
+  config_store.dart         OS paths, config.json, defaults, legacy Clip8 config migration
+  l10n.dart                 Russian and English strings, system language detection, plurals, dates and units
   models.dart / formatting.dart / cancellation.dart / logger.dart
-  desktop/                  hotkey, clipboard, tray, autostart, system actions, single instance, window_chrome (тёмный заголовок Windows)
-  ui/file_browser.dart      встроенный проводник: навигация, список/плитка, превью, выбор файлов
-  ui/widgets.dart           палитра и острые flat-компоненты (кнопки, прогресс, статусы)
-  ui/clip8_page.dart        экран, панель действий, диалоги размера и записи горячей клавиши (внутреннее имя файла сохранено)
-packages/                   локальные форки плагинов
-test/                       юнит-тесты
+  desktop/                  hotkey, clipboard, tray, autostart, system actions, single instance, window_chrome (Windows dark title bar)
+  ui/file_browser.dart      built-in browser: navigation, list/tile views, previews, file selection
+  ui/widgets.dart           palette and sharp flat components (buttons, progress, status pills)
+  ui/clip8_page.dart        screen, action panel, custom size and hotkey dialogs (internal file name kept)
+packages/                   local plugin forks
+test/                       unit tests
 tools/                      make_icons.py, build_windows.ps1
-windows/ linux/ macos/      нативные раннеры Flutter
-dist/                       готовая Windows-сборка
+windows/ linux/ macos/      native Flutter runners
+dist/                       ready Windows build
 ```
 
-## Известные ограничения прототипа
+## Known limitations of the prototype
 
-- Нет ручной настройки fps в UI (авто-правило 30 fps только при выигрыше в разрешении).
-- Нет нативных уведомлений ОС: если окно было свёрнуто в трей во время сжатия, после готовности VideoCompressor сам покажет окно с результатом.
-- Аудио всегда нормализуется в AAC stereo 48 кГц; качество аудио на 96 кбит/с ниже, чем у сервиса с 212 кбит/с.
-- Linux/macOS-сборки не проверены вживую; автозапуск на macOS/Linux реализован через LaunchAgent/XDG autostart, но не тестировался.
-- На Linux для трея нужен AppIndicator, для глобального хоткея — keybinder-3.0.
-- Нет кодирования в HEVC/AV1, аппаратных энкодеров, очереди из нескольких файлов и загрузки в Discord напрямую (только буфер + открытие клиента).
-- Сборка Windows из путей с не-ASCII символами требует `tools/build_windows.ps1`.
-- Встроенный проводник умеет только навигацию/просмотр/выбор: в нём нет контекстного меню, переименования, удаления и копирования файлов (оригиналы он не трогает по принципу). Превью генерируются FFmpeg при первом показе папки, поэтому для больших каталогов первые кадры в плитке могут появляться с небольшой задержкой.
+- No manual fps setting in the UI (the automatic 30 fps rule applies only when it buys a higher resolution).
+- No native OS notifications: if the window was minimized to the tray during compression, VideoCompressor shows the window with the result itself when done.
+- Audio is always normalized to AAC stereo 48 kHz; audio quality at 96 kbps is lower than the service's 212 kbps.
+- Linux/macOS builds have not been tested live; autostart on macOS/Linux is implemented via LaunchAgent/XDG autostart but has not been tested.
+- On Linux the tray needs AppIndicator, and the global hotkey needs keybinder-3.0.
+- No HEVC/AV1 encoding, hardware encoders, multi-file queue or direct upload to Discord (clipboard + opening the client only).
+- Building Windows from paths with non-ASCII characters requires `tools/build_windows.ps1`.
+- The built-in browser only handles navigation/viewing/selection: it has no context menu, renaming, deletion or copying of files (it never touches originals by design). Previews are generated by FFmpeg the first time a folder is shown, so for large directories the first frames in tile view may take a moment to appear.
 
-## Куда развивать
+## Roadmap
 
-1. Настройка fps/режима «плавность vs качество кадра» в UI (60 vs 30, возможно 24/48) и выбор кодека (H.264 / HEVC / AV1) с учётом совместимости Discord.
-2. Пресеты качества: целевой VMAF или CRF с ограничением размера вместо чистого 2-pass ABR.
-3. UI для `preset`, `audioKbps`, `maxListedFiles` и пользовательских пресетов.
-4. Очередь, история сжатий, нативные уведомления, прогресс в трее/таскбаре, автозапуск с проверкой.
-5. Полноценная поддержка Linux/macOS: нативное определение активной записи, тесты, подпись и нотаризация macOS, пакеты `.deb`/`.dmg`/установщик Windows.
-6. Опциональная интеграция с Discord (например, открытие конкретного канала), но без автоматической отправки сообщений без явного действия пользователя.
+1. fps / "smoothness vs frame quality" setting in the UI (60 vs 30, possibly 24/48) and codec choice (H.264 / HEVC / AV1) considering Discord compatibility.
+2. Quality presets: target VMAF or CRF with a size cap instead of pure 2-pass ABR.
+3. UI for `preset`, `audioKbps`, `maxListedFiles` and custom presets.
+4. Queue, compression history, native notifications, tray/taskbar progress, autostart with verification.
+5. Full Linux/macOS support: native active-write detection, tests, macOS signing and notarization, `.deb`/`.dmg` packages/Windows installer.
+6. Optional Discord integration (e.g. opening a specific channel), but never sending messages automatically without an explicit user action.
