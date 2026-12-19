@@ -1,0 +1,38 @@
+name: clip8
+description: "VideoCompressor — локальное сжатие видео до лимита Discord по горячей клавише."
+publish_to: 'none'
+version: 0.2.0+2
+
+environment:
+  sdk: ^3.8.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.0
+  file_selector: ^1.0.4
+  hotkey_manager: ^0.2.3
+  path: ^1.9.1
+  # Local fork: fixes Windows writeFiles (EmptyClipboard + error checks).
+  pasteboard:
+    path: packages/pasteboard
+  tray_manager: ^0.5.3
+  url_launcher: ^6.3.2
+  window_manager: ^0.5.2
+  desktop_drop: ^0.8.4
+
+dependency_overrides:
+  # Local fork: fixes Windows global hotkeys (HID usage -> VK mapping,
+  # RegisterHotKey error reporting).
+  hotkey_manager_windows:
+    path: packages/hotkey_manager_windows
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icons/

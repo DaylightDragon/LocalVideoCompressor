@@ -1,0 +1,63 @@
+name: build-desktop
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoCompressor-windows-x64
+          path: build/windows/x64/runner/Release/
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+          cache: true
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build linux --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoCompressor-linux-x64
+          path: build/linux/x64/release/bundle/
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.32.8'
+          cache: true
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build macos --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoCompressor-macos
+          path: build/macos/Build/Products/Release/VideoCompressor.app

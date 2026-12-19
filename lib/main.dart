@@ -1,0 +1,197 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'app.dart';
+import 'app_controller.dart';
+import 'config_store.dart';
+import 'desktop/autostart_service.dart';
+import 'desktop/hotkey_service.dart';
+import 'desktop/single_instance.dart';
+import 'desktop/tray_service.dart';
+import 'desktop/window_chrome.dart';
+import 'logger.dart';
+
+class _MainWindowListener with WindowListener {
+  _MainWindowListener(this.onClose);
+  final VoidCallback onClose;
+
+  @override
+  void onWindowClose() => onClose();
+}
+
+Future<void> main(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  final paths = AppPaths.resolve();
+  final log = Clip8Log(paths.logFile);
+  log.info('--- VideoCompressor startup (${Platform.operatingSystem} ${Platform.version.split(' ').first}) ---');
+
+  // Single instance: a second launch asks the running VideoCompressor to show itself.
+  final single = SingleInstanceService();
+  final isFirst = await single.start();
+  if (!isFirst) {
+    log.info('second instance detected; asked the existing instance to show');
+    exit(0);
+  }
+
+  final controller = AppController(paths: paths, log: log);
+  await controller.init();
+
+  await windowManager.ensureInitialized();
+  const options = WindowOptions(
+    size: Size(1040, 780),
+    minimumSize: Size(900, 700),
+    center: true,
+    title: 'VideoCompressor — сжатие видео для Discord',
+    backgroundColor: Color(0xFF141720),
+    skipTaskbar: false,
+    titleBarStyle: TitleBarStyle.normal,
+    windowButtonVisibility: true,
+  );
+  await windowManager.waitUntilReadyToShow(options, () async {
+    await windowManager.show();
+    await windowManager.focus();
+    unawaited(WindowChrome.applyDarkTitleBar());
+  });
+
+  var exiting = false;
+  var hiddenInTray = false;
+
+  Future<void> showMainWindow() async {
+    hiddenInTray = false;
+    try {
+      await windowManager.setSkipTaskbar(false);
+      if (await windowManager.isMinimized()) {
+        await windowManager.restore();
+      }
+      await windowManager.show();
+      await windowManager.focus();
+      unawaited(WindowChrome.applyDarkTitleBar());
+    } catch (error) {
+      log.error('show window failed', error);
+    }
+  }
+
+  Future<void> hideMainWindow() async {
+    if (exiting) return;
+    hiddenInTray = true;
+    try {
+      await windowManager.hide();
+      await windowManager.setSkipTaskbar(true);
+    } catch (error) {
+      log.error('hide window failed', error);
+    }
+  }
+
+  controller.showWindow = showMainWindow;
+  controller.hideWindow = hideMainWindow;
+  controller.isWindowVisible = () async {
+    if (hiddenInTray) return false;
+    try {
+      return await windowManager.isVisible();
+    } catch (_) {
+      return true;
+    }
+  };
+
+  // Closing the window only hides it to the tray; the hotkey must keep working.
+  final windowListener = _MainWindowListener(() => unawaited(hideMainWindow()));
+  await windowManager.setPreventClose(true);
+  windowManager.addListener(windowListener);
+
+  // Global hotkey (Alt+Numpad7 by default). It works as a toggle: when VideoCompressor
+  // is visible AND focused, pressing it again hides the window back to the
+  // tray; otherwise it shows/focuses the window (or just brings a running
+  // compression back to the front).
+  final hotkeyService = HotkeyService();
+
+  Future<void> handleHotkeyToggle() async {
+    if (exiting) return;
+    var visible = false;
+    var focused = false;
+    try {
+      visible = !hiddenInTray && await windowManager.isVisible();
+      focused = visible && await windowManager.isFocused();
+    } catch (error) {
+      log.error('hotkey: focus check failed', error);
+    }
+    if (visible && focused) {
+      log.info('hotkey: window is focused, hiding to tray (toggle)');
+      await hideMainWindow();
+      return;
+    }
+    await controller.handleShowRequest();
+  }
+
+  controller.hotkeyRegisterer = (spec, _) => hotkeyService.register(spec, () {
+        unawaited(handleHotkeyToggle());
+      });
+  controller.hotkeyUnregisterer = hotkeyService.unregister;
+  await controller.resumeCurrentHotkey();
+
+  final autostart = AutostartService(log: log);
+  late final TrayService tray;
+
+  Future<void> exitApp() async {
+    if (exiting) return;
+    if (controller.isBusy) {
+      final context = appNavigatorKey.currentContext;
+      bool confirmed = false;
+      if (context != null) {
+        final answer = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Идёт сжатие видео'),
+            content: const Text('Отменить сжатие и выйти из VideoCompressor? Незавершённый файл будет удалён, оригинал не пострадает.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Остаться'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('Отменить и выйти'),
+              ),
+            ],
+          ),
+        );
+        confirmed = answer ?? false;
+      }
+      if (!confirmed) return;
+      controller.cancelCurrent();
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+
+    exiting = true;
+    log.info('exit requested');
+    try {
+      await hotkeyService.unregister();
+    } catch (_) {}
+    try {
+      await tray.disposeTray();
+    } catch (_) {}
+    await single.dispose();
+    controller.dispose();
+    windowManager.removeListener(windowListener);
+    try {
+      await windowManager.setPreventClose(false);
+      await windowManager.destroy();
+    } catch (_) {}
+    exit(0);
+  }
+
+  tray = TrayService(controller: controller, autostart: autostart, log: log, onExit: exitApp);
+  await tray.init();
+
+  // Commands from a second launch (show the window / refresh newest file).
+  single.commands.listen((command) {
+    if (command == 'show') {
+      unawaited(controller.handleShowRequest());
+    }
+  });
+
+  runApp(Clip8App(controller: controller));
+}

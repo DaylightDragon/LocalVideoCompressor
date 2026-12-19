@@ -1,0 +1,66 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../logger.dart';
+
+/// OS integration that does not need a plugin: opening folders, revealing the
+/// result, launching Discord via its URI scheme.
+class SystemActions {
+  SystemActions({Clip8Log? log}) : _log = log;
+
+  final Clip8Log? _log;
+
+  Future<void> openFolder(String folder) async {
+    await Directory(folder).create(recursive: true);
+    if (Platform.isWindows) {
+      await Process.start('explorer.exe', [folder.replaceAll('/', '\\')], mode: ProcessStartMode.detached);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', [folder]);
+    } else {
+      await Process.run('xdg-open', [folder]);
+    }
+  }
+
+  Future<void> revealFile(String filePath) async {
+    if (!await File(filePath).exists()) {
+      await openFolder(p.dirname(filePath));
+      return;
+    }
+    if (Platform.isWindows) {
+      await Process.start(
+        'explorer.exe',
+        ['/select,${filePath.replaceAll('/', '\\')}'],
+        mode: ProcessStartMode.detached,
+      );
+    } else if (Platform.isMacOS) {
+      await Process.run('open', ['-R', filePath]);
+    } else {
+      await Process.run('xdg-open', [p.dirname(filePath)]);
+    }
+  }
+
+  /// Opens the Discord desktop app on the private messages page.
+  Future<bool> openDiscord() async {
+    const uri = 'discord://-/channels/@me';
+    try {
+      final ok = await launchUrl(Uri.parse(uri), mode: LaunchMode.externalApplication);
+      if (ok) return true;
+    } catch (error) {
+      _log?.error('launchUrl(discord) failed', error);
+    }
+    // Fallback for setups where url_launcher does not dispatch custom schemes.
+    try {
+      if (Platform.isWindows) {
+        await Process.start('explorer.exe', [uri], mode: ProcessStartMode.detached);
+        return true;
+      }
+      final result = await Process.run(Platform.isMacOS ? 'open' : 'xdg-open', [uri]);
+      return result.exitCode == 0;
+    } catch (error) {
+      _log?.error('Discord fallback launch failed', error);
+      return false;
+    }
+  }
+}

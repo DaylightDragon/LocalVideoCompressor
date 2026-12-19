@@ -1,0 +1,1811 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+import '../app_controller.dart';
+import '../file_activity.dart';
+import '../formatting.dart';
+import '../models.dart';
+import 'widgets.dart';
+
+/// Embedded file browser: starts in the configured source folder, can walk
+/// anywhere on the disks, shows all entries and supports list + tile views.
+/// Video files are selected into [AppController]; folders are opened on
+/// double click (or Enter on the highlighted folder).
+class FileBrowser extends StatefulWidget {
+  const FileBrowser({
+    super.key,
+    required this.controller,
+    required this.enabled,
+  });
+
+  final AppController controller;
+  final bool enabled;
+
+  @override
+  FileBrowserState createState() => FileBrowserState();
+}
+
+enum _EntryKind { folder, drive, video, other }
+
+class _BrowserEntry {
+  const _BrowserEntry({
+    required this.name,
+    required this.path,
+    required this.kind,
+    this.sizeBytes = 0,
+    this.modified,
+    this.extension = '',
+  });
+
+  final String name;
+  final String path;
+  final _EntryKind kind;
+  final int sizeBytes;
+  final DateTime? modified;
+  final String extension;
+
+  bool get isFolderLike => kind == _EntryKind.folder || kind == _EntryKind.drive;
+  bool get isDrive => kind == _EntryKind.drive;
+  bool get isVideo => kind == _EntryKind.video;
+}
+
+class _Crumb {
+  const _Crumb(this.label, this.path);
+  final String label;
+  final String? path;
+}
+
+class _QuickPlace {
+  const _QuickPlace(this.label, this.path, this.icon);
+  final String label;
+  final String path;
+  final IconData icon;
+}
+
+class FileBrowserState extends State<FileBrowser> {
+  static const double _listThumbWidth = 72;
+  static const double _listThumbHeight = 40.5;
+  static const double _listGap = 10;
+  static const double _listSizeColumn = 86;
+  static const double _listDateColumn = 132;
+  static const double _listRowExtent = 52;
+
+  final FocusNode _focusNode = FocusNode(debugLabel: 'file-browser');
+  final ScrollController _listScroll = ScrollController();
+  final ScrollController _gridScroll = ScrollController();
+
+  String? _currentDir;
+  List<_BrowserEntry> _entries = [];
+  final List<String?> _backStack = [];
+  final List<String?> _forwardStack = [];
+
+  String? _highlightedPath;
+  bool _loading = true;
+  String? _error;
+  bool _onlyVideos = false;
+  bool _gridView = false;
+
+  List<_QuickPlace> _places = [];
+  List<String> _drives = [];
+
+  int _loadGeneration = 0;
+  int _lastNavigateToken = 0;
+  String? _lastControllerPath;
+
+  int _lastTapAtMs = 0;
+  String? _lastTapPath;
+
+  int _gridColumns = 3;
+  double _gridMainExtent = 140;
+
+  AppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastNavigateToken = c.browserNavigateToken;
+    _lastControllerPath = c.selectedPath;
+    c.addListener(_onControllerChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_loadInitial());
+    });
+  }
+
+  @override
+  void dispose() {
+    _loadGeneration++;
+    c.removeListener(_onControllerChanged);
+    _focusNode.dispose();
+    _listScroll.dispose();
+    _gridScroll.dispose();
+    super.dispose();
+  }
+
+  void requestFocus() {
+    if (mounted) _focusNode.requestFocus();
+  }
+
+  Future<void> reload() async {
+    if (_loading) return;
+    await _loadDirectory(_currentDir, highlightHint: _highlightedPath ?? c.selectedPath);
+  }
+
+  Future<void> navigateTo(String directory) => _navigateToDirectory(directory);
+
+  /// Called by the page shortcut when Enter is pressed while focus is not in
+  /// the browser. Returns true if the browser consumed the key (folder opened
+  /// or non-video highlighted); returns false for a highlighted video so the
+  /// page can start compression.
+  bool activateHighlighted() {
+    final entries = _visibleEntries;
+    if (entries.isEmpty) return true;
+    final selected = _findByPath(entries, _highlightedPath);
+    if (selected == null) {
+      final controllerPath = c.selectedPath;
+      if (controllerPath != null &&
+          entries.any((entry) => entry.isVideo && p.equals(entry.path, controllerPath))) {
+        return false;
+      }
+      return true;
+    }
+    if (selected.isFolderLike) {
+      unawaited(_navigateToDirectory(selected.path));
+      return true;
+    }
+    if (selected.isVideo) return false;
+    return true;
+  }
+
+  bool isPathInCurrentFolder(String path) {
+    if (_currentDir == null) return false;
+    try {
+      return _samePath(p.dirname(p.normalize(path)), _currentDir!);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _loadInitial() async {
+    _drives = FileActivity.driveRoots();
+    _places = _buildPlaces();
+    final start = c.config.sourceFolder;
+    final initialHighlight = c.selectedPath;
+    if (mounted) setState(() {});
+    await _loadDirectory(start, highlightHint: initialHighlight);
+  }
+
+  List<_QuickPlace> _buildPlaces() {
+    final home = Platform.isWindows
+        ? (Platform.environment['USERPROFILE'] ?? '')
+        : (Platform.environment['HOME'] ?? '');
+    return [
+      _QuickPlace('Исходная папка', c.config.sourceFolder, Icons.folder_outlined),
+      if (home.isNotEmpty) _QuickPlace('Домашняя', home, Icons.home_outlined),
+      _QuickPlace('Готовые файлы', c.config.outputFolder, Icons.archive_outlined),
+    ];
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    if (c.browserNavigateToken != _lastNavigateToken) {
+      _lastNavigateToken = c.browserNavigateToken;
+      _places = _buildPlaces();
+      unawaited(_navigateToDirectory(c.config.sourceFolder, recordHistory: true));
+      return;
+    }
+
+    final selected = c.selectedPath;
+    if (selected != _lastControllerPath) {
+      _lastControllerPath = selected;
+      if (mounted) {
+        final match = selected == null ? null : _findByPath(_entries, selected);
+        setState(() {
+          _highlightedPath = (match != null && match.isVideo) ? match.path : null;
+        });
+      }
+    }
+  }
+
+  _BrowserEntry? _findByPath(List<_BrowserEntry> entries, String? path) {
+    if (path == null) return null;
+    for (final entry in entries) {
+      if (p.equals(entry.path, path)) return entry;
+    }
+    return null;
+  }
+
+  List<_BrowserEntry> get _visibleEntries {
+    if (!_onlyVideos) return _entries;
+    return _entries.where((entry) => entry.isFolderLike || entry.isVideo).toList(growable: false);
+  }
+
+  bool get _isDrivesView => Platform.isWindows && _currentDir == null;
+
+  String? _parentOf(String? dir) {
+    if (dir == null) return null;
+    if (!Platform.isWindows && p.equals(dir, '/')) return null;
+    final parent = p.dirname(dir);
+    if (p.equals(parent, dir)) {
+      return Platform.isWindows ? null : dir;
+    }
+    return parent;
+  }
+
+  bool get _canGoUp {
+    if (_currentDir == null) return false;
+    if (!Platform.isWindows && p.equals(_currentDir!, '/')) return false;
+    return true;
+  }
+
+  bool get _canGoBack => _backStack.isNotEmpty;
+  bool get _canGoForward => _forwardStack.isNotEmpty;
+
+  Future<void> _goUp() async {
+    if (!_canGoUp) return;
+    await _navigateToDirectory(_parentOf(_currentDir));
+  }
+
+  Future<void> _goBack() async {
+    if (_backStack.isEmpty) return;
+    final target = _backStack.removeLast();
+    _forwardStack.add(_currentDir);
+    await _loadDirectory(target);
+  }
+
+  Future<void> _goForward() async {
+    if (_forwardStack.isEmpty) return;
+    final target = _forwardStack.removeLast();
+    _backStack.add(_currentDir);
+    await _loadDirectory(target);
+  }
+
+  Future<void> _navigateToDirectory(String? target, {bool recordHistory = true}) async {
+    if (!widget.enabled && recordHistory) return;
+    final normalized = target == null ? null : p.normalize(target);
+    final current = _currentDir;
+    final same = (normalized == null && current == null) ||
+        (normalized != null && current != null && p.equals(normalized, current));
+    if (same) {
+      await _loadDirectory(normalized, highlightHint: _highlightedPath);
+      return;
+    }
+    if (recordHistory) {
+      _backStack.add(current);
+      _forwardStack.clear();
+    }
+    await _loadDirectory(normalized);
+  }
+
+  Future<void> _loadDirectory(String? target, {String? highlightHint}) async {
+    final generation = ++_loadGeneration;
+    if (mounted) {
+      setState(() {
+        _currentDir = target;
+        _loading = true;
+        _error = null;
+        _entries = [];
+        _highlightedPath = null;
+        _lastTapPath = null;
+        _lastTapAtMs = 0;
+      });
+    }
+
+    List<_BrowserEntry> loaded = [];
+    String? error;
+    try {
+      loaded = await _readEntries(target, generation);
+    } on FileSystemException catch (e) {
+      error = 'Нет доступа к папке: ${e.message}';
+    } on Clip8Exception catch (e) {
+      error = e.message;
+    } catch (e) {
+      error = 'Не удалось прочитать папку: $e';
+    }
+    if (!mounted || generation != _loadGeneration) return;
+
+    String? highlight;
+    final hint = highlightHint;
+    if (hint != null) {
+      final match = _findByPath(loaded, hint);
+      if (match != null) highlight = match.path;
+    }
+    if (highlight == null && error == null) {
+      final selected = c.selectedPath;
+      if (selected != null) {
+        final match = _findByPath(loaded, selected);
+        if (match != null && match.isVideo) highlight = match.path;
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _entries = loaded;
+        _loading = false;
+        _error = error;
+        _highlightedPath = highlight;
+      });
+    }
+
+    // If the selected file lived in this folder and disappeared, clear it.
+    final selected = c.selectedPath;
+    if (error == null &&
+        selected != null &&
+        target != null &&
+        p.equals(p.normalize(p.dirname(selected)), p.normalize(target)) &&
+        !loaded.any((entry) => entry.isVideo && p.equals(entry.path, selected))) {
+      unawaited(c.clearSelection());
+    }
+
+    if (mounted) _focusNode.requestFocus();
+  }
+
+  Future<List<_BrowserEntry>> _readEntries(String? target, int generation) async {
+    if (Platform.isWindows && target == null) {
+      _drives = FileActivity.driveRoots();
+      return [
+        for (final root in _drives)
+          _BrowserEntry(
+            name: _driveLabel(root),
+            path: root,
+            kind: _EntryKind.drive,
+          ),
+      ];
+    }
+
+    final dirPath = target ?? '/';
+    final directory = Directory(dirPath);
+    if (!await directory.exists()) {
+      throw Clip8Exception('Папка не найдена: $dirPath');
+    }
+
+    final folders = <_BrowserEntry>[];
+    final files = <_BrowserEntry>[];
+
+    await for (final entity in directory.list(followLinks: false)) {
+      if (generation != _loadGeneration) break;
+      final name = p.basename(entity.path);
+      if (entity is Directory) {
+        folders.add(_BrowserEntry(name: name, path: entity.path, kind: _EntryKind.folder));
+      } else if (entity is File) {
+        try {
+          final stat = await entity.stat();
+          if (stat.type != FileSystemEntityType.file) continue;
+          final ext = p.extension(name).toLowerCase().replaceFirst('.', '');
+          final isVideo = kVideoExtensions.contains(ext);
+          files.add(
+            _BrowserEntry(
+              name: name,
+              path: entity.path,
+              kind: isVideo ? _EntryKind.video : _EntryKind.other,
+              sizeBytes: stat.size,
+              modified: stat.modified,
+              extension: ext,
+            ),
+          );
+        } catch (_) {
+          // Unreadable file (locked, broken link, permissions): skip it.
+        }
+      }
+    }
+
+    folders.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    files.sort((a, b) {
+      final byTime = (b.modified ?? DateTime.fromMillisecondsSinceEpoch(0))
+          .compareTo(a.modified ?? DateTime.fromMillisecondsSinceEpoch(0));
+      if (byTime != 0) return byTime;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return [...folders, ...files];
+  }
+
+  String _driveLabel(String root) {
+    if (Platform.isWindows) {
+      final clean = root.replaceAll('\\', '').replaceAll('/', '');
+      return 'Диск $clean';
+    }
+    if (root == '/') return 'Корень /';
+    return 'Том $root';
+  }
+
+  List<_Crumb> _buildCrumbs() {
+    if (_currentDir == null) {
+      return const [_Crumb('Компьютер', null)];
+    }
+    final crumbs = <_Crumb>[];
+    if (Platform.isWindows) {
+      crumbs.add(const _Crumb('Компьютер', null));
+      final dir = _currentDir!;
+      final root = p.rootPrefix(dir);
+      if (root.isNotEmpty) {
+        crumbs.add(_Crumb(root.replaceAll('\\', ''), root));
+        final rest = dir
+            .substring(root.length)
+            .split(RegExp(r'[\\/]+'))
+            .where((segment) => segment.isNotEmpty)
+            .toList();
+        var accumulated = root;
+        for (final segment in rest) {
+          accumulated = p.join(accumulated, segment);
+          crumbs.add(_Crumb(segment, accumulated));
+        }
+      }
+    } else {
+      crumbs.add(const _Crumb('Компьютер', '/'));
+      var accumulated = '';
+      for (final segment in _currentDir!.split('/').where((s) => s.isNotEmpty)) {
+        accumulated = '$accumulated/$segment';
+        crumbs.add(_Crumb(segment, accumulated));
+      }
+    }
+    return crumbs;
+  }
+
+  // ---- Interaction ---------------------------------------------------------
+
+  void _handleTap(_BrowserEntry entry) {
+    if (!widget.enabled) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final isDouble = _lastTapPath != null &&
+        p.equals(_lastTapPath!, entry.path) &&
+        now - _lastTapAtMs <= 450 &&
+        now - _lastTapAtMs >= 30;
+    if (isDouble) {
+      _lastTapPath = null;
+      _lastTapAtMs = 0;
+      unawaited(_activateEntry(entry));
+      return;
+    }
+    _lastTapPath = entry.path;
+    _lastTapAtMs = now;
+    _selectEntry(entry);
+  }
+
+  void _selectEntry(_BrowserEntry entry) {
+    if (!widget.enabled) return;
+    if (mounted) {
+      setState(() {
+        _highlightedPath = entry.path;
+      });
+    }
+    if (entry.isVideo) {
+      unawaited(c.selectFile(entry.path));
+    }
+    _focusNode.requestFocus();
+  }
+
+  Future<void> _activateEntry(_BrowserEntry entry) async {
+    if (!widget.enabled) return;
+    if (entry.isFolderLike) {
+      await _navigateToDirectory(entry.path);
+      return;
+    }
+    if (entry.isVideo) {
+      if (mounted) {
+        setState(() {
+          _highlightedPath = entry.path;
+        });
+      }
+      await c.selectFile(entry.path);
+      if (!mounted || !widget.enabled) return;
+      await c.compressSelected();
+    }
+  }
+
+  void _moveHighlight(int delta) {
+    final entries = _visibleEntries;
+    if (entries.isEmpty) return;
+    var index = -1;
+    for (var i = 0; i < entries.length; i++) {
+      if (_highlightedPath != null && p.equals(entries[i].path, _highlightedPath!)) {
+        index = i;
+        break;
+      }
+    }
+    final int next;
+    if (index < 0) {
+      next = delta > 0 ? 0 : entries.length - 1;
+    } else {
+      next = (index + delta).clamp(0, entries.length - 1);
+    }
+    final entry = entries[next];
+    _selectEntry(entry);
+    _scrollToIndex(next);
+  }
+
+  void _scrollToIndex(int index) {
+    if (_gridView) {
+      if (!_gridScroll.hasClients) return;
+      final position = _gridScroll.position;
+      final row = index ~/ math.max(1, _gridColumns);
+      final step = _gridMainExtent + 8;
+      final viewport = position.viewportDimension;
+      final target = (row * step - (viewport - _gridMainExtent) / 2)
+          .clamp(0.0, position.maxScrollExtent)
+          .toDouble();
+      _gridScroll.animateTo(target, duration: const Duration(milliseconds: 110), curve: Curves.easeOut);
+    } else {
+      if (!_listScroll.hasClients) return;
+      final position = _listScroll.position;
+      final viewport = position.viewportDimension;
+      final target = (index * _listRowExtent - (viewport - _listRowExtent) / 2)
+          .clamp(0.0, position.maxScrollExtent)
+          .toDouble();
+      _listScroll.animateTo(target, duration: const Duration(milliseconds: 110), curve: Curves.easeOut);
+    }
+  }
+
+  bool _isAltPressed() {
+    final pressed = HardwareKeyboard.instance.logicalKeysPressed;
+    return pressed.any((key) => key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight);
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (!widget.enabled) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.arrowLeft && _isAltPressed()) {
+      if (_canGoUp && !_loading) {
+        unawaited(_goUp());
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      if (_loading) return KeyEventResult.handled;
+      final int delta;
+      if (_gridView) {
+        if (key == LogicalKeyboardKey.arrowLeft) {
+          delta = -1;
+        } else if (key == LogicalKeyboardKey.arrowRight) {
+          delta = 1;
+        } else {
+          delta = key == LogicalKeyboardKey.arrowDown ? _gridColumns : -_gridColumns;
+        }
+      } else {
+        delta = (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.arrowRight) ? 1 : -1;
+      }
+      _moveHighlight(delta);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
+      return activateHighlighted() ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.backspace) {
+      if (_canGoUp && !_loading) {
+        unawaited(_goUp());
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _changeView(bool grid) {
+    if (_gridView == grid) return;
+    setState(() => _gridView = grid);
+    _focusNode.requestFocus();
+    final entries = _visibleEntries;
+    final index = entries.indexWhere(
+      (entry) => _highlightedPath != null && p.equals(entry.path, _highlightedPath!),
+    );
+    if (index >= 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToIndex(index));
+    }
+  }
+
+  // ---- UI ------------------------------------------------------------------
+
+  /// Returns the selected file when it lives outside the folder currently
+  /// shown in the browser (picked via drag-and-drop, the system file dialog,
+  /// or after navigating away). Used for the pinned "external selection" bar.
+  _BrowserEntry? _externalSelection() {
+    final selectedPath = c.selectedPath;
+    final selectedFile = c.selectedFile;
+    if (selectedPath == null || selectedFile == null) return null;
+    final parent = p.dirname(selectedPath);
+    if (_currentDir != null && _samePath(parent, _currentDir!)) return null;
+    return _BrowserEntry(
+      name: selectedFile.name,
+      path: selectedPath,
+      kind: _EntryKind.video,
+      sizeBytes: selectedFile.sizeBytes,
+      modified: selectedFile.modified,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = _visibleEntries;
+    final external = _externalSelection();
+    return Focus(
+      focusNode: _focusNode,
+      onKeyEvent: _handleKey,
+      child: Container(
+        decoration: cardDecoration(radius: 4, elevated: true),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            _buildToolbar(),
+            if (external != null)
+              _ExternalSelectionBar(
+                entry: external,
+                enabled: widget.enabled,
+                onReveal: widget.enabled
+                    ? () => unawaited(_navigateToDirectory(p.dirname(external.path)))
+                    : null,
+                onClear: widget.enabled ? () => unawaited(c.clearSelection()) : null,
+              ),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildSidebar(),
+                  Expanded(
+                    child: Opacity(
+                      opacity: widget.enabled ? 1 : 0.55,
+                      child: IgnorePointer(
+                        ignoring: !widget.enabled,
+                        child: _buildContent(entries),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            _buildStatusBar(entries),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToolbar() {
+    final editable = widget.enabled && !_loading;
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7F8FA),
+        border: Border(bottom: BorderSide(color: ClipColors.border)),
+      ),
+      child: Row(
+        children: [
+          IconAction(
+            icon: Icons.arrow_back_rounded,
+            tooltip: 'Назад',
+            size: 28,
+            iconSize: 16,
+            onPressed: editable && _canGoBack ? () => unawaited(_goBack()) : null,
+          ),
+          const SizedBox(width: 1),
+          IconAction(
+            icon: Icons.arrow_forward_rounded,
+            tooltip: 'Вперёд',
+            size: 28,
+            iconSize: 16,
+            onPressed: editable && _canGoForward ? () => unawaited(_goForward()) : null,
+          ),
+          const SizedBox(width: 1),
+          IconAction(
+            icon: Icons.arrow_upward_rounded,
+            tooltip: 'На уровень выше (Backspace / Alt+←)',
+            size: 28,
+            iconSize: 16,
+            onPressed: editable && _canGoUp ? () => unawaited(_goUp()) : null,
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: _buildBreadcrumb()),
+          const SizedBox(width: 8),
+          IconAction(
+            icon: Icons.refresh_rounded,
+            tooltip: 'Обновить папку (F5)',
+            size: 28,
+            iconSize: 16,
+            onPressed: widget.enabled && !_loading ? () => unawaited(reload()) : null,
+          ),
+          const SizedBox(width: 6),
+          _FilterToggle(
+            active: _onlyVideos,
+            onTap: widget.enabled
+                ? () {
+                    setState(() => _onlyVideos = !_onlyVideos);
+                    _focusNode.requestFocus();
+                  }
+                : null,
+          ),
+          const SizedBox(width: 6),
+          _ViewSwitch(
+            grid: _gridView,
+            onChanged: widget.enabled ? _changeView : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBreadcrumb() {
+    final crumbs = _buildCrumbs();
+    return Container(
+      height: 28,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: ClipColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (var i = 0; i < crumbs.length; i++) ...[
+              if (i > 0)
+                const Icon(Icons.chevron_right_rounded, size: 15, color: ClipColors.faint),
+              _CrumbButton(
+                crumb: crumbs[i],
+                isLast: i == crumbs.length - 1,
+                onTap: widget.enabled
+                    ? () {
+                        final target = crumbs[i].path;
+                        if (i == crumbs.length - 1) {
+                          if (!_loading) unawaited(reload());
+                        } else {
+                          unawaited(_navigateToDirectory(target));
+                        }
+                      }
+                    : null,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSidebar() {
+    final disabled = !widget.enabled || _loading;
+    Widget heading(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(11, 10, 10, 5),
+          child: Text(
+            text,
+            style: const TextStyle(
+              fontSize: 9.4,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.9,
+              color: ClipColors.muted,
+            ),
+          ),
+        );
+
+    Widget placeItem({
+      required String label,
+      required IconData icon,
+      required bool active,
+      required VoidCallback? onTap,
+    }) {
+      return _SidebarItem(
+        label: label,
+        icon: icon,
+        active: active,
+        onTap: onTap,
+      );
+    }
+
+    return Container(
+      width: 156,
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7F8FA),
+        border: Border(right: BorderSide(color: ClipColors.border)),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 8),
+        children: [
+          heading('МЕСТА'),
+          for (final place in _places)
+            placeItem(
+              label: place.label,
+              icon: place.icon,
+              active: _currentDir != null && _samePath(_currentDir!, place.path),
+              onTap: disabled
+                  ? null
+                  : () {
+                      unawaited(_navigateToDirectory(place.path));
+                    },
+            ),
+          if (_drives.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            heading(Platform.isWindows ? 'ДИСКИ' : 'ТОМА'),
+            for (final root in _drives)
+              placeItem(
+                label: _driveLabel(root),
+                icon: Icons.storage_rounded,
+                active: _currentDir != null && _samePath(_currentDir!, root),
+                onTap: disabled
+                    ? null
+                    : () {
+                        unawaited(_navigateToDirectory(root));
+                      },
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  bool _samePath(String a, String b) {
+    try {
+      return p.equals(p.normalize(a), p.normalize(b));
+    } catch (_) {
+      return a == b;
+    }
+  }
+
+  Widget _buildStatusBar(List<_BrowserEntry> visible) {
+    String leftText;
+    if (_loading) {
+      leftText = 'Чтение папки…';
+    } else if (_error != null) {
+      leftText = 'Папка недоступна';
+    } else if (_isDrivesView) {
+      leftText = '${_entries.length} ${_pluralRu(_entries.length, 'диск', 'диска', 'дисков')}';
+    } else {
+      final videos = _entries.where((e) => e.isVideo).length;
+      final folders = _entries.where((e) => e.isFolderLike).length;
+      final other = _entries.where((e) => !e.isVideo && !e.isFolderLike).length;
+      leftText = '$videos видео · '
+          '$other ${_pluralRu(other, 'другой файл', 'других файла', 'других файлов')} · '
+          '$folders ${_pluralRu(folders, 'папка', 'папки', 'папок')}'
+          '${_onlyVideos ? ' · показаны только папки и видео' : ''}';
+    }
+
+    final rightText = _gridView
+        ? 'Плитка · двойной клик — открыть папку или сжать видео'
+        : 'Список · двойной клик — открыть папку или сжать видео';
+
+    return Container(
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7F8FA),
+        border: Border(top: BorderSide(color: ClipColors.border)),
+      ),
+      child: Row(
+        children: [
+          if (_loading) ...[
+            const SizedBox(
+              width: 10,
+              height: 10,
+              child: CircularProgressIndicator(strokeWidth: 1.6, color: ClipColors.accent),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Expanded(
+            child: Text(
+              leftText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: _error != null ? ClipColors.danger : ClipColors.muted,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            rightText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 10.7, color: ClipColors.muted, fontWeight: FontWeight.w500),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContent(List<_BrowserEntry> visible) {
+    if (_loading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.2, color: ClipColors.accent),
+            ),
+            SizedBox(height: 10),
+            Text('Чтение папки…', style: TextStyle(fontSize: 12, color: ClipColors.muted)),
+          ],
+        ),
+      );
+    }
+    if (_error != null) {
+      return _BrowserMessage(
+        icon: Icons.folder_off_outlined,
+        title: 'Не удалось открыть папку',
+        message: _error!,
+        actions: [
+          if (_canGoUp)
+            SecondaryButton(
+              label: 'На уровень выше',
+              icon: Icons.arrow_upward_rounded,
+              onPressed: () => unawaited(_goUp()),
+            ),
+          if (!_samePath(_currentDir ?? '', c.config.sourceFolder))
+            SecondaryButton(
+              label: 'К исходной папке',
+              icon: Icons.folder_outlined,
+              onPressed: () => unawaited(_navigateToDirectory(c.config.sourceFolder)),
+            ),
+          SecondaryButton(
+            label: 'Повторить',
+            icon: Icons.refresh_rounded,
+            onPressed: () => unawaited(reload()),
+          ),
+        ],
+      );
+    }
+    if (visible.isEmpty) {
+      if (_onlyVideos && _entries.isNotEmpty) {
+        return _BrowserMessage(
+          icon: Icons.filter_alt_off_outlined,
+          title: 'В этой папке нет видео',
+          message: 'Сейчас включён фильтр «Видео». Снимите его, чтобы увидеть все файлы и папки.',
+          actions: [
+            SecondaryButton(
+              label: 'Показать все файлы',
+              icon: Icons.filter_alt_off_outlined,
+              onPressed: () => setState(() => _onlyVideos = false),
+            ),
+          ],
+        );
+      }
+      return _BrowserMessage(
+        icon: _isDrivesView ? Icons.storage_outlined : Icons.folder_open_outlined,
+        title: _isDrivesView ? 'Диски не найдены' : 'Папка пуста',
+        message: _isDrivesView
+            ? 'Не удалось получить список логических дисков.'
+            : 'В этой папке нет файлов и вложенных папок. Выберите другой раздел слева или поднимитесь выше.',
+        actions: [
+          if (_canGoUp)
+            SecondaryButton(
+              label: 'На уровень выше',
+              icon: Icons.arrow_upward_rounded,
+              onPressed: () => unawaited(_goUp()),
+            ),
+        ],
+      );
+    }
+    return _gridView ? _buildGrid(visible) : _buildList(visible);
+  }
+
+  Widget _buildList(List<_BrowserEntry> visible) {
+    return Column(
+      children: [
+        Container(
+          height: 26,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: const BoxDecoration(
+            color: Color(0xFFFAFBFC),
+            border: Border(bottom: BorderSide(color: ClipColors.divider)),
+          ),
+          child: const Row(
+            children: [
+              SizedBox(width: _listThumbWidth + _listGap),
+              Expanded(child: _ListHeaderLabel('ИМЯ')),
+              SizedBox(width: _listSizeColumn, child: _ListHeaderLabel('РАЗМЕР', alignRight: true)),
+              SizedBox(width: _listDateColumn, child: _ListHeaderLabel('ИЗМЕНЁН', alignRight: true)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            controller: _listScroll,
+            padding: EdgeInsets.zero,
+            itemExtent: _listRowExtent,
+            itemCount: visible.length,
+            itemBuilder: (context, index) => _buildListRow(visible[index]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildListRow(_BrowserEntry entry) {
+    final active = _highlightedPath != null && p.equals(_highlightedPath!, entry.path);
+    final videoSelected = entry.isVideo && active;
+    final background = active
+        ? (entry.isVideo ? ClipColors.rowSelected : const Color(0xFFEDF0F5))
+        : Colors.white;
+    final leftBar = active
+        ? (entry.isVideo ? ClipColors.accent : const Color(0xFF8B97AA))
+        : Colors.transparent;
+
+    final sizeText = entry.isFolderLike ? '—' : formatBytes(entry.sizeBytes);
+    final dateText = entry.modified == null ? '—' : formatModified(entry.modified!);
+
+    return Material(
+      color: background,
+      child: InkWell(
+        onTap: () => _handleTap(entry),
+        hoverColor: active ? background : const Color(0xFFF5F7FA),
+        splashColor: ClipColors.accent.withValues(alpha: 0.07),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: leftBar, width: 2),
+              bottom: const BorderSide(color: ClipColors.divider, width: 0.5),
+            ),
+          ),
+          padding: const EdgeInsets.only(left: 8, right: 10),
+          child: Row(
+            children: [
+              _EntryThumb(
+                controller: c,
+                entry: entry,
+                width: _listThumbWidth,
+                height: _listThumbHeight,
+                compact: true,
+              ),
+              const SizedBox(width: _listGap),
+              Expanded(
+                child: Tooltip(
+                  message: entry.path,
+                  waitDuration: const Duration(milliseconds: 650),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          entry.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: videoSelected ? FontWeight.w700 : FontWeight.w600,
+                            color: entry.kind == _EntryKind.other ? ClipColors.textSecondary : ClipColors.text,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                      if (entry.kind == _EntryKind.other && entry.extension.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        _ExtensionTag(entry.extension),
+                      ],
+                      if (entry.isDrive) ...[
+                        const SizedBox(width: 6),
+                        const _ExtensionTag('диск'),
+                      ],
+                      if (videoSelected) ...[
+                        const SizedBox(width: 7),
+                        const Icon(Icons.check_rounded, size: 14, color: ClipColors.accent),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: _listSizeColumn,
+                child: Text(
+                  sizeText,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: entry.isVideo ? ClipColors.textSecondary : ClipColors.muted,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: _listDateColumn,
+                child: Text(
+                  dateText,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: ClipColors.muted,
+                    fontWeight: FontWeight.w500,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGrid(List<_BrowserEntry> visible) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = 8.0;
+        const padding = 8.0;
+        final available = math.max(120.0, constraints.maxWidth - padding * 2);
+        final columns = math.max(2, math.min(8, ((available + spacing) / 168).floor()));
+        final tileWidth = (available - spacing * (columns - 1)) / columns;
+        final thumbHeight = tileWidth * 9 / 16;
+        final tileHeight = thumbHeight + 44;
+        _gridColumns = columns;
+        _gridMainExtent = tileHeight;
+
+        return GridView.builder(
+          controller: _gridScroll,
+          padding: const EdgeInsets.all(padding),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: tileHeight,
+            crossAxisSpacing: spacing,
+            mainAxisSpacing: spacing,
+          ),
+          itemCount: visible.length,
+          itemBuilder: (context, index) => _buildGridTile(visible[index], thumbHeight, tileWidth),
+        );
+      },
+    );
+  }
+
+  Widget _buildGridTile(_BrowserEntry entry, double thumbHeight, double tileWidth) {
+    final active = _highlightedPath != null && p.equals(_highlightedPath!, entry.path);
+    final borderColor = active
+        ? (entry.isVideo ? ClipColors.accent : const Color(0xFF7F8CA3))
+        : ClipColors.border;
+    final radius = BorderRadius.circular(3);
+    final sizeText = entry.isFolderLike ? '—' : formatBytes(entry.sizeBytes);
+    final meta = entry.isDrive
+        ? 'Логический диск'
+        : entry.isFolderLike
+            ? 'Папка'
+            : '$sizeText · ${_shortDate(entry.modified)}';
+
+    return Material(
+      color: active ? (entry.isVideo ? ClipColors.rowSelected : const Color(0xFFEDF0F5)) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: borderColor, width: active ? 1.5 : 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _handleTap(entry),
+        hoverColor: active ? Colors.transparent : const Color(0xFFF5F7FA),
+        splashColor: ClipColors.accent.withValues(alpha: 0.07),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: thumbHeight,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _EntryThumb(
+                    controller: c,
+                    entry: entry,
+                    width: tileWidth,
+                    height: thumbHeight,
+                    compact: false,
+                  ),
+                  if (active && entry.isVideo)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: ClipColors.accent,
+                          borderRadius: BorderRadius.circular(3),
+                          border: Border.all(color: Colors.white, width: 1.2),
+                        ),
+                        child: const Icon(Icons.check_rounded, size: 13, color: Colors.white),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(7, 5, 7, 4),
+                decoration: const BoxDecoration(
+                  border: Border(top: BorderSide(color: ClipColors.border)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      entry.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.8,
+                        fontWeight: active && entry.isVideo ? FontWeight.w700 : FontWeight.w600,
+                        color: entry.kind == _EntryKind.other ? ClipColors.textSecondary : ClipColors.text,
+                        height: 1.2,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10.4,
+                        color: ClipColors.muted,
+                        fontWeight: FontWeight.w500,
+                        height: 1.15,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Small building blocks
+// ---------------------------------------------------------------------------
+
+/// Pinned bar in the browser shown when the selected video is outside the
+/// folder currently on screen (e.g. dropped from another folder, picked via
+/// the system dialog, or left selected after navigating elsewhere).
+class _ExternalSelectionBar extends StatelessWidget {
+  const _ExternalSelectionBar({
+    required this.entry,
+    required this.enabled,
+    required this.onReveal,
+    required this.onClear,
+  });
+
+  final _BrowserEntry entry;
+  final bool enabled;
+  final VoidCallback? onReveal;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
+      decoration: const BoxDecoration(
+        color: Color(0xFFEAF0FF),
+        border: Border(bottom: BorderSide(color: ClipColors.accentBorder)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.push_pin_rounded, size: 15, color: ClipColors.accentDark),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Tooltip(
+              message: entry.path,
+              waitDuration: const Duration(milliseconds: 500),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'ВЫБРАН ФАЙЛ ВНЕ ТЕКУЩЕЙ ПАПКИ',
+                    style: TextStyle(
+                      fontSize: 9.2,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: ClipColors.accentDark,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${entry.name}  ·  ${p.dirname(entry.path)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.4,
+                      fontWeight: FontWeight.w600,
+                      color: ClipColors.text,
+                      height: 1.15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SecondaryButton(
+            label: 'Перейти в папку',
+            icon: Icons.folder_open_rounded,
+            height: 26,
+            fontSize: 11.2,
+            iconSize: 13.5,
+            horizontalPadding: 8,
+            onPressed: enabled ? onReveal : null,
+            tooltip: 'Открыть в проводнике папку, где лежит выбранный файл',
+          ),
+          const SizedBox(width: 4),
+          IconAction(
+            icon: Icons.close_rounded,
+            tooltip: 'Сбросить выбор',
+            size: 26,
+            iconSize: 15,
+            onPressed: enabled ? onClear : null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ListHeaderLabel extends StatelessWidget {
+  const _ListHeaderLabel(this.text, {this.alignRight = false});
+  final String text;
+  final bool alignRight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      textAlign: alignRight ? TextAlign.right : TextAlign.left,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: 9.4,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.8,
+        color: ClipColors.muted,
+      ),
+    );
+  }
+}
+
+class _ExtensionTag extends StatelessWidget {
+  const _ExtensionTag(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = text.toUpperCase();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: ClipColors.field,
+        borderRadius: BorderRadius.circular(2),
+        border: Border.all(color: const Color(0xFFE0E4EB)),
+      ),
+      child: Text(
+        label.length > 5 ? label.substring(0, 5) : label,
+        style: const TextStyle(
+          fontSize: 8.8,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          color: ClipColors.muted,
+          height: 1.1,
+        ),
+      ),
+    );
+  }
+}
+
+class _CrumbButton extends StatelessWidget {
+  const _CrumbButton({required this.crumb, required this.isLast, required this.onTap});
+  final _Crumb crumb;
+  final bool isLast;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: const Color(0xFFF0F3F8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Text(
+            crumb.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.6,
+              fontWeight: isLast ? FontWeight.w700 : FontWeight.w500,
+              color: isLast ? ClipColors.text : ClipColors.textSecondary,
+              height: 1.1,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarItem extends StatelessWidget {
+  const _SidebarItem({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool active;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = active ? ClipColors.accentDark : (onTap == null ? ClipColors.faint : ClipColors.textSecondary);
+    return Material(
+      color: active ? ClipColors.accentSoft : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: active ? ClipColors.accentSoft : const Color(0xFFEDF0F4),
+        child: Container(
+          height: 28,
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: active ? ClipColors.accent : Colors.transparent, width: 2),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          child: Row(
+            children: [
+              Icon(icon, size: 14.5, color: active ? ClipColors.accent : fg),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Tooltip(
+                  message: label,
+                  waitDuration: const Duration(milliseconds: 600),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.9,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: fg,
+                      height: 1.15,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterToggle extends StatelessWidget {
+  const _FilterToggle({required this.active, required this.onTap});
+  final bool active;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    final fg = !enabled ? ClipColors.faint : (active ? ClipColors.accentDark : ClipColors.textSecondary);
+    return Tooltip(
+      message: active ? 'Показаны только папки и видео — нажмите, чтобы показать все файлы' : 'Показывать только папки и видео',
+      waitDuration: const Duration(milliseconds: 450),
+      child: Material(
+        color: active ? ClipColors.accentSoft : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(3),
+          side: BorderSide(color: active ? ClipColors.accentBorder : ClipColors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: const Color(0xFFF0F3F8),
+          child: SizedBox(
+            height: 28,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.filter_alt_outlined, size: 14.5, color: fg),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Видео',
+                    style: TextStyle(fontSize: 11.4, fontWeight: FontWeight.w600, color: fg, height: 1.1),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ViewSwitch extends StatelessWidget {
+  const _ViewSwitch({required this.grid, required this.onChanged});
+  final bool grid;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget segment(IconData icon, bool isGrid, String tooltip) {
+      final active = grid == isGrid;
+      final enabled = onChanged != null;
+      return Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 450),
+        child: Material(
+          color: active && enabled ? ClipColors.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(2),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: enabled ? () => onChanged!(isGrid) : null,
+            hoverColor: active ? Colors.white.withValues(alpha: 0.10) : const Color(0xFFEDF0F4),
+            child: SizedBox(
+              width: 28,
+              height: 26,
+              child: Icon(
+                icon,
+                size: 15.5,
+                color: !enabled
+                    ? ClipColors.faint
+                    : (active ? Colors.white : ClipColors.textSecondary),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      height: 28,
+      padding: const EdgeInsets.all(1),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(color: ClipColors.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          segment(Icons.view_list_rounded, false, 'Список'),
+          const SizedBox(width: 1),
+          segment(Icons.grid_view_rounded, true, 'Плитка'),
+        ],
+      ),
+    );
+  }
+}
+
+class _BrowserMessage extends StatelessWidget {
+  const _BrowserMessage({
+    required this.icon,
+    required this.title,
+    required this.message,
+    required this.actions,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: ClipColors.field,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: ClipColors.border),
+              ),
+              child: Icon(icon, size: 22, color: ClipColors.textSecondary),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: ClipColors.text),
+            ),
+            const SizedBox(height: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11.9, color: ClipColors.textSecondary, height: 1.35),
+              ),
+            ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 11),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 7,
+                runSpacing: 7,
+                children: actions,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Thumbnail cell: real FFmpeg preview for videos, flat icon tiles for folders
+/// and other files, extension badge for non-video files.
+class _EntryThumb extends StatelessWidget {
+  const _EntryThumb({
+    required this.controller,
+    required this.entry,
+    required this.width,
+    required this.height,
+    required this.compact,
+  });
+
+  final AppController controller;
+  final _BrowserEntry entry;
+  final double width;
+  final double height;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    if (entry.isFolderLike) {
+      final isDrive = entry.isDrive;
+      return Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: isDrive ? const Color(0xFFEEF1F5) : ClipColors.folderSoft,
+          borderRadius: BorderRadius.circular(2),
+          border: Border.all(color: const Color(0xFFDDE1E8)),
+        ),
+        alignment: Alignment.center,
+        child: Icon(
+          isDrive ? Icons.storage_rounded : Icons.folder_rounded,
+          size: compact ? 19 : 35,
+          color: isDrive ? ClipColors.textSecondary : ClipColors.folder,
+        ),
+      );
+    }
+
+    if (!entry.isVideo) {
+      final ext = entry.extension.toUpperCase();
+      return Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F3F6),
+          borderRadius: BorderRadius.circular(2),
+          border: Border.all(color: const Color(0xFFDDE1E8)),
+        ),
+        alignment: Alignment.center,
+        child: compact
+            ? const Icon(Icons.insert_drive_file_outlined, size: 18, color: ClipColors.muted)
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.insert_drive_file_outlined, size: 22, color: ClipColors.muted),
+                  if (ext.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      ext.length > 5 ? ext.substring(0, 5) : ext,
+                      style: const TextStyle(
+                        fontSize: 8.8,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                        color: ClipColors.muted,
+                        height: 1.1,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+      );
+    }
+
+    final modified = entry.modified ?? DateTime.fromMillisecondsSinceEpoch(0);
+    return FutureBuilder<File?>(
+      future: controller.thumbnails.getThumbnail(
+        path: entry.path,
+        sizeBytes: entry.sizeBytes,
+        modified: modified,
+        config: controller.config,
+      ),
+      builder: (context, snapshot) {
+        if (snapshot.data != null) {
+          return Container(
+            width: width,
+            height: height,
+            decoration: BoxDecoration(
+              color: ClipColors.thumbBg,
+              borderRadius: BorderRadius.circular(2),
+              border: Border.all(color: const Color(0xFFD5DAE3)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Image.file(
+              snapshot.data!,
+              width: width,
+              height: height,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, __, ___) => _videoPlaceholder(waiting: false),
+            ),
+          );
+        }
+        return _videoPlaceholder(waiting: snapshot.connectionState == ConnectionState.waiting);
+      },
+    );
+  }
+
+  Widget _videoPlaceholder({required bool waiting}) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: ClipColors.thumbBg,
+        borderRadius: BorderRadius.circular(2),
+        border: Border.all(color: const Color(0xFFD5DAE3)),
+      ),
+      alignment: Alignment.center,
+      child: waiting
+          ? SizedBox(
+              width: compact ? 12 : 14,
+              height: compact ? 12 : 14,
+              child: const CircularProgressIndicator(strokeWidth: 1.7, color: Color(0xFF8792AB)),
+            )
+          : Icon(
+              Icons.movie_outlined,
+              size: compact ? 18 : 26,
+              color: const Color(0xFF8792AB),
+            ),
+    );
+  }
+}
+
+String _pluralRu(int count, String one, String few, String many) {
+  final mod10 = count % 10;
+  final mod100 = count % 100;
+  if (mod10 == 1 && mod100 != 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+String _shortDate(DateTime? date) {
+  if (date == null) return '—';
+  final local = date.toLocal();
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(local.year, local.month, local.day);
+  final diff = today.difference(day).inDays;
+  String two(int v) => v.toString().padLeft(2, '0');
+  final time = '${two(local.hour)}:${two(local.minute)}';
+  if (diff == 0) return 'сегодня $time';
+  if (diff == 1) return 'вчера $time';
+  if (local.year == now.year) return '${two(local.day)}.${two(local.month)} $time';
+  return '${two(local.day)}.${two(local.month)}.${local.year % 100}';
+}

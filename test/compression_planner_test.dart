@@ -1,0 +1,200 @@
+import 'package:clip8/ffmpeg.dart';
+import 'package:clip8/formatting.dart';
+import 'package:clip8/models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+MediaInfo media({
+  double duration = 60,
+  int width = 1920,
+  int height = 1080,
+  double fps = 30,
+  bool audio = true,
+}) {
+  return MediaInfo(
+    path: 'x.mp4',
+    fileSizeBytes: 100000000,
+    durationSeconds: duration,
+    width: width,
+    height: height,
+    fps: fps,
+    videoCodec: 'h264',
+    hasAudio: audio,
+    audioChannels: audio ? 2 : 0,
+    audioSampleRate: audio ? 48000 : 0,
+  );
+}
+
+void main() {
+  test('limit uses decimal megabytes', () {
+    expect(CompressionPlanner.limitBytes(8), 8000000);
+    expect(CompressionPlanner.limitBytes(8.5), 8500000);
+    expect(CompressionPlanner.limitBytes(12), 12000000);
+    expect(CompressionPlanner.limitBytes(49.5), 49500000);
+    expect(CompressionPlanner.limitBytes(50), 50000000);
+  });
+
+  test('default 20 MB target always budgets below the exact byte limit', () {
+    for (final duration in [10.0, 60.0, 180.0, 600.0]) {
+      final plan = CompressionPlanner.create(media(duration: duration), kDefaultTargetMB);
+      expect(plan.limitBytes, 20000000);
+      expect(plan.budgetBytes, lessThan(plan.limitBytes));
+      expect(plan.videoKbps + plan.audioKbps, greaterThan(0));
+    }
+  });
+
+  test('60s 1080p30 targets 720p and stays inside the byte budget', () {
+    final plan = CompressionPlanner.create(media(), 8);
+    expect(plan.limitBytes, 8000000);
+    expect(plan.budgetBytes, lessThan(plan.limitBytes));
+    expect(plan.budgetBytes, lessThanOrEqualTo(7720000));
+    expect(plan.outputWidth, 1280);
+    expect(plan.outputHeight, 720);
+    expect(plan.resize, isTrue);
+    expect(plan.hasAudio, isTrue);
+    expect(plan.audioKbps, 96);
+    expect(plan.videoKbps, greaterThan(800));
+    expect(plan.videoFilters, contains('scale=1280:720:flags=lanczos'));
+    // Budget math: total bitrate fits the budgeted byte count.
+    final projectedBytes = plan.totalKbps * 1000 * plan.durationSeconds / 8;
+    expect(projectedBytes, lessThanOrEqualTo(plan.budgetBytes.toDouble() + 1));
+  });
+
+  test('short clip keeps 1080p, 120 fps is capped to 60', () {
+    final plan = CompressionPlanner.create(media(duration: 15, fps: 120), 8);
+    expect(plan.capFps, isTrue);
+    expect(plan.outputFps, 60);
+    expect(plan.outputWidth, 1920);
+    expect(plan.outputHeight, 1080);
+    expect(plan.resize, isFalse);
+    expect(plan.videoFilters, ['fps=60']);
+  });
+
+  test('drops 60 → 30 fps when that buys a higher resolution tier', () {
+    final plan = CompressionPlanner.create(
+      media(width: 2560, height: 1440, fps: 60, duration: 83),
+      8,
+    );
+    // 60 fps would only afford 640×360; 30 fps allows 960×540.
+    expect(plan.outputFps, 30);
+    expect(plan.outputWidth, 960);
+    expect(plan.outputHeight, 540);
+    expect(plan.capFps, isTrue);
+    expect(plan.videoFilters, ['fps=30', 'scale=960:540:flags=lanczos']);
+  });
+
+  test('resolution ceiling 720p lowers a 1080p60 clip to 720p60', () {
+    final plan = CompressionPlanner.create(
+      media(width: 1920, height: 1080, fps: 60, duration: 14.11),
+      8,
+      maxHeight: 720,
+    );
+    expect(plan.outputWidth, 1280);
+    expect(plan.outputHeight, 720);
+    expect(plan.outputFps, 60);
+    expect(plan.resize, isTrue);
+    expect(plan.capFps, isFalse);
+    expect(plan.videoFilters, ['scale=1280:720:flags=lanczos']);
+  });
+
+  test('ceiling above the source never upscales', () {
+    final plan = CompressionPlanner.create(
+      media(width: 1920, height: 1080, fps: 60, duration: 10),
+      8,
+      maxHeight: 2160,
+    );
+    expect(plan.outputWidth, 1920);
+    expect(plan.outputHeight, 1080);
+    expect(plan.resize, isFalse);
+  });
+
+  test('1440p ceiling keeps 1440p only when the bitrate allows it', () {
+    final shortClip = CompressionPlanner.create(
+      media(width: 2560, height: 1440, fps: 60, duration: 8),
+      8,
+      maxHeight: 1440,
+    );
+    expect(shortClip.outputWidth, 2560);
+    expect(shortClip.outputHeight, 1440);
+    expect(shortClip.resize, isFalse);
+
+    final defaultCapped = CompressionPlanner.create(
+      media(width: 2560, height: 1440, fps: 60, duration: 8),
+      8,
+    );
+    expect(defaultCapped.outputHeight, lessThanOrEqualTo(1080));
+    expect(defaultCapped.resize, isTrue);
+
+    final longer = CompressionPlanner.create(
+      media(width: 2560, height: 1440, fps: 60, duration: 30),
+      8,
+      maxHeight: 1440,
+    );
+    expect(longer.outputHeight, lessThan(1440));
+  });
+
+  test('non-standard ceiling inserts a matching tier (900p)', () {
+    final plan = CompressionPlanner.create(
+      media(width: 1920, height: 1080, fps: 30, duration: 12),
+      8,
+      maxHeight: 900,
+    );
+    expect(plan.outputWidth, 1600);
+    expect(plan.outputHeight, 900);
+    expect(plan.resize, isTrue);
+  });
+
+  test('very low ceiling 240p caps the result at 240p', () {
+    final plan = CompressionPlanner.create(
+      media(width: 1920, height: 1080, fps: 60, duration: 20),
+      8,
+      maxHeight: 240,
+    );
+    expect(plan.outputHeight, 240);
+    expect(plan.outputWidth, lessThanOrEqualTo(426));
+    expect(plan.outputWidth.isEven, isTrue);
+  });
+
+  test('portrait video is fitted into the tier and keeps even dimensions', () {
+    final plan = CompressionPlanner.create(media(width: 1080, height: 1920, duration: 120), 8);
+    expect(plan.outputWidth.isEven, isTrue);
+    expect(plan.outputHeight.isEven, isTrue);
+    expect(plan.outputWidth, lessThanOrEqualTo(1280));
+    expect(plan.outputHeight, lessThanOrEqualTo(720));
+    expect(plan.outputWidth, lessThan(plan.outputHeight));
+  });
+
+  test('small source is never upscaled', () {
+    final plan = CompressionPlanner.create(media(width: 640, height: 360, duration: 30), 8);
+    expect(plan.outputWidth, 640);
+    expect(plan.outputHeight, 360);
+    expect(plan.resize, isFalse);
+  });
+
+  test('silent video puts the whole budget into video', () {
+    final plan = CompressionPlanner.create(media(audio: false), 8);
+    expect(plan.hasAudio, isFalse);
+    expect(plan.audioKbps, 0);
+    expect(plan.totalKbps, plan.videoKbps);
+  });
+
+  test('lower bitrate scale shrinks bitrates for oversize retry', () {
+    final full = CompressionPlanner.create(media(), 8);
+    final retry = CompressionPlanner.create(media(), 8, bitrateScale: 0.9);
+    expect(retry.videoKbps, lessThan(full.videoKbps));
+    expect(retry.budgetBytes, lessThan(full.budgetBytes));
+  });
+
+  test('very long video is rejected with a helpful message', () {
+    expect(
+      () => CompressionPlanner.create(media(duration: 36000), 8),
+      throwsA(
+        isA<Clip8Exception>().having((e) => e.message, 'message', contains('слишком длинное')),
+      ),
+    );
+  });
+
+  test('Label helper formats target in Russian', () {
+    expect(formatTarget(10), '10');
+    expect(formatBytes(7720000), '7,7 МБ');
+  });
+}

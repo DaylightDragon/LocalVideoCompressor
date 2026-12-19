@@ -1,0 +1,1068 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import 'cancellation.dart';
+import 'config_store.dart';
+import 'desktop/clipboard_service.dart';
+import 'desktop/hotkey_service.dart';
+import 'desktop/system_actions.dart';
+import 'ffmpeg.dart';
+import 'file_activity.dart';
+import 'file_scanner.dart';
+import 'formatting.dart';
+import 'logger.dart';
+import 'models.dart';
+import 'thumbnails.dart';
+
+enum AppPhase { idle, waitingRender, encoding, result }
+
+class _ProbeCacheEntry {
+  _ProbeCacheEntry(this.stamp, this.media);
+  final String stamp;
+  final MediaInfo media;
+}
+
+/// All application state and the end-to-end pipeline:
+/// pick newest export → optionally wait for the render to finish → FFmpeg
+/// two-pass encode into a separate folder → put result on clipboard.
+class AppController extends ChangeNotifier {
+  AppController({required this.paths, required this.log});
+
+  final AppPaths paths;
+  final Clip8Log log;
+
+  // Window integration hooks, injected from main.dart.
+  Future<void> Function()? showWindow;
+  Future<void> Function()? hideWindow;
+  Future<bool> Function()? isWindowVisible;
+
+  late AppConfig config;
+  ConfigStore? _configStore;
+  ClipboardService? _clipboardService;
+  SystemActions? _systemActions;
+
+  /// Lazy FFmpeg preview cache for the embedded file browser.
+  late final ThumbnailService thumbnails;
+
+  /// Incremented when the embedded file browser should jump back to
+  /// [AppConfig.sourceFolder] (startup, hotkey show, folder change, "Ещё файл").
+  int browserNavigateToken = 0;
+
+  // ---- Hotkey / notices -------------------------------------------------
+  bool hotkeyRegistered = false;
+  bool hotkeyFallbackUsed = false;
+  String activeHotkeySpec = kDefaultHotkey;
+  String? configWarning;
+  String? configSaveError;
+
+  /// Injected from main.dart. The callback receives the key-down handler that
+  /// main wires to the show/hide toggle.
+  Future<bool> Function(String spec, void Function() onPressed)? hotkeyRegisterer;
+  Future<void> Function()? hotkeyUnregisterer;
+
+  // ---- Folder scan / selection -----------------------------------------
+  List<VideoFile> files = [];
+  int totalVideos = 0;
+  String? filesError;
+  bool filesFolderMissing = false;
+  bool isScanning = false;
+  String? newestFolderPath;
+  String? selectedPath;
+  VideoFile? selectedFile;
+
+  int _scanGeneration = 0;
+  int _detailsGeneration = 0;
+  final Map<String, _ProbeCacheEntry> _probeCache = {};
+
+  // ---- Details / plan for the selected file -----------------------------
+  bool detailsLoading = false;
+  MediaInfo? selectedMedia;
+  CompressionPlan? selectedPlan;
+  String? detailsError;
+
+  // ---- Idle "is the file still being written?" monitor -------------------
+  Timer? _idleMonitor;
+  String? _monitorPath;
+  int? _monitorSize;
+  DateTime? _monitorModified;
+  int _monitorStableTicks = 0;
+  bool selectedIsWriting = false;
+
+  // ---- Pipeline state ----------------------------------------------------
+  AppPhase phase = AppPhase.idle;
+  String? activeInputPath;
+  WaitStatus? waitStatus;
+  EncodeProgress? progress;
+  CompressionResult? result;
+  String? actionError;
+  String? idleInfoMessage;
+  bool cancelling = false;
+  CancelToken? _cancelToken;
+
+  // ---- Result / Discord state --------------------------------------------
+  bool copyingResult = false;
+  bool clipboardHasResult = false;
+  String? clipboardError;
+  bool openingDiscord = false;
+  bool discordOpenFailed = false;
+  String? revealError;
+
+  // ---- Init ---------------------------------------------------------------
+  Future<void> init() async {
+    _configStore = ConfigStore(paths);
+    final loaded = _configStore!.loadOrCreate();
+    config = loaded.config;
+    configWarning = loaded.warning;
+    if (loaded.warning != null) log.error('config', loaded.warning);
+    _clipboardService = ClipboardService(log: log);
+    _systemActions = SystemActions(log: log);
+    thumbnails = ThumbnailService(
+      cacheDir: Directory(p.join(paths.configDir.path, 'thumbnails')),
+      log: log,
+    );
+    await refreshFiles(selectNewest: true);
+  }
+
+  Future<bool> _registerHotkeySpec(String spec) async {
+    final registerer = hotkeyRegisterer;
+    if (registerer == null) return false;
+    try {
+      return await registerer(spec, () {
+        unawaited(handleShowRequest());
+      });
+    } catch (error) {
+      log.error('hotkey register failed ($spec)', error);
+      return false;
+    }
+  }
+
+  /// Registers the currently configured hotkey (or Alt+Numpad7 if config has
+  /// an invalid value). Also used by main.dart during startup.
+  Future<void> resumeCurrentHotkey() async {
+    await hotkeyUnregisterer?.call();
+    final configured = config.hotkey;
+    final valid = isValidHotkeySpec(configured);
+    final effective = valid ? configured : kDefaultHotkey;
+    final ok = await _registerHotkeySpec(effective);
+    activeHotkeySpec = effective;
+    hotkeyRegistered = ok;
+    hotkeyFallbackUsed = !valid;
+    log.info('hotkey: configured="$configured" effective="$effective" registered=$ok');
+    notifyListeners();
+  }
+
+  /// Temporarily releases the global hotkey while the recorder dialog is open,
+  /// so pressing the current combination does not trigger show/hide.
+  Future<void> suspendHotkey() async {
+    await hotkeyUnregisterer?.call();
+    hotkeyRegistered = false;
+    log.info('hotkey: temporarily suspended for editing');
+    notifyListeners();
+  }
+
+  /// Saves and registers a new global hotkey. Returns null on success or a
+  /// user-facing error message if the combination could not be registered
+  /// (the previous working hotkey is restored in that case).
+  Future<String?> applyNewHotkey(String spec) async {
+    final normalized = spec.trim();
+    if (!isValidHotkeySpec(normalized)) {
+      await resumeCurrentHotkey();
+      return 'Такое сочетание не поддерживается.';
+    }
+
+    final previousConfigured = config.hotkey;
+    await hotkeyUnregisterer?.call();
+    final ok = await _registerHotkeySpec(normalized);
+    if (ok) {
+      config.hotkey = normalized;
+      await _saveConfig();
+      activeHotkeySpec = normalized;
+      hotkeyRegistered = true;
+      hotkeyFallbackUsed = false;
+      log.info('hotkey: changed to "$normalized"');
+      notifyListeners();
+      return null;
+    }
+
+    final previousValid = isValidHotkeySpec(previousConfigured);
+    final rollbackSpec = previousValid ? previousConfigured : kDefaultHotkey;
+    final restored = await _registerHotkeySpec(rollbackSpec);
+    activeHotkeySpec = rollbackSpec;
+    hotkeyRegistered = restored;
+    hotkeyFallbackUsed = !previousValid;
+    log.error('hotkey: could not register "$normalized"; rollback="$rollbackSpec" restored=$restored');
+    notifyListeners();
+    return 'Не удалось назначить ${formatHotkey(normalized)}: возможно, сочетание уже занято другой программой. '
+        'Оставлено ${formatHotkey(rollbackSpec)}.';
+  }
+
+  String get hotkeyDisplay => formatHotkey(activeHotkeySpec);
+
+  String? get systemNotice {
+    final parts = <String>[];
+    if (!hotkeyRegistered) {
+      parts.add(
+        'Горячая клавиша ${formatHotkey(activeHotkeySpec)} не занята (возможно, её использует другая программа). '
+        'Открывайте VideoCompressor из системного трея.',
+      );
+    } else if (hotkeyFallbackUsed) {
+      parts.add('Горячая клавиша из config.json не распознана — использую ${formatHotkey(activeHotkeySpec)}.');
+    }
+    if (configWarning != null) parts.add(configWarning!);
+    if (configSaveError != null) parts.add('Настройки не сохранены: $configSaveError');
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+
+  // ---- Convenience getters for UI ----------------------------------------
+  double get targetMB => config.targetMB;
+  int get limitBytes => CompressionPlanner.limitBytes(config.targetMB);
+  bool get isBusy => phase == AppPhase.waitingRender || phase == AppPhase.encoding;
+  bool get canEdit => phase == AppPhase.idle;
+
+  List<double> get targetOptions {
+    final options = <double>[...kTargetPresetsMB];
+    if (!options.any((v) => (v - config.targetMB).abs() < 0.001)) {
+      options.add(config.targetMB);
+      options.sort();
+    }
+    return options;
+  }
+
+  bool get selectedFitsLimit {
+    final file = selectedFile;
+    return file != null && file.sizeBytes <= limitBytes;
+  }
+
+  bool isSelected(VideoFile file) => selectedPath != null && p.equals(file.path, selectedPath!);
+  bool isLatestFolderFile(VideoFile file) => newestFolderPath != null && p.equals(file.path, newestFolderPath!);
+
+  String? get activeInputName {
+    final active = activeInputPath ?? selectedPath;
+    return active == null ? null : p.basename(active);
+  }
+
+  // ---- Saving config -------------------------------------------------------
+  Future<void> _saveConfig() async {
+    try {
+      _configStore?.save(config);
+      configSaveError = null;
+    } catch (error) {
+      configSaveError = '$error';
+      log.error('config save failed', error);
+    }
+  }
+
+  // ---- Folder scanning & selection ----------------------------------------
+  Future<void> refreshFiles({bool selectNewest = true}) async {
+    if (phase != AppPhase.idle) return;
+    final gen = ++_scanGeneration;
+    isScanning = true;
+    notifyListeners();
+
+    final scan = await VideoScanner.scan(config.sourceFolder, maxCount: config.maxListedFiles);
+    if (gen != _scanGeneration || phase != AppPhase.idle) return;
+
+    isScanning = false;
+    files = List<VideoFile>.of(scan.files);
+    totalVideos = scan.totalVideos;
+    filesError = scan.error;
+    filesFolderMissing = scan.folderMissing;
+    newestFolderPath = files.isNotEmpty ? files.first.path : null;
+    if (filesError != null) log.error('scan: $filesError');
+
+    String? targetPath;
+    if (files.isNotEmpty) {
+      if (selectNewest) {
+        targetPath = files.first.path;
+      } else if (selectedPath != null && _findFile(selectedPath!) != null) {
+        targetPath = _findFile(selectedPath!)!.path;
+      } else {
+        targetPath = files.first.path;
+      }
+    }
+    await _selectPathInternal(targetPath);
+    notifyListeners();
+  }
+
+  VideoFile? _findFile(String path) {
+    for (final file in files) {
+      if (p.equals(file.path, path)) return file;
+    }
+    return null;
+  }
+
+  Future<void> _selectPathInternal(String? path, {bool addIfMissing = false}) async {
+    if (phase != AppPhase.idle) return;
+
+    if (path == null) {
+      selectedPath = null;
+      selectedFile = null;
+      selectedMedia = null;
+      selectedPlan = null;
+      detailsError = null;
+      detailsLoading = false;
+      actionError = null;
+      idleInfoMessage = null;
+      _cancelDetails();
+      _resetIdleMonitor();
+      notifyListeners();
+      return;
+    }
+
+    var file = _findFile(path);
+    if (file == null && addIfMissing) {
+      try {
+        final abs = p.normalize(p.absolute(path));
+        final fs = File(abs);
+        final stat = await fs.stat();
+        if (stat.type != FileSystemEntityType.file) return;
+        file = VideoFile(
+          path: abs,
+          name: p.basename(abs),
+          sizeBytes: stat.size,
+          modified: stat.modified,
+        );
+        // Put externally picked files at the top, but keep `newestFolderPath`
+        // pointing at the real newest file in the scanned folder.
+        files = [file, ...files];
+      } catch (error) {
+        actionError = 'Не удалось открыть файл: $error';
+        notifyListeners();
+        return;
+      }
+    }
+    if (file == null) {
+      selectedPath = null;
+      selectedFile = null;
+      notifyListeners();
+      return;
+    }
+
+    final changed = selectedPath == null || !p.equals(selectedPath!, file.path);
+    selectedPath = file.path;
+    selectedFile = file;
+    actionError = null;
+    idleInfoMessage = null;
+    if (changed) {
+      selectedMedia = null;
+      selectedPlan = null;
+      detailsError = null;
+      detailsLoading = true;
+    }
+    _restartIdleMonitor();
+    notifyListeners();
+    await _loadDetails();
+  }
+
+  Future<void> selectFile(String path) async {
+    if (phase != AppPhase.idle) return;
+    // Files not present in the scanned list are treated as externally picked.
+    final known = _findFile(path);
+    if (known != null) {
+      await _selectPathInternal(known.path);
+    } else {
+      await _selectPathInternal(p.normalize(p.absolute(path)), addIfMissing: true);
+    }
+  }
+
+  /// Drops out of the result screen without touching the browser or starting
+  /// a new scan. Used when a file is dragged onto the window while the result
+  /// of the previous compression is still on screen.
+  void _leaveResultStateForSelection() {
+    if (phase != AppPhase.result) return;
+    phase = AppPhase.idle;
+    activeInputPath = null;
+    result = null;
+    progress = null;
+    waitStatus = null;
+    cancelling = false;
+    actionError = null;
+    idleInfoMessage = null;
+    clipboardHasResult = false;
+    clipboardError = null;
+    copyingResult = false;
+    openingDiscord = false;
+    discordOpenFailed = false;
+    revealError = null;
+    detailsError = null;
+    detailsLoading = false;
+    _detailsGeneration++;
+    _resetIdleMonitor();
+  }
+
+  /// Selects a video dropped from anywhere (Explorer, Finder, another folder)
+  /// without navigating the embedded browser to its directory.
+  Future<bool> selectDroppedFile(String path) async {
+    if (isBusy) return false;
+    _leaveResultStateForSelection();
+    final abs = p.normalize(p.absolute(path));
+    try {
+      final stat = await File(abs).stat();
+      if (stat.type != FileSystemEntityType.file) return false;
+    } catch (_) {
+      return false;
+    }
+    await _selectPathInternal(abs, addIfMissing: true);
+    return selectedPath != null && p.equals(selectedPath!, abs);
+  }
+
+  /// Clears the current file selection (used by the file browser when the
+  /// selected file disappears after a reload).
+  Future<void> clearSelection() async {
+    if (phase != AppPhase.idle) return;
+    await _selectPathInternal(null);
+  }
+
+  Future<void> changeSourceFolder(String folder) async {
+    if (phase != AppPhase.idle) return;
+    final normalized = p.normalize(p.absolute(folder));
+    if (p.equals(normalized, config.sourceFolder)) {
+      await refreshFiles(selectNewest: true);
+      return;
+    }
+    config.sourceFolder = normalized;
+    await _saveConfig();
+    log.info('source folder changed: $normalized');
+    browserNavigateToken++;
+    selectedPath = null;
+    selectedFile = null;
+    selectedMedia = null;
+    selectedPlan = null;
+    detailsError = null;
+    newestFolderPath = null;
+    files = [];
+    totalVideos = 0;
+    await refreshFiles(selectNewest: true);
+  }
+
+  Future<void> setMaxHeight(int value) async {
+    if (phase != AppPhase.idle) return;
+    final normalized = value.clamp(240, 4320);
+    if (normalized == config.maxHeight) return;
+    config.maxHeight = normalized;
+    actionError = null;
+    idleInfoMessage = null;
+    await _saveConfig();
+    _recomputePlan();
+    notifyListeners();
+  }
+
+  List<int> get maxHeightOptions {
+    final options = <int>[...kMaxHeightPresets];
+    if (!options.contains(config.maxHeight)) {
+      options.add(config.maxHeight);
+      options.sort((a, b) => b.compareTo(a));
+    }
+    return options;
+  }
+
+  Future<void> setTargetMB(double value) async {
+    if (phase != AppPhase.idle) return;
+    final normalized = double.parse(value.clamp(0.5, 2000.0).toStringAsFixed(1));
+    if ((normalized - config.targetMB).abs() < 0.0001) return;
+    config.targetMB = normalized;
+    actionError = null;
+    idleInfoMessage = null;
+    await _saveConfig();
+    _recomputePlan();
+    notifyListeners();
+  }
+
+  // ---- Media probing / details --------------------------------------------
+  Future<MediaInfo> _probeCached(String path, VideoFile file) async {
+    final stamp = '${file.sizeBytes}|${file.modified.millisecondsSinceEpoch}';
+    final cached = _probeCache[path];
+    if (cached != null && cached.stamp == stamp) return cached.media;
+    final tools = FfmpegLocator.resolve(config);
+    final media = await MediaProbe.probe(tools.ffprobe, path);
+    _probeCache[path] = _ProbeCacheEntry(stamp, media);
+    return media;
+  }
+
+  void _cancelDetails() {
+    _detailsGeneration++;
+  }
+
+  Future<void> _loadDetails() async {
+    final path = selectedPath;
+    final gen = ++_detailsGeneration;
+    if (path == null) {
+      detailsLoading = false;
+      return;
+    }
+    final file = selectedFile ?? _findFile(path);
+    if (file == null) return;
+
+    detailsLoading = true;
+    try {
+      final media = await _probeCached(file.path, file);
+      if (gen != _detailsGeneration || (phase != AppPhase.idle && phase != AppPhase.result)) return;
+      selectedMedia = media;
+      try {
+        selectedPlan = CompressionPlanner.create(
+          media,
+          config.targetMB,
+          preferredAudioKbps: config.audioKbps,
+          maxHeight: config.maxHeight,
+        );
+        detailsError = null;
+      } on Clip8Exception catch (error) {
+        selectedPlan = null;
+        detailsError = error.message;
+      }
+    } on Clip8Exception catch (error) {
+      if (gen != _detailsGeneration) return;
+      selectedMedia = null;
+      selectedPlan = null;
+      detailsError = error.message;
+    } catch (error) {
+      if (gen != _detailsGeneration) return;
+      selectedMedia = null;
+      selectedPlan = null;
+      detailsError = 'Не удалось прочитать параметры: $error';
+    } finally {
+      if (gen == _detailsGeneration) {
+        detailsLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void _recomputePlan() {
+    final media = selectedMedia;
+    if (media == null) return;
+    try {
+      selectedPlan = CompressionPlanner.create(
+        media,
+        config.targetMB,
+        preferredAudioKbps: config.audioKbps,
+        maxHeight: config.maxHeight,
+      );
+      detailsError = null;
+    } on Clip8Exception catch (error) {
+      selectedPlan = null;
+      detailsError = error.message;
+    }
+  }
+
+  // ---- Idle activity monitor ----------------------------------------------
+  void _resetIdleMonitor() {
+    _idleMonitor?.cancel();
+    _idleMonitor = null;
+    _monitorPath = null;
+    _monitorSize = null;
+    _monitorModified = null;
+    _monitorStableTicks = 0;
+    selectedIsWriting = false;
+  }
+
+  void _restartIdleMonitor() {
+    _resetIdleMonitor();
+    final path = selectedPath;
+    if (path == null || phase != AppPhase.idle) return;
+
+    _monitorPath = path;
+    try {
+      final stat = File(path).statSync();
+      if (stat.type == FileSystemEntityType.file) {
+        final activity = FileActivity.lockedForWriting(path);
+        final ageMs = DateTime.now().difference(stat.modified).inMilliseconds;
+        final readyBaseline = activity == FileActivityState.free && ageMs > 2500 && stat.size > 0;
+        _monitorSize = stat.size;
+        _monitorModified = stat.modified;
+        _monitorStableTicks = readyBaseline ? 3 : 0;
+        selectedIsWriting = !readyBaseline;
+      }
+    } catch (_) {
+      selectedIsWriting = false;
+    }
+
+    _idleMonitor = Timer.periodic(const Duration(milliseconds: 900), (_) => _tickIdleMonitor());
+  }
+
+  void _primeMonitorReady(String path, FileStat stat) {
+    _monitorPath = path;
+    _monitorSize = stat.size;
+    _monitorModified = stat.modified;
+    _monitorStableTicks = 3;
+    selectedIsWriting = false;
+  }
+
+  void _updateFileMeta(String path, FileStat stat) {
+    var updated = false;
+    final next = <VideoFile>[];
+    for (final file in files) {
+      if (p.equals(file.path, path)) {
+        final replacement = VideoFile(
+          path: file.path,
+          name: file.name,
+          sizeBytes: stat.size,
+          modified: stat.modified,
+        );
+        next.add(replacement);
+        if (selectedPath != null && p.equals(selectedPath!, file.path)) {
+          selectedFile = replacement;
+        }
+        updated = true;
+      } else {
+        next.add(file);
+      }
+    }
+    if (updated) files = next;
+  }
+
+  void _tickIdleMonitor() {
+    if (phase != AppPhase.idle) return;
+    final path = selectedPath;
+    if (path == null || _monitorPath == null || !p.equals(_monitorPath!, path)) {
+      _restartIdleMonitor();
+      return;
+    }
+
+    final activity = FileActivity.lockedForWriting(path);
+    if (activity == FileActivityState.missing) {
+      if (selectedIsWriting) {
+        selectedIsWriting = false;
+        notifyListeners();
+      }
+      return;
+    }
+
+    FileStat stat;
+    try {
+      stat = File(path).statSync();
+    } catch (_) {
+      return;
+    }
+    if (stat.type != FileSystemEntityType.file) return;
+
+    final changed = _monitorSize != stat.size || _monitorModified != stat.modified;
+    if (changed) {
+      _monitorSize = stat.size;
+      _monitorModified = stat.modified;
+      _monitorStableTicks = 0;
+      _updateFileMeta(path, stat);
+    } else {
+      _monitorStableTicks = math.min(_monitorStableTicks + 1, 1000000);
+    }
+
+    final locked = activity == FileActivityState.busy || activity == FileActivityState.unknown;
+    final ageMs = DateTime.now().difference(stat.modified).inMilliseconds;
+    final writing = locked || _monitorStableTicks < 3 || ageMs < 2000;
+    final wasWriting = selectedIsWriting;
+
+    if (writing != wasWriting) {
+      selectedIsWriting = writing;
+      if (wasWriting && !writing) {
+        // The render just finished while VideoCompressor was sitting idle.
+        _updateFileMeta(path, stat);
+        unawaited(_loadDetails());
+      }
+      notifyListeners();
+    } else if (changed) {
+      notifyListeners();
+    }
+  }
+
+  // ---- Waiting for a render to finish --------------------------------------
+  /// Returns only when the file looks complete: readable, unchanged for
+  /// ~2.25 s and (on Windows) not held open for writing by another process.
+  Future<void> _waitUntilReady(String path, CancelToken token) async {
+    final waitWatch = Stopwatch()..start();
+
+    // Fast path for files that are clearly finished: older than 3.5 s, no
+    // writer handle, readable, and unchanged during a short observation.
+    try {
+      final stat = File(path).statSync();
+      final ageMs = DateTime.now().difference(stat.modified).inMilliseconds;
+      final activity = FileActivity.lockedForWriting(path);
+      if (stat.type == FileSystemEntityType.file &&
+          stat.size > 0 &&
+          activity == FileActivityState.free &&
+          ageMs > 3500 &&
+          FileActivity.looksReadable(path)) {
+        await Future<void>.delayed(const Duration(milliseconds: 220));
+        token.throwIfCancelled();
+        final stat2 = File(path).statSync();
+        final activity2 = FileActivity.lockedForWriting(path);
+        if (activity2 == FileActivityState.free &&
+            stat2.size == stat.size &&
+            stat2.modified == stat.modified) {
+          log.info('file ready (fast path): ${p.basename(path)}');
+          _primeMonitorReady(path, stat2);
+          return;
+        }
+      }
+    } catch (_) {
+      // Fall through to the waiting loop, which reports errors properly.
+    }
+
+    phase = AppPhase.waitingRender;
+    waitStatus = WaitStatus(sizeBytes: 0, locked: false, stableSeconds: 0, waited: Duration.zero);
+    progress = null;
+    notifyListeners();
+    log.info('waiting for render to finish: ${p.basename(path)}');
+
+    int? lastSize;
+    DateTime? lastModified;
+    var stableTicks = 0;
+    var sawFile = false;
+
+    while (true) {
+      token.throwIfCancelled();
+      FileStat? stat;
+      try {
+        if (FileSystemEntity.typeSync(path) == FileSystemEntityType.file) {
+          stat = File(path).statSync();
+        }
+      } catch (_) {}
+
+      if (stat == null) {
+        if (sawFile || waitWatch.elapsedMilliseconds > 4000) {
+          throw Clip8Exception('Файл исчез или стал недоступен: ${p.basename(path)}');
+        }
+      } else {
+        sawFile = true;
+        final activity = FileActivity.lockedForWriting(path);
+        final locked = activity == FileActivityState.busy || activity == FileActivityState.unknown;
+        final changed = lastSize != stat.size || lastModified != stat.modified;
+        if (changed) {
+          lastSize = stat.size;
+          lastModified = stat.modified;
+          stableTicks = 0;
+          _updateFileMeta(path, stat);
+        } else {
+          stableTicks++;
+        }
+        final readable = stat.size > 0 && !locked && FileActivity.looksReadable(path);
+        final ready = readable && stableTicks >= 3;
+        waitStatus = WaitStatus(
+          sizeBytes: stat.size,
+          locked: locked,
+          stableSeconds: stableTicks * 0.75,
+          waited: waitWatch.elapsed,
+        );
+        notifyListeners();
+        if (ready) {
+          log.info('render finished: ${p.basename(path)} (${stat.size} B, waited ${waitWatch.elapsedMilliseconds} ms)');
+          _primeMonitorReady(path, stat);
+          return;
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 750));
+    }
+  }
+
+  // ---- Main compress pipeline ---------------------------------------------
+  Future<void> compressSelected() async {
+    if (phase != AppPhase.idle) return;
+    final path = selectedPath;
+    if (path == null || selectedFile == null) return;
+
+    actionError = null;
+    idleInfoMessage = null;
+    result = null;
+    progress = null;
+    waitStatus = null;
+    clipboardHasResult = false;
+    clipboardError = null;
+    copyingResult = false;
+    openingDiscord = false;
+    discordOpenFailed = false;
+    revealError = null;
+    cancelling = false;
+    activeInputPath = path;
+
+    final token = CancelToken();
+    _cancelToken = token;
+    _idleMonitor?.cancel();
+    _idleMonitor = null;
+    _detailsGeneration++; // stop stale detail probes from writing state
+    detailsLoading = false;
+    detailsError = null;
+    log.info('compress requested: $path (target ${formatTarget(config.targetMB)} MB, preset ${config.preset})');
+
+    try {
+      if (!await File(path).exists()) {
+        throw Clip8Exception('Файл больше не существует: ${p.basename(path)}');
+      }
+
+      await _waitUntilReady(path, token);
+      token.throwIfCancelled();
+
+      phase = AppPhase.encoding;
+      waitStatus = null;
+      progress = const EncodeProgress(
+        attempt: 1,
+        pass: 1,
+        passCount: 2,
+        passFraction: 0,
+        overallFraction: 0,
+        speed: 0,
+        elapsed: Duration.zero,
+      );
+      notifyListeners();
+
+      final service = CompressionService(log: log);
+      final compression = await service.compress(
+        config: config,
+        inputPath: path,
+        outputDir: config.outputFolder,
+        targetMB: config.targetMB,
+        token: token,
+        onProgress: (update) {
+          if (phase != AppPhase.encoding) return;
+          progress = update;
+          notifyListeners();
+        },
+      );
+      token.throwIfCancelled();
+      _cancelToken = null;
+
+      result = compression;
+      progress = null;
+      waitStatus = null;
+      phase = AppPhase.result;
+      log.info(
+        'result: ${compression.outputPath} (${compression.outputBytes} B, '
+        '${compression.skipped ? 'already fits' : 'saved ${(compression.savedFraction * 100).toStringAsFixed(1)}%'})',
+      );
+      // Re-probe the now-complete source for the details strip (the selected
+      // file may have been a partially written render when it was first read).
+      unawaited(_loadDetails());
+      notifyListeners();
+
+      // Auto-copy so the user can go straight to Discord and press Ctrl+V.
+      copyingResult = true;
+      notifyListeners();
+      final copied = await _putResultOnClipboard('auto-copy');
+      copyingResult = false;
+      clipboardHasResult = copied;
+      clipboardError = copied ? null : 'не удалось записать файл в буфер обмена';
+      notifyListeners();
+      log.info('auto clipboard copy: ${copied ? 'ok' : 'failed'}');
+
+      // No native toast in the prototype: if the window was hidden while the
+      // encode finished, bring it up with the result panel instead.
+      if (isWindowVisible != null && !(await isWindowVisible!())) {
+        await showWindow?.call();
+      }
+    } on CancelledException {
+      log.info('compression cancelled by user');
+      _returnToIdle(idleMessage: 'Сжатие отменено. Оригинал не изменён.');
+    } catch (error) {
+      log.error('compression failed', error);
+      final message = error is Clip8Exception ? error.message : 'Непредвиденная ошибка: $error';
+      _returnToIdle(error: message);
+    } finally {
+      token.clearListeners();
+      if (identical(_cancelToken, token)) _cancelToken = null;
+    }
+  }
+
+  Future<bool> _putResultOnClipboard(String reason) async {
+    final current = result;
+    if (current == null) return false;
+    return _clipboardService!.copyFile(current.outputPath, debugLabel: reason);
+  }
+
+  void _returnToIdle({String? error, String? idleMessage}) {
+    final token = _cancelToken;
+    _cancelToken = null;
+    if (token != null && !token.isCancelled) token.cancel();
+    phase = AppPhase.idle;
+    activeInputPath = null;
+    result = null;
+    progress = null;
+    waitStatus = null;
+    cancelling = false;
+    copyingResult = false;
+    clipboardHasResult = false;
+    clipboardError = null;
+    openingDiscord = false;
+    discordOpenFailed = false;
+    revealError = null;
+    actionError = error;
+    idleInfoMessage = idleMessage;
+    _restartIdleMonitor();
+    if (selectedPath != null) {
+      // Refresh metadata and details; the file may have grown while waiting.
+      final file = selectedFile;
+      if (file != null) {
+        try {
+          final stat = File(file.path).statSync();
+          if (stat.type == FileSystemEntityType.file) _updateFileMeta(file.path, stat);
+        } catch (_) {}
+      }
+      unawaited(_loadDetails());
+    }
+    notifyListeners();
+  }
+
+  void cancelCurrent() {
+    if (!isBusy || cancelling) return;
+    cancelling = true;
+    notifyListeners();
+    log.info('cancel requested');
+    _cancelToken?.cancel();
+  }
+
+  // ---- Result actions -------------------------------------------------------
+  Future<void> copyResultAgain() async {
+    final current = result;
+    if (current == null || copyingResult) return;
+    copyingResult = true;
+    discordOpenFailed = false;
+    revealError = null;
+    notifyListeners();
+    final copied = await _putResultOnClipboard('copy-again');
+    copyingResult = false;
+    clipboardHasResult = copied;
+    clipboardError = copied ? null : 'не удалось записать файл в буфер обмена';
+    notifyListeners();
+  }
+
+  Future<void> copyAndOpenDiscord() async {
+    final current = result;
+    if (current == null || openingDiscord || copyingResult) return;
+    openingDiscord = true;
+    discordOpenFailed = false;
+    revealError = null;
+    notifyListeners();
+
+    final copied = await _putResultOnClipboard('discord');
+    clipboardHasResult = copied;
+    clipboardError = copied ? null : 'не удалось записать файл в буфер обмена';
+    if (copied) {
+      final opened = await _systemActions!.openDiscord();
+      discordOpenFailed = !opened;
+      if (!opened) log.error('failed to open Discord via discord://');
+    }
+    openingDiscord = false;
+    notifyListeners();
+  }
+
+  Future<void> revealResult() async {
+    final current = result;
+    if (current == null) return;
+    revealError = null;
+    try {
+      await _systemActions!.revealFile(current.outputPath);
+    } catch (error) {
+      log.error('reveal failed', error);
+      revealError = 'Не удалось открыть проводник: $error';
+      notifyListeners();
+    }
+  }
+
+  Future<void> openSourceFolder() async {
+    try {
+      await _systemActions!.openFolder(config.sourceFolder);
+    } catch (error) {
+      log.error('open source folder failed', error);
+    }
+  }
+
+  Future<void> openOutputFolder() async {
+    try {
+      await _systemActions!.openFolder(config.outputFolder);
+    } catch (error) {
+      log.error('open output folder failed', error);
+    }
+  }
+
+  // ---- Navigation / window integration ------------------------------------
+  /// Returns from the result screen to the file picker and jumps back to the
+  /// source folder with the newest export highlighted. Used by "Ещё файл" and
+  /// by clicking anywhere in the browser/settings area while the result is on.
+  void resetToIdleAndRefresh() {
+    if (isBusy) return;
+    final fromResult = phase == AppPhase.result;
+    if (fromResult) log.info('result dismissed → back to file picker');
+    phase = AppPhase.idle;
+    _cancelToken = null;
+    activeInputPath = null;
+    result = null;
+    progress = null;
+    waitStatus = null;
+    cancelling = false;
+    actionError = null;
+    idleInfoMessage = null;
+    clipboardHasResult = false;
+    clipboardError = null;
+    copyingResult = false;
+    openingDiscord = false;
+    discordOpenFailed = false;
+    revealError = null;
+    selectedPath = null;
+    selectedFile = null;
+    selectedMedia = null;
+    selectedPlan = null;
+    detailsError = null;
+    detailsLoading = false;
+    _detailsGeneration++;
+    _resetIdleMonitor();
+    browserNavigateToken++;
+    notifyListeners();
+    unawaited(refreshFiles(selectNewest: true));
+  }
+
+  /// Global hotkey / tray icon / second launch: bring the window up and, when
+  /// idle, jump to the newest export in the folder.
+  Future<void> handleShowRequest() async {
+    log.info('show requested (phase=${phase.name})');
+    await showWindow?.call();
+    if (phase == AppPhase.waitingRender || phase == AppPhase.encoding) {
+      return; // don't disturb a running pipeline
+    }
+    if (phase == AppPhase.result) {
+      result = null;
+      clipboardHasResult = false;
+      clipboardError = null;
+      copyingResult = false;
+      openingDiscord = false;
+      discordOpenFailed = false;
+      revealError = null;
+      progress = null;
+      waitStatus = null;
+      actionError = null;
+      idleInfoMessage = null;
+      selectedMedia = null;
+      selectedPlan = null;
+      detailsError = null;
+      phase = AppPhase.idle;
+      notifyListeners();
+    }
+    browserNavigateToken++;
+    await refreshFiles(selectNewest: true);
+  }
+
+  /// Used by tray actions that fail outside the compression pipeline.
+  void reportExternalError(String message) {
+    log.error(message);
+    if (phase == AppPhase.idle) {
+      actionError = message;
+      idleInfoMessage = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> hideToTray() async {
+    if (isBusy) {
+      // Window is allowed to hide while encoding; the pipeline keeps running
+      // and shows the window again with the result when it finishes.
+    }
+    await hideWindow?.call();
+  }
+
+  @override
+  void dispose() {
+    _idleMonitor?.cancel();
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+}

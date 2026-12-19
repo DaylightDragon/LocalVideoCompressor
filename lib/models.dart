@@ -1,0 +1,336 @@
+import 'dart:math' as math;
+
+/// Video extensions VideoCompressor treats as compressible input files.
+const Set<String> kVideoExtensions = {
+  'mp4',
+  'mov',
+  'mkv',
+  'webm',
+  'avi',
+  'm4v',
+  'wmv',
+  'flv',
+  'ts',
+  'mts',
+  'm2ts',
+  'mpg',
+  'mpeg',
+  '3gp',
+  'ogv',
+};
+
+const String kAppName = 'VideoCompressor';
+const String kDefaultHotkey = 'Alt+Numpad7';
+const String kDefaultPreset = 'medium';
+/// Discord's upload cap for a regular (unboosted) server is 20 MB.
+const double kDefaultTargetMB = 20;
+const List<String> kX264Presets = [
+  'ultrafast',
+  'superfast',
+  'veryfast',
+  'faster',
+  'fast',
+  'medium',
+  'slow',
+  'slower',
+  'veryslow',
+];
+const List<double> kTargetPresetsMB = [8, 10, 12, 20, 25, 50, 100];
+
+/// Resolution ceilings offered in the UI / accepted by config.json.
+const List<int> kMaxHeightPresets = [2160, 1440, 1080, 720, 480, 360];
+
+class AppConfig {
+  AppConfig({
+    required this.sourceFolder,
+    required this.outputFolder,
+    this.targetMB = kDefaultTargetMB,
+    this.hotkey = kDefaultHotkey,
+    this.preset = kDefaultPreset,
+    this.audioKbps = 96,
+    this.ffmpegPath = 'ffmpeg',
+    this.ffprobePath = 'ffprobe',
+    this.maxListedFiles = 40,
+    this.maxHeight = 1080,
+  });
+
+  /// Folder that is scanned for new exports (read-only for VideoCompressor).
+  String sourceFolder;
+
+  /// Folder where compressed copies are written. Originals are never touched.
+  String outputFolder;
+
+  /// Upload limit in megabytes (decimal, 1 MB = 1 000 000 bytes).
+  double targetMB;
+
+  /// Global hotkey spec, e.g. `Alt+Numpad7`. Default is [kDefaultHotkey].
+  String hotkey;
+
+  /// x264 preset: slower = smaller/better, faster = quicker.
+  String preset;
+
+  int audioKbps;
+  String ffmpegPath;
+  String ffprobePath;
+  int maxListedFiles;
+
+  /// Upper bound for the output resolution (height in pixels). The source is
+  /// never upscaled; 1080 means "at most 1920×1080", 720 means "at most
+  /// 1280×720", 2160 means 4K, etc. Default: 1080.
+  int maxHeight;
+
+  Map<String, dynamic> toJson() => {
+        'sourceFolder': sourceFolder,
+        'outputFolder': outputFolder,
+        'targetMB': targetMB,
+        'hotkey': hotkey,
+        'preset': preset,
+        'audioKbps': audioKbps,
+        'ffmpegPath': ffmpegPath,
+        'ffprobePath': ffprobePath,
+        'maxListedFiles': maxListedFiles,
+        'maxHeight': maxHeight,
+      };
+
+  static AppConfig fromJson(
+    Map<String, dynamic> json, {
+    required String defaultSource,
+    required String defaultOutput,
+  }) {
+    double asDouble(dynamic v, double fallback) {
+      if (v is num) return v.toDouble();
+      if (v is String) return double.tryParse(v) ?? fallback;
+      return fallback;
+    }
+
+    int asInt(dynamic v, int fallback) {
+      if (v is num) return v.round();
+      if (v is String) return int.tryParse(v) ?? fallback;
+      return fallback;
+    }
+
+    String asString(dynamic v, String fallback) {
+      if (v is String && v.trim().isNotEmpty) return v.trim();
+      return fallback;
+    }
+
+    return AppConfig(
+      sourceFolder: asString(json['sourceFolder'], defaultSource),
+      outputFolder: asString(json['outputFolder'], defaultOutput),
+      targetMB: asDouble(json['targetMB'], kDefaultTargetMB),
+      hotkey: asString(json['hotkey'], kDefaultHotkey),
+      preset: asString(json['preset'], kDefaultPreset),
+      audioKbps: asInt(json['audioKbps'], 96),
+      ffmpegPath: asString(json['ffmpegPath'], 'ffmpeg'),
+      ffprobePath: asString(json['ffprobePath'], 'ffprobe'),
+      maxListedFiles: asInt(json['maxListedFiles'], 40),
+      maxHeight: asInt(json['maxHeight'], 1080),
+    )..normalize();
+  }
+
+  void normalize() {
+    if (targetMB.isNaN || targetMB.isInfinite) targetMB = kDefaultTargetMB;
+    targetMB = double.parse(targetMB.clamp(0.5, 2000.0).toStringAsFixed(1));
+    audioKbps = audioKbps.clamp(32, 320);
+    maxListedFiles = maxListedFiles.clamp(5, 500);
+    maxHeight = maxHeight.clamp(240, 4320);
+    final normalizedPreset = preset.toLowerCase().trim();
+    preset = kX264Presets.contains(normalizedPreset) ? normalizedPreset : kDefaultPreset;
+    hotkey = hotkey.trim().isEmpty ? kDefaultHotkey : hotkey.trim();
+    ffmpegPath = ffmpegPath.trim().isEmpty ? 'ffmpeg' : ffmpegPath.trim();
+    ffprobePath = ffprobePath.trim().isEmpty ? 'ffprobe' : ffprobePath.trim();
+  }
+}
+
+class VideoFile {
+  const VideoFile({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.modified,
+  });
+
+  final String path;
+  final String name;
+  final int sizeBytes;
+  final DateTime modified;
+}
+
+class FileScanResult {
+  const FileScanResult({
+    required this.files,
+    required this.totalVideos,
+    this.error,
+    this.folderMissing = false,
+  });
+
+  final List<VideoFile> files;
+  final int totalVideos;
+  final String? error;
+  final bool folderMissing;
+}
+
+class MediaInfo {
+  const MediaInfo({
+    required this.path,
+    required this.fileSizeBytes,
+    required this.durationSeconds,
+    required this.width,
+    required this.height,
+    required this.fps,
+    required this.videoCodec,
+    required this.hasAudio,
+    required this.audioChannels,
+    required this.audioSampleRate,
+  });
+
+  final String path;
+  final int fileSizeBytes;
+  final double durationSeconds;
+
+  /// Display dimensions (rotation metadata already applied).
+  final int width;
+  final int height;
+  final double fps;
+  final String videoCodec;
+  final bool hasAudio;
+  final int audioChannels;
+  final int audioSampleRate;
+}
+
+class CompressionPlan {
+  const CompressionPlan({
+    required this.limitBytes,
+    required this.budgetBytes,
+    required this.durationSeconds,
+    required this.sourceWidth,
+    required this.sourceHeight,
+    required this.sourceFps,
+    required this.outputWidth,
+    required this.outputHeight,
+    required this.outputFps,
+    required this.resize,
+    required this.capFps,
+    required this.videoKbps,
+    required this.audioKbps,
+    required this.hasAudio,
+    required this.bitsPerPixel,
+  });
+
+  final int limitBytes;
+
+  /// Target size for the encoded output, with container/bitrate headroom.
+  final int budgetBytes;
+  final double durationSeconds;
+  final int sourceWidth;
+  final int sourceHeight;
+  final double sourceFps;
+  final int outputWidth;
+  final int outputHeight;
+  final double outputFps;
+  final bool resize;
+  final bool capFps;
+  final int videoKbps;
+  final int audioKbps;
+  final bool hasAudio;
+  final double bitsPerPixel;
+
+  int get totalKbps => videoKbps + audioKbps;
+
+  List<String> get videoFilters => [
+        if (capFps) 'fps=${_formatNumber(outputFps)}',
+        if (resize) 'scale=$outputWidth:$outputHeight:flags=lanczos',
+      ];
+}
+
+class EncodeProgress {
+  const EncodeProgress({
+    required this.attempt,
+    required this.pass,
+    required this.passCount,
+    required this.passFraction,
+    required this.overallFraction,
+    required this.speed,
+    required this.elapsed,
+    this.eta,
+  });
+
+  final int attempt;
+  final int pass;
+  final int passCount;
+  final double passFraction;
+  final double overallFraction;
+
+  /// Encoding speed multiplier reported by FFmpeg (1.0 = realtime).
+  final double speed;
+  final Duration elapsed;
+  final Duration? eta;
+}
+
+class WaitStatus {
+  const WaitStatus({
+    required this.sizeBytes,
+    required this.locked,
+    required this.stableSeconds,
+    required this.waited,
+  });
+
+  final int sizeBytes;
+  final bool locked;
+
+  /// How long the file has stayed unchanged (size + mtime) so far.
+  final double stableSeconds;
+  final Duration waited;
+}
+
+class CompressionResult {
+  const CompressionResult({
+    required this.inputPath,
+    required this.outputPath,
+    required this.inputBytes,
+    required this.outputBytes,
+    required this.limitMB,
+    required this.limitBytes,
+    required this.elapsed,
+    this.skipped = false,
+    this.media,
+    this.plan,
+    this.attempts = 0,
+  });
+
+  final String inputPath;
+  final String outputPath;
+  final int inputBytes;
+  final int outputBytes;
+  final double limitMB;
+  final int limitBytes;
+  final Duration elapsed;
+
+  /// True when the source already fits the limit and was not re-encoded.
+  final bool skipped;
+  final MediaInfo? media;
+  final CompressionPlan? plan;
+  final int attempts;
+
+  double get savedFraction => inputBytes <= 0 ? 0 : math.max(0, 1 - outputBytes / inputBytes);
+}
+
+class Clip8Exception implements Exception {
+  Clip8Exception(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class CancelledException implements Exception {
+  const CancelledException();
+
+  @override
+  String toString() => 'Отменено';
+}
+
+String _formatNumber(double value) {
+  if (value == value.roundToDouble()) return value.toInt().toString();
+  return value.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+}

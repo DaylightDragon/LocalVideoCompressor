@@ -1,0 +1,20 @@
+name: hotkey_manager_windows
+description: Local Clip8 fork of hotkey_manager_windows 0.2.0 with correct HID-usage to Windows virtual-key mapping and error reporting.
+version: 0.2.0+clip8.1
+publish_to: none
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  hotkey_manager_platform_interface: ^0.2.0
+
+flutter:
+  plugin:
+    implements: hotkey_manager
+    platforms:
+      windows:
+        pluginClass: HotkeyManagerWindowsPluginCApi
