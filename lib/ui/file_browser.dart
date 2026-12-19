@@ -105,6 +105,9 @@ class FileBrowserState extends State<FileBrowser> {
   int _lastTapAtMs = 0;
   String? _lastTapPath;
 
+  int _lastPlayerOpenAtMs = 0;
+  String? _lastPlayerOpenPath;
+
   int _gridColumns = 3;
   double _gridMainExtent = 140;
 
@@ -562,6 +565,41 @@ class FileBrowserState extends State<FileBrowser> {
       unawaited(c.selectFile(entry.path));
     }
     _focusNode.requestFocus();
+  }
+
+  /// A click on a video's preview opens the original in the system player.
+  /// The short de-bounce makes a quick double click still open only one
+  /// player window instead of spawning two.
+  void _openVideoInPlayer(_BrowserEntry entry) {
+    if (!widget.enabled || _loading || !entry.isVideo) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (_lastPlayerOpenPath != null &&
+        p.equals(_lastPlayerOpenPath!, entry.path) &&
+        now - _lastPlayerOpenAtMs < 700) {
+      return;
+    }
+    _lastPlayerOpenPath = entry.path;
+    _lastPlayerOpenAtMs = now;
+    _selectEntry(entry);
+    unawaited(c.openInSystemPlayer(entry.path));
+  }
+
+  /// Wraps a video preview in an independent tap target: single click opens
+  /// the video in the system player instead of selecting/compressing the row.
+  Widget _actionableThumb(_BrowserEntry entry, Widget child) {
+    if (!entry.isVideo || !widget.enabled) return child;
+    return Tooltip(
+      message: S.browserOpenInPlayerTooltip,
+      waitDuration: const Duration(milliseconds: 600),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openVideoInPlayer(entry),
+          child: child,
+        ),
+      ),
+    );
   }
 
   Future<void> _activateEntry(_BrowserEntry entry) async {
@@ -1230,12 +1268,15 @@ class FileBrowserState extends State<FileBrowser> {
           padding: const EdgeInsets.only(left: 8, right: 10),
           child: Row(
             children: [
-              _EntryThumb(
-                controller: c,
-                entry: entry,
-                width: _listThumbWidth,
-                height: _listThumbHeight,
-                compact: true,
+              _actionableThumb(
+                entry,
+                _EntryThumb(
+                  controller: c,
+                  entry: entry,
+                  width: _listThumbWidth,
+                  height: _listThumbHeight,
+                  compact: true,
+                ),
               ),
               const SizedBox(width: _listGap),
               Expanded(
@@ -1366,34 +1407,37 @@ class FileBrowserState extends State<FileBrowser> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              height: thumbHeight,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _EntryThumb(
-                    controller: c,
-                    entry: entry,
-                    width: tileWidth,
-                    height: thumbHeight,
-                    compact: false,
-                  ),
-                  if (active && entry.isVideo)
-                    Positioned(
-                      top: 6,
-                      right: 6,
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: ClipColors.accent,
-                          borderRadius: BorderRadius.circular(3),
-                          border: Border.all(color: Colors.white, width: 1.2),
-                        ),
-                        child: const Icon(Icons.check_rounded, size: 13, color: Colors.white),
-                      ),
+            _actionableThumb(
+              entry,
+              SizedBox(
+                height: thumbHeight,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _EntryThumb(
+                      controller: c,
+                      entry: entry,
+                      width: tileWidth,
+                      height: thumbHeight,
+                      compact: false,
                     ),
-                ],
+                    if (active && entry.isVideo)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: ClipColors.accent,
+                            borderRadius: BorderRadius.circular(3),
+                            border: Border.all(color: Colors.white, width: 1.2),
+                          ),
+                          child: const Icon(Icons.check_rounded, size: 13, color: Colors.white),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
             Expanded(

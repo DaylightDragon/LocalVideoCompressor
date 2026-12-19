@@ -176,6 +176,8 @@ void main() {
       en.browserRefreshTooltip,
       en.browserCopyPathTooltip,
       en.browserPathCopied,
+      en.browserOpenInPlayerTooltip,
+      en.openPlayerFailedPrefix,
       en.browserComputer,
       en.browserDriveLabel('C'),
       en.browserRootLabel,

@@ -271,6 +271,10 @@ class AppStrings {
   String get browserCopyPathTooltip => _t('Копировать путь', 'Copy path');
   String get browserPathCopied =>
       _t('Путь скопирован в буфер обмена', 'Path copied to clipboard');
+  String get browserOpenInPlayerTooltip =>
+      _t('Открыть в системном плеере', 'Open in system player');
+  String get openPlayerFailedPrefix =>
+      _t('Не удалось открыть видео в плеере', 'Could not open the video in the player');
 
   String get browserComputer => _t('Компьютер', 'Computer');
   String browserDriveLabel(String letter) => _t('Диск $letter', 'Drive $letter');

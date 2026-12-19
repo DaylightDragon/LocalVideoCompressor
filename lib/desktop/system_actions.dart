@@ -41,6 +41,22 @@ class SystemActions {
     }
   }
 
+  /// Opens any file with the OS-default application (for videos — the system
+  /// media player). Never blocks the UI; the player runs as its own process.
+  Future<void> openFile(String filePath) async {
+    if (Platform.isWindows) {
+      await Process.start(
+        'explorer.exe',
+        [filePath.replaceAll('/', '\\')],
+        mode: ProcessStartMode.detached,
+      );
+    } else if (Platform.isMacOS) {
+      await Process.start('open', [filePath], mode: ProcessStartMode.detached);
+    } else {
+      await Process.start('xdg-open', [filePath], mode: ProcessStartMode.detached);
+    }
+  }
+
   /// Opens the Discord desktop app on the private messages page.
   Future<bool> openDiscord() async {
     const uri = 'discord://-/channels/@me';

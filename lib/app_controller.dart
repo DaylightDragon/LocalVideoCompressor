@@ -1036,6 +1036,22 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Opens a video in the system-default media player (used when clicking a
+  /// preview thumbnail in the file browser). The original is only read.
+  Future<void> openInSystemPlayer(String path) async {
+    try {
+      if (!await File(path).exists()) {
+        reportExternalError(S.fileNoLongerExists(p.basename(path)));
+        return;
+      }
+      await _systemActions!.openFile(path);
+      log.info('open in system player: $path');
+    } catch (error) {
+      log.error('open in player failed', error);
+      reportExternalError('${S.openPlayerFailedPrefix}: $error');
+    }
+  }
+
   // ---- Navigation / window integration ------------------------------------
   /// Returns from the result screen to the file picker and jumps back to the
   /// last opened folder with the newest video highlighted. Used by "Ещё файл" and
