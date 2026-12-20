@@ -1924,6 +1924,16 @@ class _DetailsStrip extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           pill,
+          if (c.phase == AppPhase.idle) ...[
+            const SizedBox(width: 6),
+            IconAction(
+              icon: Icons.close_rounded,
+              tooltip: S.browserClearSelectionTooltip,
+              size: 26,
+              iconSize: 15,
+              onPressed: c.canEdit ? () => unawaited(c.clearSelection()) : null,
+            ),
+          ],
         ],
       ),
     );

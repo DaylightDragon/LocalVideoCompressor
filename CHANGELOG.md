@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.3] - 2026-12-20
+
+### Added
+- A small **×** button in the selected-file details strip (`Clear selection`,
+  same tooltip as the external-selection bar) to deselect the current source
+  file directly, without relying on the "file selected outside the current
+  folder" bar. Shown only while idle.
+
 ## [1.8.2] - 2026-12-20
 
 ### Fixed
