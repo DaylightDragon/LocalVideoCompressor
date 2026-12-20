@@ -81,7 +81,15 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   global_shortcuts_portal_register(fl_view_get_engine(view));
 
-  gtk_widget_grab_focus(GTK_WIDGET(view));
+  if (start_hidden) {
+    // A background launch never maps the window, but the Flutter view still
+    // has to be realized: the engine does not start the Dart isolate (and so
+    // Dart never hides/initializes the app) until the GdkWindow exists.
+    gtk_widget_realize(GTK_WIDGET(window));
+    gtk_widget_realize(GTK_WIDGET(view));
+  } else {
+    gtk_widget_grab_focus(GTK_WIDGET(view));
+  }
 }
 
 // Implements GApplication::local_command_line.
