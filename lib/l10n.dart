@@ -771,6 +771,10 @@ class AppStrings {
   String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
   String get editSegmentStart => _t('Начало здесь', 'Start here');
   String get editSegmentEnd => _t('Конец здесь', 'End here');
+  String get editGoSegmentStart =>
+      _t('Перейти к началу участка', 'Go to segment start');
+  String get editGoSegmentEnd =>
+      _t('Перейти к концу участка', 'Go to segment end');
   String get editPlay => _t('Воспроизвести', 'Play');
   String get editPause => _t('Пауза', 'Pause');
   String get editPlayTooltip =>

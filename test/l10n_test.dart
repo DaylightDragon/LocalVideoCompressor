@@ -238,6 +238,8 @@ void main() {
       en.editCropSummary('1280×464 → 960×360'),
       en.editSegmentStart,
       en.editSegmentEnd,
+      en.editGoSegmentStart,
+      en.editGoSegmentEnd,
       en.editPlay,
       en.editPause,
       en.editPlayTooltip,

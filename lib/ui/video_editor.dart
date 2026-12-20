@@ -356,6 +356,10 @@ class _VideoEditorState extends State<VideoEditor> {
     try {
       await _ensureMediaOpened();
       if (!mounted || !_playing) return;
+      // Re-apply the chosen (usually quiet) volume before playback starts so
+      // a new file can never blip at the player's default 100%.
+      await _player.setVolume(_volume * 100);
+      if (!mounted || !_playing) return;
       await _player.seek(Duration(microseconds: (startAt * 1e6).round()));
       if (!mounted || !_playing) return;
       await _player.play();
@@ -490,6 +494,16 @@ class _VideoEditorState extends State<VideoEditor> {
       _playhead = clamped;
     });
     _queuePreview(clamped);
+  }
+
+  void _goToSegmentStart() {
+    final range = _edit.trimRange(_duration);
+    _setPlayhead(range.$1);
+  }
+
+  void _goToSegmentEnd() {
+    final range = _edit.trimRange(_duration);
+    _setPlayhead(range.$2);
   }
 
   double get _frameDuration {
@@ -828,6 +842,8 @@ class _VideoEditorState extends State<VideoEditor> {
                   onTogglePlay: _togglePlayback,
                   onSetStartHere: _setStartHere,
                   onSetEndHere: _setEndHere,
+                  onGoSegmentStart: _goToSegmentStart,
+                  onGoSegmentEnd: _goToSegmentEnd,
                   onVolumeChanged: _onVolumeChanged,
                   onVolumeChangeEnd: _onVolumeChangeEnd,
                 ),
@@ -1356,6 +1372,8 @@ class _TimelineEditor extends StatefulWidget {
     required this.onTogglePlay,
     required this.onSetStartHere,
     required this.onSetEndHere,
+    required this.onGoSegmentStart,
+    required this.onGoSegmentEnd,
     required this.onVolumeChanged,
     required this.onVolumeChangeEnd,
   });
@@ -1373,6 +1391,8 @@ class _TimelineEditor extends StatefulWidget {
   final VoidCallback onTogglePlay;
   final VoidCallback onSetStartHere;
   final VoidCallback onSetEndHere;
+  final VoidCallback onGoSegmentStart;
+  final VoidCallback onGoSegmentEnd;
   final ValueChanged<double> onVolumeChanged;
   final ValueChanged<double> onVolumeChangeEnd;
 
@@ -1381,7 +1401,6 @@ class _TimelineEditor extends StatefulWidget {
 }
 
 class _TimelineEditorState extends State<_TimelineEditor> {
-  final ScrollController _scroll = ScrollController();
   double _viewportWidth = 0;
   double _pps = 0;
   double _scrollOffset = 0;
@@ -1392,116 +1411,178 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   double _dragValue = 0;
   bool _draggingStart = false;
   bool _draggingEnd = false;
-  bool _followScheduled = false;
+
+  int? _scrollbarPointer;
+  double _scrollbarLastX = 0;
 
   double get _duration => math.max(0.1, widget.media.durationSeconds);
   double get _minPps => _viewportWidth / _duration;
-  double get _maxPps => math.max(_minPps, 420.0);
+  double get _maxPps => math.max(_minPps, 1000.0);
 
-  @override
-  void initState() {
-    super.initState();
-    _scroll.addListener(_onScroll);
+  double _maxScrollFor(double pps, [double? viewport]) {
+    final vw = viewport ?? _viewportWidth;
+    if (vw <= 0) return 0;
+    final content = math.max(vw, _duration * pps);
+    return math.max(0.0, content - vw);
   }
 
-  @override
-  void dispose() {
-    _scroll.removeListener(_onScroll);
-    _scroll.dispose();
-    super.dispose();
-  }
+  double get _maxScrollOffset => _maxScrollFor(_pps);
 
-  void _onScroll() {
-    if (!_scroll.hasClients) return;
-    final offset = _scroll.offset;
-    if ((offset - _scrollOffset).abs() > 0.5) {
-      setState(() {
-        _scrollOffset = offset;
-      });
-    }
-  }
+  double _playheadScreenX(double playhead) => playhead * _pps - _scrollOffset;
 
   void _applyZoom(double nextPps) {
-    if (_viewportWidth <= 0) return;
-    final oldPps = _pps <= 0 ? _minPps : _pps;
-    _zoomAt(_viewportWidth / 2, nextPps / oldPps);
+    if (_viewportWidth <= 0 || _pps <= 0) return;
+    final playX = _playheadScreenX(widget.playhead);
+    final focalX = (playX >= 0 && playX <= _viewportWidth) ? playX : _viewportWidth / 2;
+    _zoomAt(focalX, nextPps / _pps);
   }
 
-  /// Zooms so the time under [focalX] (viewport-local pixels) stays put.
+  /// Zooms atomically: pps, scroll offset and every position derived from them
+  /// are committed in one setState, so the ruler, thumbnails, playhead and
+  /// trim boundaries never disagree for a frame. When the mouse is near the
+  /// playhead, the playhead is the anchor (magnetic), which makes deep zooming
+  /// around it predictable instead of magnifying a small cursor offset.
   void _zoomAt(double focalX, double factor) {
-    if (_viewportWidth <= 0 || _pps <= 0) return;
+    if (_viewportWidth <= 0 || _pps <= 0 || !factor.isFinite || factor <= 0) return;
     final oldPps = _pps;
-    final clamped = (oldPps * factor).clamp(_minPps, _maxPps).toDouble();
-    if ((clamped - oldPps).abs() < 0.0001) return;
+    final newPps = (oldPps * factor).clamp(_minPps, _maxPps).toDouble();
+    if ((newPps - oldPps).abs() < 0.0001) return;
     final x = focalX.clamp(0.0, _viewportWidth).toDouble();
-    final scrollOffset = _scroll.hasClients ? _scroll.offset : 0.0;
-    final anchorTime = ((scrollOffset + x) / oldPps).clamp(0.0, _duration).toDouble();
+    final playhead = widget.playhead.clamp(0.0, _duration).toDouble();
+    final playX = playhead * oldPps - _scrollOffset;
+    double anchorX;
+    double anchorTime;
+    const playheadMagnetPx = 72.0;
+    if (playX >= -1 && playX <= _viewportWidth + 1 && (x - playX).abs() <= playheadMagnetPx) {
+      anchorX = playX.clamp(0.0, _viewportWidth).toDouble();
+      anchorTime = playhead;
+    } else {
+      anchorX = x;
+      anchorTime = ((_scrollOffset + x) / oldPps).clamp(0.0, _duration).toDouble();
+    }
+    final maxOffset = _maxScrollFor(newPps);
+    final newOffset = (anchorTime * newPps - anchorX).clamp(0.0, maxOffset).toDouble();
     setState(() {
-      _pps = clamped;
-      _fitMode = (clamped - _minPps).abs() < 0.01;
+      _pps = newPps;
+      _scrollOffset = newOffset;
+      _fitMode = (newPps - _minPps).abs() < 0.01;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      final target = (anchorTime * clamped - x)
-          .clamp(0.0, _scroll.position.maxScrollExtent)
-          .toDouble();
-      _scroll.jumpTo(target);
+  }
+
+  void _panByPixels(double delta) {
+    final max = _maxScrollOffset;
+    if (max <= 0.5 || delta == 0) return;
+    final next = (_scrollOffset + delta).clamp(0.0, max).toDouble();
+    if ((next - _scrollOffset).abs() < 0.01) return;
+    setState(() {
+      _scrollOffset = next;
     });
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is PointerScrollEvent) {
-      // Shift+wheel / horizontal wheel / trackpad horizontal scroll are left
-      // to the single-child scroll view (it pans the timeline).
-      if (HardwareKeyboard.instance.isShiftPressed) return;
       final delta = event.scrollDelta;
-      if (delta.dy.abs() < 0.01 || delta.dx.abs() > delta.dy.abs()) return;
-      final factor = math.pow(1.0017, -delta.dy).clamp(0.5, 2.0).toDouble();
+      // Shift+wheel, horizontal wheel and trackpad horizontal scroll pan.
+      if (HardwareKeyboard.instance.isShiftPressed || delta.dx.abs() > delta.dy.abs()) {
+        if (delta.dx.abs() >= 0.01) {
+          _panByPixels(delta.dx);
+        } else if (delta.dy.abs() >= 0.01) {
+          _panByPixels(delta.dy);
+        }
+        return;
+      }
+      if (delta.dy.abs() < 0.01) return;
+      final factor = math.pow(1.0022, -delta.dy).clamp(0.5, 2.0).toDouble();
       _zoomAt(event.localPosition.dx, factor);
     } else if (event is PointerScaleEvent) {
       _zoomAt(event.localPosition.dx, event.scale.clamp(0.7, 1.4).toDouble());
     }
   }
 
-  /// Keeps the playhead around 28% from the left while a zoomed-in timeline
-  /// is playing, so it does not run off-screen.
-  void _scheduleFollowPlayhead() {
-    if (_followScheduled) return;
-    _followScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _followScheduled = false;
-      if (!mounted || !widget.playing || !_scroll.hasClients) return;
-      if (_draggingStart || _draggingEnd || _fitMode) return;
-      final position = _scroll.position;
-      if (position.maxScrollExtent <= 0.5) return;
-      final playX = widget.playhead * _pps;
-      final target = (playX - _viewportWidth * 0.28)
-          .clamp(0.0, position.maxScrollExtent)
-          .toDouble();
-      if ((target - position.pixels).abs() > 1.5) {
-        _scroll.jumpTo(target);
-      }
-    });
-  }
-
   void _fitToWidth() {
     if (_viewportWidth <= 0) return;
     setState(() {
       _pps = _minPps;
+      _scrollOffset = 0;
       _fitMode = true;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      _scroll.jumpTo(0);
     });
   }
 
   double _niceStep(double targetPx) {
-    const steps = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0];
+    const steps = [0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0];
     for (final step in steps) {
       if (step * _pps >= targetPx) return step;
     }
     return steps.last;
+  }
+
+  /// Thumbnail grid is a nested power-of-two sequence anchored at 0 s.
+  /// Coarser levels reuse every even tile of finer levels, and stable
+  /// time-based keys keep the already-loaded thumbnails alive while zooming.
+  double _thumbnailStep() {
+    var step = 0.05;
+    final limit = math.max(0.05, _duration);
+    while (step * _pps < 70.0 && step * 2 <= limit * 1.001) {
+      step *= 2;
+    }
+    return step;
+  }
+
+  double _roundTime(double value) => (value * 1000).round() / 1000.0;
+
+  void _scrollbarJumpTo(double x) {
+    final vw = _viewportWidth;
+    final max = _maxScrollOffset;
+    if (vw <= 0 || max <= 0.5) return;
+    final contentWidth = math.max(vw, _duration * _pps);
+    final thumb = _scrollbarThumbWidth(vw, contentWidth);
+    final travel = math.max(1.0, vw - thumb);
+    final fraction = ((x - thumb / 2) / travel).clamp(0.0, 1.0).toDouble();
+    final next = fraction * max;
+    if ((next - _scrollOffset).abs() < 0.01) return;
+    setState(() {
+      _scrollOffset = next;
+    });
+  }
+
+  void _scrollbarDragBy(double dx) {
+    final vw = _viewportWidth;
+    final max = _maxScrollOffset;
+    if (vw <= 0 || max <= 0.5 || dx == 0) return;
+    final contentWidth = math.max(vw, _duration * _pps);
+    final thumb = _scrollbarThumbWidth(vw, contentWidth);
+    final travel = math.max(1.0, vw - thumb);
+    final next = (_scrollOffset + dx * max / travel).clamp(0.0, max).toDouble();
+    if ((next - _scrollOffset).abs() < 0.01) return;
+    setState(() {
+      _scrollOffset = next;
+    });
+  }
+
+  void _onScrollbarPointerDown(PointerDownEvent event) {
+    final vw = _viewportWidth;
+    final max = _maxScrollOffset;
+    if (vw <= 0 || max <= 0.5) return;
+    final x = event.localPosition.dx;
+    final contentWidth = math.max(vw, _duration * _pps);
+    final thumb = _scrollbarThumbWidth(vw, contentWidth);
+    final left = _scrollbarThumbLeft(vw, contentWidth, _scrollOffset);
+    if (x < left || x > left + thumb) {
+      _scrollbarJumpTo(x);
+    }
+    _scrollbarPointer = event.pointer;
+    _scrollbarLastX = x;
+  }
+
+  void _onScrollbarPointerMove(PointerMoveEvent event) {
+    if (_scrollbarPointer != event.pointer) return;
+    final dx = event.localPosition.dx - _scrollbarLastX;
+    _scrollbarLastX = event.localPosition.dx;
+    _scrollbarDragBy(dx);
+  }
+
+  void _onScrollbarPointerEnd(PointerEvent event) {
+    if (_scrollbarPointer == event.pointer) _scrollbarPointer = null;
   }
 
   @override
@@ -1531,7 +1612,22 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 6),
+              IconAction(
+                icon: Icons.skip_previous_rounded,
+                tooltip: S.editGoSegmentStart,
+                size: 28,
+                iconSize: 17,
+                onPressed: widget.onGoSegmentStart,
+              ),
+              IconAction(
+                icon: Icons.skip_next_rounded,
+                tooltip: S.editGoSegmentEnd,
+                size: 28,
+                iconSize: 17,
+                onPressed: widget.onGoSegmentEnd,
+              ),
+              const SizedBox(width: 8),
               SecondaryButton(
                 label: S.editSegmentStart,
                 icon: Icons.first_page_rounded,
@@ -1649,26 +1745,37 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                 final height = math.max(60.0, constraints.maxHeight);
                 final contentWidth = math.max(vw, _duration * _pps);
                 final contentHeight = height;
+                final maxScroll = math.max(0.0, contentWidth - vw);
                 const rulerHeight = 26.0;
                 const thumbTop = 34.0;
                 final thumbHeight = math.max(36.0, contentHeight - thumbTop - 10);
-                final tileStep = _niceStep(92.0);
-                final tileWidth = math.max(28.0, tileStep * _pps);
-                final tileCount = math.max(1, (_duration / tileStep).ceil());
-                final visibleStart = math.max(0, (_scrollOffset / tileWidth).floor() - 1);
-                final visibleEnd =
-                    math.min(tileCount, ((_scrollOffset + _viewportWidth) / tileWidth).ceil() + 1);
                 final startX = trimStart * _pps;
                 final endX = trimEnd * _pps;
                 final playX = playhead * _pps;
+                // While playing a zoomed-in timeline, keep the playhead
+                // around 28% from the left directly in this build so it
+                // moves with the same frame as the ruler and thumbnails.
+                if (widget.playing && !_draggingStart && !_draggingEnd && !_fitMode && maxScroll > 0.5) {
+                  _scrollOffset = (playX - vw * 0.28).clamp(0.0, maxScroll).toDouble();
+                }
+                _scrollOffset = _scrollOffset.clamp(0.0, maxScroll).toDouble();
                 final rulerStep = _niceStep(70.0);
+                final rulerStart = math.max(0.0, _scrollOffset / _pps - rulerStep);
+                final rulerEnd = math.min(_duration, (_scrollOffset + vw) / _pps + rulerStep);
                 final handleWidth = 10.0;
                 final startHandleLeft = (startX - handleWidth / 2).clamp(0.0, math.max(0.0, contentWidth - handleWidth)).toDouble();
                 final endHandleLeft = (endX - handleWidth / 2).clamp(0.0, math.max(0.0, contentWidth - handleWidth)).toDouble();
+                final tileStep = _thumbnailStep();
+                final tileWidth = math.max(4.0, tileStep * _pps);
+                final tileCount = math.max(1, (_duration / tileStep).ceil());
+                final visibleStart = math.max(0, (_scrollOffset / tileWidth).floor() - 1);
+                final visibleEnd =
+                    math.min(tileCount, ((_scrollOffset + vw) / tileWidth).ceil() + 1);
                 final thumbnails = <Widget>[];
                 for (var i = visibleStart; i < visibleEnd; i++) {
-                  final time = i * tileStep;
-                  if (time > _duration) break;
+                  final rawTime = i * tileStep;
+                  if (rawTime > _duration + 0.0005) break;
+                  final time = _roundTime(math.min(rawTime, _duration));
                   thumbnails.add(Positioned(
                     left: i * tileWidth,
                     top: thumbTop,
@@ -1684,22 +1791,21 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                     ),
                   ));
                 }
-                if (widget.playing) _scheduleFollowPlayhead();
                 return Listener(
+                  behavior: HitTestBehavior.opaque,
                   onPointerSignal: _onPointerSignal,
-                  child: Scrollbar(
-                    controller: _scroll,
-                    thumbVisibility: true,
-                    thickness: 6,
-                    child: SingleChildScrollView(
-                      controller: _scroll,
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                      width: contentWidth,
-                      height: contentHeight,
-                      child: Stack(
-                        clipBehavior: Clip.hardEdge,
-                        children: [
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Positioned(
+                          left: -_scrollOffset,
+                          top: 0,
+                          width: contentWidth,
+                          height: contentHeight,
+                          child: Stack(
+                            clipBehavior: Clip.hardEdge,
+                            children: [
                           const Positioned.fill(child: ColoredBox(color: Color(0xFFF3F5F8))),
                           Positioned(
                             left: 0,
@@ -1711,6 +1817,8 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                                 duration: _duration,
                                 pps: _pps,
                                 step: rulerStep,
+                                startTime: rulerStart,
+                                endTime: rulerEnd,
                               ),
                             ),
                           ),
@@ -1821,11 +1929,36 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                               child: Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFFE5484D)),
                             ),
                           ),
-                        ],
-                      ),
+                            ],
+                          ),
+                        ),
+                        if (maxScroll > 0.5)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: 10,
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: Listener(
+                                behavior: HitTestBehavior.opaque,
+                                onPointerDown: _onScrollbarPointerDown,
+                                onPointerMove: _onScrollbarPointerMove,
+                                onPointerUp: _onScrollbarPointerEnd,
+                                onPointerCancel: _onScrollbarPointerEnd,
+                                child: CustomPaint(
+                                  painter: _TimelineScrollbarPainter(
+                                    viewportWidth: vw,
+                                    contentWidth: contentWidth,
+                                    scrollOffset: _scrollOffset,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                ),
                 );
               },
             ),
@@ -1909,12 +2042,69 @@ class _RoundIconButton extends StatelessWidget {
   }
 }
 
+double _scrollbarThumbWidth(double viewportWidth, double contentWidth) {
+  if (contentWidth <= viewportWidth + 0.5) return viewportWidth;
+  final raw = viewportWidth * viewportWidth / contentWidth;
+  return raw.clamp(28.0, viewportWidth).toDouble();
+}
+
+double _scrollbarThumbLeft(double viewportWidth, double contentWidth, double scrollOffset) {
+  final max = math.max(0.0, contentWidth - viewportWidth);
+  if (max <= 0.5) return 0;
+  final thumb = _scrollbarThumbWidth(viewportWidth, contentWidth);
+  final travel = math.max(1.0, viewportWidth - thumb);
+  return (scrollOffset / max).clamp(0.0, 1.0).toDouble() * travel;
+}
+
+class _TimelineScrollbarPainter extends CustomPainter {
+  const _TimelineScrollbarPainter({
+    required this.viewportWidth,
+    required this.contentWidth,
+    required this.scrollOffset,
+  });
+
+  final double viewportWidth;
+  final double contentWidth;
+  final double scrollOffset;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final thumbWidth = _scrollbarThumbWidth(w, contentWidth);
+    final left = _scrollbarThumbLeft(w, contentWidth, scrollOffset);
+    final trackRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, size.height - 5, w, 4),
+      const Radius.circular(2),
+    );
+    canvas.drawRRect(trackRect, Paint()..color = const Color(0x1F0F1420));
+    final thumbRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(left, size.height - 6, thumbWidth, 5),
+      const Radius.circular(2.5),
+    );
+    canvas.drawRRect(thumbRect, Paint()..color = const Color(0xFF9AA7B8));
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimelineScrollbarPainter oldDelegate) =>
+      oldDelegate.viewportWidth != viewportWidth ||
+      oldDelegate.contentWidth != contentWidth ||
+      oldDelegate.scrollOffset != scrollOffset;
+}
+
 class _RulerPainter extends CustomPainter {
-  const _RulerPainter({required this.duration, required this.pps, required this.step});
+  const _RulerPainter({
+    required this.duration,
+    required this.pps,
+    required this.step,
+    required this.startTime,
+    required this.endTime,
+  });
 
   final double duration;
   final double pps;
   final double step;
+  final double startTime;
+  final double endTime;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1930,24 +2120,30 @@ class _RulerPainter extends CustomPainter {
       ..color = const Color(0xFF9AA4B5)
       ..strokeWidth = 1;
     final labelStyle = const TextStyle(fontSize: 9.2, color: ClipColors.muted, fontWeight: FontWeight.w600);
-    var t = 0.0;
-    var guard = 0;
-    while (t <= duration + 0.0001 && guard < 5000) {
-      guard++;
+    final first = (startTime / step).floor();
+    final last = (endTime / step).ceil();
+    final guard = math.min(last, first + 2000);
+    for (var i = first; i <= guard; i++) {
+      final t = i * step;
+      if (t < -0.0001 || t > duration + 0.0001) continue;
       final x = t * pps;
       canvas.drawLine(Offset(x, size.height - 8), Offset(x, size.height), tickPaint);
+      final label = step < 1.0 ? formatEditTime(t) : formatEditClock(t);
       final tp = TextPainter(
-        text: TextSpan(text: formatEditClock(t), style: labelStyle),
+        text: TextSpan(text: label, style: labelStyle),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset(x + 3, 5));
-      t += step;
     }
   }
 
   @override
   bool shouldRepaint(covariant _RulerPainter oldDelegate) =>
-      oldDelegate.duration != duration || oldDelegate.pps != pps || oldDelegate.step != step;
+      oldDelegate.duration != duration ||
+      oldDelegate.pps != pps ||
+      oldDelegate.step != step ||
+      oldDelegate.startTime != startTime ||
+      oldDelegate.endTime != endTime;
 }
 
 class _TimelineThumb extends StatefulWidget {
@@ -1971,49 +2167,90 @@ class _TimelineThumb extends StatefulWidget {
 }
 
 class _TimelineThumbState extends State<_TimelineThumb> {
-  late Future<Uint8List?> _future;
+  Uint8List? _bytes;
+  Uint8List? _fallback;
+  Timer? _loadTimer;
+  int _requestId = 0;
 
   @override
   void initState() {
     super.initState();
-    _future = _load();
+    _bytes = widget.controller.peekFrame(widget.path, widget.time, maxWidth: 192);
+    if (_bytes == null) {
+      _fallback = widget.controller.peekNearestFrame(widget.path, widget.time, maxWidth: 192);
+    }
+    _scheduleLoad();
   }
 
-  Future<Uint8List?> _load() =>
-      widget.controller.frameAt(widget.path, widget.time, maxWidth: 192, priority: false);
+  @override
+  void didUpdateWidget(covariant _TimelineThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path || (oldWidget.time - widget.time).abs() > 0.0005) {
+      _bytes = widget.controller.peekFrame(widget.path, widget.time, maxWidth: 192);
+      _fallback = _bytes == null
+          ? widget.controller.peekNearestFrame(widget.path, widget.time, maxWidth: 192)
+          : null;
+      _scheduleLoad();
+    }
+  }
+
+  void _scheduleLoad() {
+    _loadTimer?.cancel();
+    _requestId++;
+    if (_bytes != null) return;
+    final requestId = _requestId;
+    // Debounce so a rapid wheel-zoom or pan does not queue FFmpeg work for
+    // tile times that are only on screen for a frame; tiles that already have
+    // a cached frame (the coarser grid subset) stay visible immediately.
+    _loadTimer = Timer(const Duration(milliseconds: 80), () {
+      _loadTimer = null;
+      if (!mounted || requestId != _requestId) return;
+      unawaited(_load(requestId));
+    });
+  }
+
+  Future<void> _load(int requestId) async {
+    final bytes = await widget.controller.frameAt(
+      widget.path,
+      widget.time,
+      maxWidth: 192,
+      priority: false,
+    );
+    if (!mounted || requestId != _requestId) return;
+    if (bytes != null) {
+      setState(() {
+        _bytes = bytes;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _loadTimer?.cancel();
+    _requestId++;
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final bytes = _bytes ?? _fallback;
     return DecoratedBox(
       decoration: const BoxDecoration(
         color: Color(0xFF1B2230),
         border: Border(right: BorderSide(color: Color(0x33000000))),
       ),
-      child: FutureBuilder<Uint8List?>(
-        future: _future,
-        builder: (context, snapshot) {
-          if (snapshot.hasData && snapshot.data != null) {
-            return Image.memory(
-              snapshot.data!,
+      child: bytes != null
+          ? Image.memory(
+              bytes,
               width: widget.width,
               height: widget.height,
               fit: BoxFit.cover,
               gaplessPlayback: true,
               filterQuality: FilterQuality.low,
-            );
-          }
-          final waiting = snapshot.connectionState == ConnectionState.waiting;
-          return Center(
-            child: waiting
-                ? const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFF7F8DA8)),
-                  )
-                : const Icon(Icons.movie_outlined, size: 17, color: Color(0xFF7F8DA8)),
-          );
-        },
-      ),
+            )
+          : const Center(
+              child: Icon(Icons.movie_outlined, size: 16, color: Color(0xFF3C485C)),
+            ),
     );
   }
 }

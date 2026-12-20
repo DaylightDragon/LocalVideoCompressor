@@ -362,6 +362,23 @@ class AppController extends ChangeNotifier {
   }
 
   /// Requests one JPEG frame from the source video (edit preview / timeline).
+  /// Synchronous lookup in the frame cache (no FFmpeg process, no queue).
+  /// Used by the timeline to show already-loaded thumbnails instantly.
+  Uint8List? peekFrame(
+    String path,
+    double seconds, {
+    int maxWidth = 192,
+  }) =>
+      _frameService?.peek(path: path, seconds: seconds, maxWidth: maxWidth);
+
+  /// Nearest cached timeline thumbnail (same path/width), if any.
+  Uint8List? peekNearestFrame(
+    String path,
+    double seconds, {
+    int maxWidth = 192,
+  }) =>
+      _frameService?.peekNearest(path: path, seconds: seconds, maxWidth: maxWidth);
+
   Future<Uint8List?> frameAt(
     String path,
     double seconds, {

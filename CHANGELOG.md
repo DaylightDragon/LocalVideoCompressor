@@ -5,6 +5,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.3.1] - 2026-12-20
+
+### Added
+- Small **⏮ / ⏭** icon buttons next to the time in the editor toolbar jump the
+  playhead to the start/end of the selected segment, styled separately from
+  "Start here" / "End here" so setting bounds and navigating the segment are
+  not confused.
+
+### Fixed
+- Timeline wheel zoom no longer jitters or desynchronizes the playhead and
+  segment handles from the ruler/thumbnails: zoom + scroll offset are now
+  committed atomically (two-phase post-frame scroll jump removed), the ruler
+  paints only the visible time range, and when the cursor is near the playhead
+  zoom anchors on the playhead (up to 1000 px/s / ~1 s window) so repeated
+  wheel steps can zoom deeply around it without drifting away.
+- Thumbnail filmstrip stays populated while zooming quickly: nested
+  power-of-two tile grid reuses coarser tiles at finer zoom levels, exact tiles
+  show immediately from a synchronous cache, new tile requests are debounced,
+  and a nearest cached thumbnail is shown as a temporary stand-in instead of
+  flashing dark placeholders.
+- "Show in folder" on the result screen now selects the output file in
+  Explorer even when the path contains spaces (it used to open Documents because
+  Dart quoted the whole `/select,<path>` argument).
+- Preview volume is awaited and applied before playback starts (both when
+  opening the file and on Play), so playback cannot briefly start at the
+  player's 100% default above the volume shown on the slider.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

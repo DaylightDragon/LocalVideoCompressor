@@ -29,9 +29,13 @@ class SystemActions {
       return;
     }
     if (Platform.isWindows) {
+      // Keep `/select,` and the path as two separate arguments. Passing them
+      // as one `/select,<path>` argument makes Dart quote the whole token when
+      // the path contains spaces, and Explorer then opens Documents instead
+      // of the target folder.
       await Process.start(
         'explorer.exe',
-        ['/select,${filePath.replaceAll('/', '\\')}'],
+        ['/select,', filePath.replaceAll('/', '\\')],
         mode: ProcessStartMode.detached,
       );
     } else if (Platform.isMacOS) {
