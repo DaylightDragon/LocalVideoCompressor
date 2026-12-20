@@ -528,7 +528,7 @@ void main() {
         extension: '.mkv',
       );
       expect(p.basename(second), 'clip_20mb_2.mkv');
-      final mp4 = await OutputNaming.build('C:\\in\\clip.mkv', dir.path, 20);
+      final mp4 = await OutputNaming.build(p.join('in', 'clip.mkv'), dir.path, 20);
       expect(p.basename(mp4), 'clip_20mb.mp4');
     } finally {
       if (await dir.exists()) await dir.delete(recursive: true);
