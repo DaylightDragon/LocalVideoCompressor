@@ -4,4 +4,8 @@
     <files-path name="files" path="." />
     <external-files-path name="external_files" path="." />
     <external-cache-path name="external_cache" path="." />
+    <!-- Source videos can live anywhere in shared storage (including SD
+         cards); FileProvider only exposes them via explicit URI grants. -->
+    <external-path name="external_storage" path="." />
+    <root-path name="root" path="." />
 </paths>

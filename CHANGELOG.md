@@ -5,6 +5,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.2] - 2026-12-21
+
+### Added
+- Subtle icon-only copy button (with tooltip) wherever the primary action is
+  still "Compress": desktop idle action row and mobile bottom panel / landscape
+  actions sidebar. It copies the original source file to the clipboard without
+  compression, is visually lower priority than Compress and Edit, and reports
+  success/failure inline. When the file already fits the limit, the primary
+  button remains "Copy file" as before.
+- Android FileProvider paths for shared storage / arbitrary readable roots so
+  copying originals from `Download`, other shared folders or SD cards to the
+  clipboard works (previously only app-private result files were covered).
+- New localized strings (`copySourceTooltip`, `sourceClipboardCopied`,
+  `sourceClipboardFailed`) with l10n test coverage.
+
+### Changed
+- Mobile top quick-settings row now stretches four equal-width buttons across
+  the full card width with centered content (Limit / Ceiling / Audio / File)
+  instead of an intrinsic-width wrap leaving empty space on the right; compact
+  dropdown density adjusted so labels fit. Landscape right sidebar uses a 2x2
+  equal-width grid; the mobile action row was tightened so "Compress to … MB"
+  and Edit remain fully readable next to the copy button.
+- `AppController.copySelectedFile()` added, with `copyingSource` state reset on
+  selection/phase changes.
+
 ## [1.9.1] - 2026-12-21
 
 ### Added

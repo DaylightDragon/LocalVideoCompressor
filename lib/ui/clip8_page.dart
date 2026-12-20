@@ -713,38 +713,76 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
     );
   }
 
-  Widget _buildMobileQuickSettingsCard() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-      decoration: cardDecoration(radius: 8, elevated: false),
-      child: Wrap(
-        spacing: 5,
-        runSpacing: 5,
-        crossAxisAlignment: WrapCrossAlignment.center,
+  Widget _buildMobileQuickSettingsCard({bool twoRows = false}) {
+    final limit = _LimitDropdown(
+      controller: c,
+      onRefocus: _refocus,
+      onDialogVisibility: _setCustomLimitDialogOpen,
+      compact: true,
+    );
+    final ceiling = _CeilingDropdown(
+      controller: c,
+      onRefocus: _refocus,
+      compact: true,
+    );
+    final audio = _AudioDropdown(
+      controller: c,
+      onRefocus: _refocus,
+      compact: true,
+    );
+    final fileButton = SecondaryButton(
+      label: _mobilePicking ? '…' : S.fileButton,
+      icon: Icons.video_file_outlined,
+      height: 36,
+      fontSize: 11.8,
+      iconSize: 15,
+      horizontalPadding: 6,
+      radius: 8,
+      tooltip: S.fileButtonTooltip,
+      onPressed: c.canEdit && !_mobilePicking
+          ? () => unawaited(_pickMobileVideo())
+          : null,
+    );
+    const gap = SizedBox(width: 5);
+    final Widget rows;
+    if (twoRows) {
+      rows = Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          _LimitDropdown(
-            controller: c,
-            onRefocus: _refocus,
-            onDialogVisibility: _setCustomLimitDialogOpen,
-            compact: true,
+          Row(
+            children: [
+              Expanded(child: limit),
+              gap,
+              Expanded(child: ceiling),
+            ],
           ),
-          _CeilingDropdown(controller: c, onRefocus: _refocus, compact: true),
-          _AudioDropdown(controller: c, onRefocus: _refocus, compact: true),
-          SecondaryButton(
-            label: _mobilePicking ? '…' : S.fileButton,
-            icon: Icons.video_file_outlined,
-            height: 36,
-            fontSize: 12.2,
-            iconSize: 15,
-            horizontalPadding: 10,
-            radius: 8,
-            tooltip: S.fileButtonTooltip,
-            onPressed: c.canEdit && !_mobilePicking
-                ? () => unawaited(_pickMobileVideo())
-                : null,
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              Expanded(child: audio),
+              gap,
+              Expanded(child: fileButton),
+            ],
           ),
         ],
-      ),
+      );
+    } else {
+      rows = Row(
+        children: [
+          Expanded(child: limit),
+          gap,
+          Expanded(child: ceiling),
+          gap,
+          Expanded(child: audio),
+          gap,
+          Expanded(child: fileButton),
+        ],
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: cardDecoration(radius: 8, elevated: false),
+      child: rows,
     );
   }
 
@@ -796,7 +834,7 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _buildMobileQuickSettingsCard(),
+                          _buildMobileQuickSettingsCard(twoRows: true),
                           const SizedBox(height: 8),
                           _buildMobileBottomPanel(stacked: true),
                         ],
@@ -1264,8 +1302,8 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
           ? Icons.content_copy_rounded
           : Icons.bolt_rounded,
       height: 44,
-      fontSize: 13.0,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      fontSize: 12.3,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       radius: 8,
       onPressed: canCompress ? () => unawaited(c.compressSelected()) : null,
     );
@@ -1273,9 +1311,9 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
       label: c.selectedHasEdit ? S.editButtonModified : S.editButton,
       icon: Icons.content_cut_rounded,
       height: 44,
-      fontSize: 12.2,
+      fontSize: 12.0,
       iconSize: 15,
-      horizontalPadding: 10,
+      horizontalPadding: 8,
       radius: 8,
       onPressed: canEditVideo ? _openEditor : null,
     );
@@ -1288,6 +1326,21 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
             onPressed: c.resetAllEdits,
           )
         : null;
+    final showCopySource = hasSelection && !c.selectedFitsLimit;
+    final canCopySource = c.canEdit &&
+        hasSelection &&
+        !c.selectedIsWriting &&
+        !c.isScanning &&
+        !c.copyingSource;
+    final copySourceButton = SubtleIconButton(
+      icon: Icons.content_copy_rounded,
+      tooltip: S.copySourceTooltip,
+      width: 38,
+      height: 44,
+      iconSize: 17,
+      radius: 8,
+      onPressed: canCopySource ? () => unawaited(c.copySelectedFile()) : null,
+    );
 
     return Container(
       decoration: cardDecoration(radius: 8, elevated: false),
@@ -1372,17 +1425,25 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
                   const SizedBox(width: 4),
                   resetEdits,
                 ],
+                if (showCopySource) ...[
+                  const SizedBox(width: 3),
+                  copySourceButton,
+                ],
               ],
             ),
           ] else
             Row(
               children: [
                 Expanded(child: compressButton),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(child: editButton),
                 if (resetEdits != null) ...[
                   const SizedBox(width: 4),
                   resetEdits,
+                ],
+                if (showCopySource) ...[
+                  const SizedBox(width: 3),
+                  copySourceButton,
                 ],
               ],
             ),
@@ -3108,7 +3169,7 @@ class _MenuDropdown<T> extends StatelessWidget {
           child: compact
               ? Container(
                   height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
                   decoration: BoxDecoration(
                     color: enabled ? Colors.white : ClipColors.field,
                     borderRadius: BorderRadius.circular(8),
@@ -3116,20 +3177,25 @@ class _MenuDropdown<T> extends StatelessWidget {
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(icon, size: 15, color: enabled ? ClipColors.muted : ClipColors.faint),
-                      const SizedBox(width: 5),
-                      Text(
-                        value,
-                        style: TextStyle(
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w700,
-                          color: enabled ? ClipColors.text : ClipColors.faint,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      Icon(icon, size: 14, color: enabled ? ClipColors.muted : ClipColors.faint),
+                      const SizedBox(width: 3),
+                      Flexible(
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.6,
+                            fontWeight: FontWeight.w700,
+                            color: enabled ? ClipColors.text : ClipColors.faint,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                       const SizedBox(width: 1),
-                      Icon(Icons.expand_more_rounded, size: 17, color: enabled ? ClipColors.textSecondary : ClipColors.faint),
+                      Icon(Icons.expand_more_rounded, size: 15, color: enabled ? ClipColors.textSecondary : ClipColors.faint),
                     ],
                   ),
                 )
@@ -3650,6 +3716,12 @@ class _ActionPanel extends StatelessWidget {
 
     final label = fits ? S.copyToDiscordLabel : S.compressToLabel(targetLabel);
     final icon = fits ? Icons.content_copy_rounded : Icons.bolt_rounded;
+    final showCopySource = hasSelection && !fits;
+    final canCopySource = c.canEdit &&
+        hasSelection &&
+        !c.isScanning &&
+        !c.selectedIsWriting &&
+        !c.copyingSource;
 
     final String hint;
     if (!hasSelection) {
@@ -3700,6 +3772,21 @@ class _ActionPanel extends StatelessWidget {
               tooltip: S.editButtonTooltip,
               onPressed: canEditVideo ? onEdit : null,
             ),
+            if (showCopySource) ...[
+              const SizedBox(width: 6),
+              SubtleIconButton(
+                icon: Icons.content_copy_rounded,
+                tooltip: S.copySourceTooltip,
+                size: 40,
+                iconSize: 17,
+                onPressed: canCopySource
+                    ? () {
+                        unawaited(c.copySelectedFile());
+                        onRefocus();
+                      }
+                    : null,
+              ),
+            ],
             const SizedBox(width: 14),
             Expanded(
               child: Column(

@@ -172,6 +172,7 @@ class AppController extends ChangeNotifier {
 
   // ---- Result / Discord state --------------------------------------------
   bool copyingResult = false;
+  bool copyingSource = false;
   bool clipboardHasResult = false;
   String? clipboardError;
   bool openingDiscord = false;
@@ -1355,6 +1356,7 @@ class AppController extends ChangeNotifier {
     clipboardHasResult = false;
     clipboardError = null;
     copyingResult = false;
+    copyingSource = false;
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
@@ -1871,6 +1873,7 @@ class AppController extends ChangeNotifier {
     clipboardHasResult = false;
     clipboardError = null;
     copyingResult = false;
+    copyingSource = false;
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
@@ -1995,6 +1998,7 @@ class AppController extends ChangeNotifier {
     waitStatus = null;
     cancelling = false;
     copyingResult = false;
+    copyingSource = false;
     clipboardHasResult = false;
     clipboardError = null;
     openingDiscord = false;
@@ -2042,6 +2046,36 @@ class AppController extends ChangeNotifier {
     copyingResult = false;
     clipboardHasResult = copied;
     clipboardError = copied ? null : S.clipboardWriteFailed;
+    notifyListeners();
+  }
+
+  /// Copies the currently selected source file (not the compressed result) to
+  /// the clipboard. Useful when the user wants the original file in Discord
+  /// while keeping compression available as the primary action.
+  Future<void> copySelectedFile() async {
+    if (phase != AppPhase.idle || copyingSource) return;
+    final path = selectedPath;
+    if (path == null ||
+        selectedFile == null ||
+        !canEdit ||
+        isScanning ||
+        selectedIsWriting) {
+      return;
+    }
+    copyingSource = true;
+    actionError = null;
+    idleInfoMessage = null;
+    notifyListeners();
+    final copied = await _clipboardService!.copyFile(path, debugLabel: 'source');
+    copyingSource = false;
+    if (copied) {
+      idleInfoMessage = S.sourceClipboardCopied;
+      actionError = null;
+    } else {
+      actionError = S.sourceClipboardFailed;
+      idleInfoMessage = null;
+    }
+    log.info('source clipboard copy: ${copied ? 'ok' : 'failed'}');
     notifyListeners();
   }
 
@@ -2271,6 +2305,7 @@ class AppController extends ChangeNotifier {
     clipboardHasResult = false;
     clipboardError = null;
     copyingResult = false;
+    copyingSource = false;
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
@@ -2295,6 +2330,7 @@ class AppController extends ChangeNotifier {
       clipboardHasResult = false;
       clipboardError = null;
       copyingResult = false;
+      copyingSource = false;
       openingDiscord = false;
       discordOpenFailed = false;
       revealError = null;

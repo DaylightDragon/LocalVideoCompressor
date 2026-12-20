@@ -96,7 +96,9 @@ This Linux bundle is built with `tools/build_linux.sh` on a Linux host.
    `Ctrl+O` to pick one anywhere).
 2. Click a video, then press `Enter` or the blue **Compress** button. Use the
    top bar to set the size limit, output resolution ceiling, sound mode or
-   choose another file.
+   choose another file. If compression is needed, a small icon-only button
+   next to **Edit** copies the original file to the clipboard without
+   compressing it (also on Android).
 3. On the result screen the finished file is **already on the clipboard as a
    file** — open Discord and press `Ctrl+V`. The blue **Copy file** button
    (also `Enter`) copies it again without opening anything.

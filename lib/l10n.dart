@@ -867,6 +867,18 @@ class AppStrings {
   String get copyingButton => _t('Копирую…', 'Copying…');
   String get copyAndOpenDiscord => _t('Скопировать и открыть Discord', 'Copy and open Discord');
   String get copyFile => _t('Скопировать файл', 'Copy file');
+  String get copySourceTooltip => _t(
+        'Скопировать исходный файл в буфер обмена (без сжатия)',
+        'Copy the original file to the clipboard (without compression)',
+      );
+  String get sourceClipboardCopied => _t(
+        'Исходный файл скопирован в буфер обмена. Вставьте его в Discord или другое приложение.',
+        'Original file copied to the clipboard. Paste it into Discord or another app.',
+      );
+  String get sourceClipboardFailed => _t(
+        'Не удалось скопировать файл в буфер обмена.',
+        'Could not copy the file to the clipboard.',
+      );
   String get copyFileTooltip => _t(
         'Положить готовый файл в буфер обмена (потом Ctrl+V в Discord)',
         'Put the finished file on the clipboard (then Ctrl+V in Discord)',

@@ -278,6 +278,71 @@ class IconAction extends StatelessWidget {
   }
 }
 
+/// Low-emphasis outlined icon button (used for optional actions such as
+/// copying the original file without making them compete with primary ones).
+class SubtleIconButton extends StatelessWidget {
+  const SubtleIconButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+    this.size = 34,
+    this.width,
+    this.height,
+    this.iconSize = 16,
+    this.radius = 3,
+  });
+
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final double size;
+  final double? width;
+  final double? height;
+  final double iconSize;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    final button = Semantics(
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: BorderSide(
+            color: enabled ? ClipColors.border : ClipColors.divider,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          hoverColor: const Color(0xFFF0F3F8),
+          splashColor: ClipColors.accent.withValues(alpha: 0.10),
+          child: SizedBox(
+            width: width ?? size,
+            height: height ?? size,
+            child: Icon(
+              icon,
+              size: iconSize,
+              color: enabled ? ClipColors.textSecondary : ClipColors.faint,
+            ),
+          ),
+        ),
+      ),
+    );
+    if (tooltip == null || tooltip!.isEmpty) return button;
+    return Tooltip(
+      message: tooltip!,
+      waitDuration: const Duration(milliseconds: 450),
+      child: button,
+    );
+  }
+}
+
 /// Square-cornered status badge.
 class StatusPill extends StatelessWidget {
   const StatusPill({
