@@ -964,8 +964,12 @@ class _YouTubePanelState extends State<YouTubePanel> {
     } else if (c.youtubeDownloading) {
       final fraction = (c.youtubeDownloadFraction ?? 0).clamp(0.0, 1.0).toDouble();
       final percent = '${(fraction * 100).round()}%';
-      final doneText = c.youtubeDownloadTotalBytes > 0
-          ? '${formatBytes(c.youtubeDownloadedBytes)} / ${formatBytes(c.youtubeDownloadTotalBytes)}'
+      final percentText = c.youtubeDownloadEstimated ? '≈ $percent' : percent;
+      final totalText = c.youtubeDownloadTotalBytes > 0
+          ? '${c.youtubeDownloadEstimated ? '≈ ' : ''}${formatBytes(c.youtubeDownloadTotalBytes)}'
+          : '';
+      final doneText = totalText.isNotEmpty
+          ? '${formatBytes(c.youtubeDownloadedBytes)} / $totalText'
           : formatBytes(c.youtubeDownloadedBytes);
       final speedParts = <String>[];
       if (c.youtubeDownloadSpeed.isNotEmpty) speedParts.add(c.youtubeDownloadSpeed);
@@ -983,7 +987,7 @@ class _YouTubePanelState extends State<YouTubePanel> {
                 ),
               ),
               Text(
-                percent,
+                percentText,
                 style: const TextStyle(
                   fontSize: 12.0,
                   fontWeight: FontWeight.w800,
@@ -1004,7 +1008,7 @@ class _YouTubePanelState extends State<YouTubePanel> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      S.youtubeDownloadStats(doneText, percent),
+                      S.youtubeDownloadStats(doneText, percentText),
                       style: const TextStyle(
                         fontSize: 10.6,
                         fontWeight: FontWeight.w600,

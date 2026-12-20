@@ -1378,6 +1378,14 @@ List<String> _commonArgs(AppConfig config) {
     '--extractor-retries',
     '2',
   ];
+  // yt-dlp 2026.x needs a JavaScript runtime to solve YouTube challenges;
+  // without one some videos expose only image/broken formats ("Requested
+  // format is not available" / 403 / DRM fallback errors). Enable every
+  // supported runtime found in PATH (Deno is already enabled by default).
+  for (final runtime in const ['node', 'bun']) {
+    if (FfmpegLocator.findExecutable(runtime) == null) continue;
+    args.addAll(['--js-runtimes', runtime]);
+  }
   final cookies = config.youtubeCookiesFile.trim();
   if (cookies.isNotEmpty) {
     try {
@@ -1431,6 +1439,7 @@ class YouTubeDownloadProgress {
     required this.speedText,
     required this.etaText,
     required this.stage,
+    this.estimatedTotal = false,
   });
 
   final double fraction;
@@ -1441,6 +1450,10 @@ class YouTubeDownloadProgress {
 
   /// `downloading` or `merging`.
   final String stage;
+
+  /// True when [totalBytes] (and therefore percent/ETA) is only an estimate,
+  /// e.g. ranged downloads where no real total size is known.
+  final bool estimatedTotal;
 }
 
 class YouTubeDownloadTask {
@@ -1983,6 +1996,7 @@ class YtDlpService {
         estimatedBytes: info.effectiveEstimatedBytes,
         onProgress: onProgress,
         watchDir: info.hasRange ? workDir : null,
+        multiPiece: info.sourceSelector.contains('+'),
       );
       if (task.cancelled) {
         throw Clip8Exception(S.youtubeDownloadCancelled);
@@ -2072,6 +2086,7 @@ class YtDlpService {
     required int? estimatedBytes,
     required void Function(YouTubeDownloadProgress) onProgress,
     Directory? watchDir,
+    bool multiPiece = false,
   }) async {
     Process process;
     try {
@@ -2101,18 +2116,27 @@ class YtDlpService {
     }).asFuture<void>();
 
     var baseBytes = 0.0;
+    var baseExact = true;
     String? activePiece;
     double activePieceTotal = 0;
+    bool activePieceExact = false;
     double lastPieceDownloaded = 0;
     final totalEstimate = (estimatedBytes != null && estimatedBytes > 0)
         ? estimatedBytes.toDouble()
         : 0.0;
     var announcedMerging = false;
+    var lastSpeedText = '';
+    var lastEtaText = '';
+    double? lastProgressDone;
+    DateTime? lastProgressTime;
+    double observedSpeed = 0;
     final rangeTotalEstimate = (estimatedBytes != null && estimatedBytes > 0)
         ? estimatedBytes.toDouble()
         : 0.0;
     var watchLastBytes = 0;
-    DateTime? watchLastTime;
+    var watchSpeed = 0.0;
+    final watchStartedAt = DateTime.now();
+    var watchLastTime = watchStartedAt;
     final watchTimer = watchDir == null
         ? null
         : Timer.periodic(const Duration(milliseconds: 350), (_) {
@@ -2135,40 +2159,45 @@ class YtDlpService {
               }
             } catch (_) {}
             final now = DateTime.now();
-            double? speed;
-            if (watchLastTime != null && bytes >= watchLastBytes) {
-              final seconds = now.difference(watchLastTime!).inMilliseconds / 1000.0;
-              if (seconds >= 0.15) {
-                speed = (bytes - watchLastBytes) / seconds;
+            final seconds = now.difference(watchLastTime).inMilliseconds / 1000.0;
+            if (seconds >= 0.15) {
+              final delta = bytes - watchLastBytes;
+              if (delta > 0) {
+                final instant = delta / seconds;
+                watchSpeed = watchSpeed <= 0 ? instant : watchSpeed * 0.55 + instant * 0.45;
               }
+              watchLastBytes = bytes;
+              watchLastTime = now;
             }
-            watchLastBytes = bytes;
-            watchLastTime = now;
-            final total = rangeTotalEstimate > 0
-                ? rangeTotalEstimate
-                : bytes.toDouble();
-            final effectiveTotal = total < bytes ? bytes.toDouble() : total;
-            final fraction = effectiveTotal <= 0
+            // Total for ranged FFmpegFD downloads is only an estimate from
+            // the source bitrate; never grow it with downloaded bytes.
+            final total = rangeTotalEstimate > 0 ? rangeTotalEstimate : 0.0;
+            final fraction = total <= 0
                 ? 0.0
-                : (bytes / effectiveTotal).clamp(0.0, 1.0).toDouble();
-            var speedText = '';
+                : (bytes / total).clamp(0.0, 0.99).toDouble();
+            final speedText = watchSpeed > 0 ? '${formatBytes(watchSpeed.round())}/s' : '';
             var etaText = '';
-            if (speed != null && speed > 0) {
-              speedText = '${formatBytes(speed.round())}/s';
-              final remaining = effectiveTotal - bytes;
-              if (remaining > 0) {
-                etaText = formatDuration(remaining / speed);
-              }
+            if (watchSpeed > 0 && total > bytes) {
+              etaText = formatDuration((total - bytes) / watchSpeed);
             }
             onProgress(YouTubeDownloadProgress(
-              fraction: fraction >= 0.999 && effectiveTotal > 0 ? 0.99 : fraction,
+              fraction: fraction,
               downloadedBytes: bytes,
-              totalBytes: effectiveTotal.round(),
+              totalBytes: total > 0 ? total.round() : bytes,
               speedText: speedText,
               etaText: etaText,
               stage: 'downloading',
+              estimatedTotal: true,
             ));
           });
+
+    String validYtDlpText(String value) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return '';
+      final upper = trimmed.toUpperCase();
+      if (upper == 'NA' || upper == 'N/A' || upper.startsWith('UNKNOWN')) return '';
+      return trimmed;
+    }
 
     lineController.stream.listen((line) {
       final progressIndex = line.indexOf('VC_PROGRESS|');
@@ -2178,34 +2207,80 @@ class YtDlpService {
           final downloaded = double.tryParse(parts[1].trim()) ?? 0;
           final total = double.tryParse(parts[2].trim()) ?? 0;
           final totalEst = double.tryParse(parts[3].trim()) ?? 0;
-          final speedText = parts[5].trim();
-          final etaText = parts[6].trim();
+          final ytSpeed = validYtDlpText(parts[5]);
+          final ytEta = validYtDlpText(parts[6]);
           final pieceId = parts[7].trim();
           final pieceKey = pieceId.isEmpty ? 'default' : pieceId;
           if (activePiece != null && activePiece != pieceKey) {
             baseBytes += activePieceTotal > 0 ? activePieceTotal : lastPieceDownloaded;
+            baseExact = baseExact && activePieceExact;
             activePieceTotal = 0;
+            activePieceExact = false;
           }
           activePiece = pieceKey;
           final pieceTotal = total > 0 ? total : totalEst;
-          if (pieceTotal > 0) activePieceTotal = pieceTotal;
+          if (pieceTotal > 0) {
+            activePieceTotal = pieceTotal;
+            activePieceExact = total > 0;
+          }
           lastPieceDownloaded = downloaded;
-          final overallTotal = totalEstimate > 0
-              ? totalEstimate
-              : baseBytes + (pieceTotal > 0 ? pieceTotal : downloaded);
           final doneBytes = baseBytes + downloaded;
-          final fraction = overallTotal <= 0
+          double overallTotal;
+          bool estimatedTotal;
+          if (multiPiece) {
+            if (baseBytes > 0 && pieceTotal > 0) {
+              overallTotal = baseBytes + pieceTotal;
+              estimatedTotal = !(baseExact && activePieceExact);
+            } else if (totalEstimate > 0) {
+              overallTotal = totalEstimate;
+              estimatedTotal = true;
+            } else {
+              overallTotal = pieceTotal > 0 ? pieceTotal : doneBytes;
+              estimatedTotal = true;
+            }
+          } else if (pieceTotal > 0) {
+            overallTotal = pieceTotal;
+            estimatedTotal = !(total > 0);
+          } else {
+            overallTotal = totalEstimate > 0 ? totalEstimate : doneBytes;
+            estimatedTotal = true;
+          }
+          if (overallTotal <= 0) overallTotal = doneBytes;
+          var fraction = overallTotal <= 0
               ? 0.0
               : (doneBytes / overallTotal).clamp(0.0, 1.0).toDouble();
-          final merging = overallTotal > 0 && doneBytes >= overallTotal * 0.999;
+          final merging = !estimatedTotal && doneBytes >= overallTotal * 0.999 && overallTotal > 0;
           if (merging && !announcedMerging) announcedMerging = true;
+
+          final now = DateTime.now();
+          if (ytSpeed.isNotEmpty) {
+            lastSpeedText = ytSpeed;
+          } else if (lastProgressTime != null && lastProgressDone != null) {
+            final dt = now.difference(lastProgressTime!).inMilliseconds / 1000.0;
+            final delta = doneBytes - lastProgressDone!;
+            if (dt >= 0.15 && delta > 0) {
+              final instant = delta / dt;
+              observedSpeed = observedSpeed <= 0 ? instant : observedSpeed * 0.55 + instant * 0.45;
+              lastSpeedText = '${formatBytes(observedSpeed.round())}/s';
+            }
+          }
+          lastProgressTime = now;
+          lastProgressDone = doneBytes;
+          if (ytEta.isNotEmpty) {
+            lastEtaText = ytEta;
+          } else if (observedSpeed > 0 && overallTotal > doneBytes) {
+            lastEtaText = formatDuration((overallTotal - doneBytes) / observedSpeed);
+          }
+          if (estimatedTotal && fraction >= 0.99) fraction = 0.99;
+          if (merging) fraction = 1.0;
           onProgress(YouTubeDownloadProgress(
-            fraction: merging ? 1.0 : fraction,
+            fraction: fraction,
             downloadedBytes: doneBytes.round(),
             totalBytes: overallTotal.round(),
-            speedText: speedText,
-            etaText: etaText,
+            speedText: lastSpeedText,
+            etaText: lastEtaText,
             stage: merging ? 'merging' : 'downloading',
+            estimatedTotal: estimatedTotal,
           ));
         }
         return;

@@ -111,6 +111,7 @@ class AppController extends ChangeNotifier {
   double? youtubeDownloadFraction;
   int youtubeDownloadedBytes = 0;
   int youtubeDownloadTotalBytes = 0;
+  bool youtubeDownloadEstimated = false;
   String youtubeDownloadSpeed = '';
   String youtubeDownloadEta = '';
   bool youtubeDownloadMerging = false;
@@ -798,6 +799,7 @@ class AppController extends ChangeNotifier {
     youtubeDownloadFraction = 0;
     youtubeDownloadedBytes = 0;
     youtubeDownloadTotalBytes = info.effectiveEstimatedBytes ?? 0;
+    youtubeDownloadEstimated = true;
     youtubeDownloadSpeed = '';
     youtubeDownloadEta = '';
     final task = YouTubeDownloadTask();
@@ -814,6 +816,7 @@ class AppController extends ChangeNotifier {
           youtubeDownloadFraction = progress.fraction;
           youtubeDownloadedBytes = progress.downloadedBytes;
           youtubeDownloadTotalBytes = progress.totalBytes;
+          youtubeDownloadEstimated = progress.estimatedTotal;
           youtubeDownloadSpeed = progress.speedText;
           youtubeDownloadEta = progress.etaText;
           youtubeDownloadMerging = progress.stage == 'merging';

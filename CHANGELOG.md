@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.2] - 2026-12-20
+
+### Fixed
+- **Download progress accuracy:** ranged downloads no longer grow the total
+  size with downloaded bytes or clamp at 99% with `X / X`; the estimated total
+  now stays fixed, the percentage is marked `≈` (as is the estimated total)
+  and reaches at most `≈99%` until completion. Full downloads now use the
+  actual/estimated per-stream totals reported by yt-dlp (second stream extends
+  the total to the real sum) instead of always showing the initial whole-file
+  estimate, and cap at 99% while the total is only an estimate.
+- **Speed/ETA flicker:** speed is computed from byte deltas (first poll uses
+  elapsed time) and the last valid speed/ETA is kept when yt-dlp reports
+  `NA`/empty, so the line no longer appears and disappears.
+- **YouTube JS runtime:** if Node.js or Bun is found in PATH, yt-dlp is now
+  invoked with `--js-runtimes node` / `bun` (Deno stays default). This fixes
+  videos where yt-dlp without a JS runtime warned "Only images are
+  available" / failed with "Requested format is not available", HTTP 403 or
+  fell back to a DRM-protected client (e.g. `KLvyupt2WfE`).
+
 ## [1.8.1] - 2026-12-20
 
 ### Fixed

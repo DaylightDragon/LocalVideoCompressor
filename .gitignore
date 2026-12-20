@@ -49,3 +49,6 @@ app.*.map.json
 /build_windows.log
 /build_full.log
 /tools/bin/
+**/.gradle/
+packages/*/android/build/
+packages/*/android/.gradle/
