@@ -72,6 +72,38 @@ class AppStrings {
   String get cancelAndExit => _t('Отменить и выйти', 'Cancel and exit');
   String get cancelled => _t('Отменено', 'Cancelled');
 
+  String get ffmpegMissingTitle => _t('FFmpeg не найден', 'FFmpeg not found');
+  String get ffmpegMissingShort =>
+      _t('превью и сжатие недоступны', 'previews and compression are unavailable');
+  String get ffmpegHowToButton => _t('Как настроить', 'How to set up');
+  String get ffmpegRecheckButton => _t('Проверить снова', 'Check again');
+  String get ffmpegStillMissing => _t(
+        'FFmpeg всё ещё не найден — проверьте PATH или config.json.',
+        'FFmpeg is still not found — check PATH or config.json.',
+      );
+  String get ffmpegHelpTitle => _t('Как подключить FFmpeg', 'How to connect FFmpeg');
+  String get ffmpegHelpIntro => _t(
+        'Без FFmpeg и ffprobe VideoCompressor не может читать видео, строить превью и сжимать.',
+        'Without FFmpeg and ffprobe, VideoCompressor cannot read videos, build previews or compress.',
+      );
+  String get ffmpegHelpStep1 => _t(
+        '1. Скачайте сборку FFmpeg — понадобятся два файла: ffmpeg и ffprobe (в Windows это ffmpeg.exe и ffprobe.exe).',
+        '1. Download an FFmpeg build — you need two files: ffmpeg and ffprobe (ffmpeg.exe and ffprobe.exe on Windows).',
+      );
+  String get ffmpegHelpStep2 => _t(
+        '2. Добавьте папку с этими файлами в PATH или пропишите полные пути в config.json → ffmpegPath и ffprobePath.',
+        '2. Add the folder with these files to PATH, or set the full paths in config.json → ffmpegPath and ffprobePath.',
+      );
+  String get ffmpegHelpStep3 => _t(
+        '3. Нажмите «Проверить снова» — если всё верно, видео и превью сразу заработают, перезапуск не нужен.',
+        '3. Click "Check again" — if everything is correct, videos and previews start working right away, no restart needed.',
+      );
+  String ffmpegHelpConfigPath(String path) =>
+      _t('Файл настроек: $path', 'Config file: $path');
+  String get ffmpegErrorDetailLabel => _t('ЧТО НЕ НАЙДЕНО', 'WHAT IS MISSING');
+  String get ffmpegDownloadButton => _t('Скачать FFmpeg', 'Download FFmpeg');
+  String get ffmpegShowConfigButton => _t('Показать config.json', 'Show config.json');
+
   String get closeTooltip => _t('Закрыть', 'Close');
   String get cancel => _t('Отмена', 'Cancel');
   String get apply => _t('Применить', 'Apply');

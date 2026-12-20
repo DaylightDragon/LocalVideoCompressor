@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.0.3] - 2026-12-20
+
+### Added
+- Startup FFmpeg availability check: when FFmpeg or ffprobe is not found, a
+  slim ribbon under the header says "FFmpeg not found — previews and
+  compression are unavailable" with "How to set up" and "Check again" buttons.
+- "How to set up" dialog with short steps, current `config.json` path, the
+  exact missing-tool error, and buttons "Download FFmpeg", "Show config.json"
+  and "Check again". Re-checking reloads `ffmpegPath`/`ffprobePath` from disk
+  and restores previews and compression without restarting the app.
+
+### Changed
+- Fresh-install defaults: **20 MB** limit, **720p** resolution ceiling and
+  **"Same as source"** audio quality (capped at 320 kbps). Existing values in
+  `config.json` are preserved; configs without `audioMode` default to `source`.
+
 ## [1.0.2] - 2026-12-20
 
 ### Added

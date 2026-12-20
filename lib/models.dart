@@ -28,6 +28,11 @@ const String kDefaultHotkey = 'Alt+Numpad7';
 const String kDefaultPreset = 'medium';
 /// Discord's upload cap for a regular (unboosted) server is 20 MB.
 const double kDefaultTargetMB = 20;
+/// Fresh installs cap the output height at 720p.
+const int kDefaultMaxHeight = 720;
+/// Fresh installs keep audio at the source bitrate (capped at 320 kbps).
+const AudioQualityMode kDefaultAudioMode = AudioQualityMode.source;
+const List<double> kTargetPresetsMB = [8, 10, 12, 20, 25, 50, 100];
 const List<String> kX264Presets = [
   'ultrafast',
   'superfast',
@@ -39,7 +44,6 @@ const List<String> kX264Presets = [
   'slower',
   'veryslow',
 ];
-const List<double> kTargetPresetsMB = [8, 10, 12, 20, 25, 50, 100];
 
 /// Resolution ceilings offered in the UI / accepted by config.json.
 const List<int> kMaxHeightPresets = [2160, 1440, 1080, 720, 480, 360];
@@ -77,12 +81,12 @@ class AppConfig {
     this.targetMB = kDefaultTargetMB,
     this.hotkey = kDefaultHotkey,
     this.preset = kDefaultPreset,
-    this.audioKbps = 96,
-    this.audioMode = AudioQualityMode.auto,
+    this.audioKbps = kDefaultAudioKbps,
+    this.audioMode = kDefaultAudioMode,
     this.ffmpegPath = 'ffmpeg',
     this.ffprobePath = 'ffprobe',
     this.maxListedFiles = 40,
-    this.maxHeight = 1080,
+    this.maxHeight = kDefaultMaxHeight,
   }) : favoriteFolders = favoriteFolders ?? [];
 
   /// Folder where compressed copies are written. Originals are never touched.
@@ -182,12 +186,12 @@ class AppConfig {
       targetMB: asDouble(json['targetMB'], kDefaultTargetMB),
       hotkey: asString(json['hotkey'], kDefaultHotkey),
       preset: asString(json['preset'], kDefaultPreset),
-      audioKbps: asInt(json['audioKbps'], 96),
+      audioKbps: asInt(json['audioKbps'], kDefaultAudioKbps),
       audioMode: _parseAudioMode(json['audioMode']),
       ffmpegPath: asString(json['ffmpegPath'], 'ffmpeg'),
       ffprobePath: asString(json['ffprobePath'], 'ffprobe'),
       maxListedFiles: asInt(json['maxListedFiles'], 40),
-      maxHeight: asInt(json['maxHeight'], 1080),
+      maxHeight: asInt(json['maxHeight'], kDefaultMaxHeight),
     )..normalize();
   }
 
@@ -236,7 +240,7 @@ AudioQualityMode _parseAudioMode(dynamic value) {
   for (final mode in AudioQualityMode.values) {
     if (mode.name == raw) return mode;
   }
-  return AudioQualityMode.auto;
+  return kDefaultAudioMode;
 }
 
 class VideoFile {

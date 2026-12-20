@@ -31,6 +31,7 @@ Ready build: `dist\windows\VideoCompressor\VideoCompressor.exe` (a portable fold
 Requirements:
 - Windows 10/11 x64.
 - **FFmpeg and ffprobe on `PATH`** (or their paths in `config.json` → `ffmpegPath` / `ffprobePath`). Check: `ffmpeg -version`.
+  If FFmpeg or ffprobe is not found at startup, a slim ribbon appears under the header: "FFmpeg not found — previews and compression are unavailable" with "How to set up" and "Check again" buttons. "How to set up" opens a dialog with steps (download an FFmpeg build, add it to `PATH` or set the paths in `config.json`) and buttons "Download FFmpeg", "Show config.json", "Check again"; after fixing it the config is reloaded on the fly and previews/compression work without a restart.
 
 First launch:
 - VideoCompressor appears as a window and stays in the system tray.
@@ -78,11 +79,11 @@ Example `config.json` (clean install):
   "favoriteFolders": [],
   "lastOpenedFolder": "",
   "targetMB": 20.0,
-  "maxHeight": 1080,
+  "maxHeight": 720,
   "hotkey": "Alt+Numpad7",
   "preset": "medium",
   "audioKbps": 96,
-  "audioMode": "auto",
+  "audioMode": "source",
   "ffmpegPath": "ffmpeg",
   "ffprobePath": "ffprobe",
   "maxListedFiles": 40
@@ -92,10 +93,11 @@ Example `config.json` (clean install):
 - `favoriteFolders` — list of favorite folders in the sidebar (empty by default). In the UI: `+` adds any folder via the system dialog, `×` next to a folder removes it from favorites. Order is preserved, duplicates are dropped. The folders themselves are never deleted from disk.
 - `lastOpenedFolder` — last folder successfully opened in the browser; updated on every navigation and survives restarts. An empty string on a clean install enables the fallback chain above.
 - `targetMB` — limit in decimal megabytes, **20** by default (the limit on a regular Discord server without boosts). In the UI: `8 / 10 / 12 / 20 / 25 / 50 / 100 MB` and **"Custom size…"** (any value from 0.5 to 2000 MB in 0.1 steps; saved in the config).
-- `maxHeight` — **resolution ceiling** of the result: caps the frame **height** for any aspect ratio. In the UI: "Ceiling: 4K / 1440p / 1080p / 720p / 480p / 360p", default `1080`; the choice is remembered between launches. VideoCompressor **never upscales**: if the source is smaller, it stays as it is. Proportions are preserved: with a 720p ceiling a 16:9 1920×1080 clip becomes 1280×720, 4:3 1440×1080 → 960×720, square 1080×1080 → 720×720, vertical 1080×1920 → 404×720, ultrawide 21:9 2560×1080 → 1706×720. Width and height are always even (a `yuv420p` requirement); if rounding the pixel width cannot represent the exact ratio, FFmpeg sets SAR so the display aspect ratio stays the source's. A non-standard value (e.g. `900`) sets a tier with height 900: 16:9 1920×1080 → 1600×900, 4:3 1440×1080 → 1200×900.
+- `maxHeight` — **resolution ceiling** of the result: caps the frame **height** for any aspect ratio. In the UI: "Ceiling: 4K / 1440p / 1080p / 720p / 480p / 360p", default `720`; the choice is remembered between launches. VideoCompressor **never upscales**: if the source is smaller, it stays as it is. Proportions are preserved: with a 720p ceiling a 16:9 1920×1080 clip becomes 1280×720, 4:3 1440×1080 → 960×720, square 1080×1080 → 720×720, vertical 1080×1920 → 404×720, ultrawide 21:9 2560×1080 → 1706×720. Width and height are always even (a `yuv420p` requirement); if rounding the pixel width cannot represent the exact ratio, FFmpeg sets SAR so the display aspect ratio stays the source's. A non-standard value (e.g. `900`) sets a tier with height 900: 16:9 1920×1080 → 1600×900, 4:3 1440×1080 → 1200×900.
 - `preset` — x264 preset (`medium` by default; `slow` etc. can be set in the config).
 - `audioKbps` — preferred/fixed audio bitrate (96 by default). In `auto` mode it can be reduced on long or tight clips (down to 48–96 kbps); in `bitrate` mode exactly this bitrate is reserved for audio (a clear error is shown if no room is left for video). Values above the source audio bitrate are capped to the source, and the effective bitrate is used in the plan.
-- `audioMode` — how the audio bitrate is chosen: `auto` (default, adaptive balance), `bitrate` (fixed `audioKbps`) or `source` ("Same as source": `min(source audio bitrate, 320 kbps)`). Exposed in the UI as the **Audio** dropdown.
+- `audioMode` — how the audio bitrate is chosen: `source` (default, "Same as source": `min(source audio bitrate, 320 kbps)`), `auto` (adaptive balance) or `bitrate` (fixed `audioKbps`). Exposed in the UI as the **Audio** dropdown.
+- Fresh-install defaults: **20 MB** limit, **720p** ceiling, **"Same as source"** audio. Values already stored in `config.json` are preserved on upgrade.
 - `hotkey` — global hotkey, `Alt+Numpad7` by default. The easiest way to change it is right in VideoCompressor (click the hotkey chip in the header), but `config.json` works too. Supports `Ctrl/Alt/Shift/Win` modifiers and letters, digits, Numpad, F1–F12, Space, Enter, arrows, Home/End/PageUp/PageDown/Insert/Delete, etc. If the string is invalid or the key is taken, VideoCompressor shows a warning and stays available from the tray.
 - `maxListedFiles` — internal limit for auto-selecting the newest export on startup / hotkey (40 by default). The built-in browser shows all files in the current folder; this value does not affect it.
 
@@ -136,9 +138,9 @@ The main part of the window is a custom file manager, not just a list of recent 
 
 The settings bar has an **Audio** dropdown:
 
-- **Auto** (default) — the previous adaptive balance: on long or tight clips the audio bitrate is reduced automatically (to 64, then to 48 kbps).
+- **Same as source** (default) — `min(source audio bitrate, 320 kbps)` (the source bitrate comes from ffprobe; 192 kbps is used when it is unknown). For a 128 kbps source this is 128 kbps.
+- **Auto** — the previous adaptive balance: on long or tight clips the audio bitrate is reduced automatically (to 64, then to 48 kbps).
 - **64 / 96 / 128 / 160 / 192 / 256 kbps** — fixed bitrate: audio gets the chosen share of the budget and the rest goes to video. If no room is left for video under the selected limit, a clear error suggests raising the limit or lowering the audio bitrate.
-- **Same as source** — `min(source audio bitrate, 320 kbps)` (the source bitrate comes from ffprobe; 192 kbps is used when it is unknown). For a 128 kbps source this is 128 kbps.
 
 **Source cap:** choosing a bitrate above the source does not waste budget or try to produce audio better than the original. For example, with a 128 kbps source:
 - dropdown entries above the source are marked `128 kbps (source 128 kbps)`;
@@ -185,7 +187,7 @@ How readiness is detected:
 The test was run on `E:\Capture\Renders\ngLevelGd1.mp4` (14.12 s, 1920×1080, 60 fps, H.264 ~10.1 Mbps + AAC ~317 kbps, 18,469,368 bytes).
 The original was not modified: SHA-256 before/after matched (`E10DF0BE…B2EFB`), `LastWriteTime` and the file count in `E:\Capture\Renders` did not change.
 
-### VideoCompressor, 1080p ceiling (default)
+### VideoCompressor, 1080p ceiling (historical test)
 
 - result: `ngLevelGd1_8mb.mp4`, **7,631,650 bytes** (7.63 MB), H.264 High@4.2, **1920×1080, 60 fps**, 847 frames (all source frames), video ~4.21 Mbps, AAC stereo 48 kHz ~104 kbps;
 - quality vs the original (60 fps): **VMAF 79.80** (min 51.3, harmonic 78.8), **SSIM All 0.9449** (Y 0.9330), **PSNR avg 31.01 dB** (Y 29.48);
@@ -229,10 +231,10 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Versioning
 
-- Current version: **1.0.2** — stored in `VERSION`, `pubspec.yaml` (`1.0.2+4`) and `lib/version.dart`, and shown in the window footer.
-- Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: fixes and small improvements bump PATCH, `1.0.1 → 1.0.2`).
-- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.0.3` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.0.3`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` and `v1.0.2`.
+- Current version: **1.0.3** — stored in `VERSION`, `pubspec.yaml` (`1.0.3+5`) and `lib/version.dart`, and shown in the window footer.
+- Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: fixes and small improvements bump PATCH, `1.0.2 → 1.0.3`).
+- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.0.4` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.0.4`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1`, `v1.0.2` and `v1.0.3`.
 
 ## Building and development
 

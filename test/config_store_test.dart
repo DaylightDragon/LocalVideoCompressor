@@ -37,7 +37,8 @@ void main() {
     expect(cfg.hotkey, kDefaultHotkey);
     expect(cfg.preset, 'medium');
     expect(cfg.maxListedFiles, 40);
-    expect(cfg.maxHeight, 1080);
+    expect(cfg.maxHeight, 720);
+    expect(cfg.audioMode, AudioQualityMode.source);
 
     final encoded = jsonEncode(cfg.toJson());
     final decoded = AppConfig.fromJson(
@@ -78,14 +79,16 @@ void main() {
     final outbox = p.join(temp.path, 'outbox');
     Directory(outbox).createSync();
 
-    // No file yet: defaults are created (20 MB, 1080p, Alt+Numpad7, no
-    // favourite folders, no remembered folder).
+    // No file yet: defaults are created (20 MB, 720p, same-as-source audio,
+    // Alt+Numpad7, no favourite folders, no remembered folder).
     final first = store.loadOrCreate();
     expect(first.created, isTrue);
     expect(File(paths.configFile.path).existsSync(), isTrue);
     expect(first.config.hotkey, kDefaultHotkey);
     expect(first.config.targetMB, 20);
-    expect(first.config.maxHeight, 1080);
+    expect(first.config.maxHeight, kDefaultMaxHeight);
+    expect(first.config.maxHeight, 720);
+    expect(first.config.audioMode, AudioQualityMode.source);
     expect(first.config.targetMB, kDefaultTargetMB);
     expect(first.config.favoriteFolders, isEmpty);
     expect(first.config.lastOpenedFolder, isEmpty);
@@ -93,7 +96,8 @@ void main() {
     final favoriteA = p.join(temp.path, 'FavA');
     final favoriteB = p.join(temp.path, 'FavB');
     first.config.targetMB = 10;
-    first.config.maxHeight = 720;
+    first.config.maxHeight = 480;
+    first.config.audioMode = AudioQualityMode.auto;
     first.config.favoriteFolders = [favoriteA, favoriteB];
     first.config.lastOpenedFolder = favoriteB;
     first.config.outputFolder = outbox;
@@ -104,7 +108,8 @@ void main() {
     expect(second.created, isFalse);
     expect(second.warning, isNull);
     expect(second.config.targetMB, 10);
-    expect(second.config.maxHeight, 720);
+    expect(second.config.maxHeight, 480);
+    expect(second.config.audioMode, AudioQualityMode.auto);
     expect(second.config.favoriteFolders, [favoriteA, favoriteB]);
     expect(second.config.lastOpenedFolder, favoriteB);
     expect(second.config.outputFolder, outbox);
@@ -124,10 +129,15 @@ void main() {
     expect(backups, hasLength(1));
   });
 
-  test('fresh default config is neutral: 20 MB, no favourites, no E:\\ hardcode', () {
+  test('fresh default config is neutral: 20 MB, 720p, source audio, no favourites, no E:\\ hardcode', () {
     expect(kDefaultTargetMB, 20);
+    expect(kDefaultMaxHeight, 720);
+    expect(kDefaultAudioMode, AudioQualityMode.source);
     expect(kTargetPresetsMB, containsAll(<double>[8, 10, 12, 20, 25, 50, 100]));
     final cfg = AppConfig(outputFolder: defaultOutputFolder());
+    expect(cfg.targetMB, 20);
+    expect(cfg.maxHeight, 720);
+    expect(cfg.audioMode, AudioQualityMode.source);
     expect(cfg.favoriteFolders, isEmpty);
     expect(cfg.lastOpenedFolder, isEmpty);
     expect(defaultOutputFolder(), contains('VideoCompressor'));
@@ -239,9 +249,9 @@ void main() {
     }
   });
 
-  test('audio mode round-trips in config and defaults to auto', () {
+  test('audio mode round-trips in config and defaults to source', () {
     final legacy = AppConfig.fromJson({'outputFolder': 'out'}, defaultOutput: 'out');
-    expect(legacy.audioMode, AudioQualityMode.auto);
+    expect(legacy.audioMode, AudioQualityMode.source);
     expect(legacy.audioKbps, 96);
 
     final fixed = AppConfig(
@@ -268,7 +278,7 @@ void main() {
       {'outputFolder': 'out', 'audioMode': 'something-else'},
       defaultOutput: 'out',
     );
-    expect(bogus.audioMode, AudioQualityMode.auto);
+    expect(bogus.audioMode, AudioQualityMode.source);
   });
 
   test('default outbox is separate from a favourite folder', () {

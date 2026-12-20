@@ -57,6 +57,24 @@ class SystemActions {
     }
   }
 
+  /// Opens an http(s) URL in the system browser (FFmpeg download page etc.).
+  Future<void> openUrl(String url) async {
+    try {
+      if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } catch (error) {
+      _log?.error('launchUrl($url) failed', error);
+    }
+    if (Platform.isWindows) {
+      await Process.start('explorer.exe', [url], mode: ProcessStartMode.detached);
+    } else if (Platform.isMacOS) {
+      await Process.run('open', [url]);
+    } else {
+      await Process.run('xdg-open', [url]);
+    }
+  }
+
   /// Opens the Discord desktop app on the private messages page.
   Future<bool> openDiscord() async {
     const uri = 'discord://-/channels/@me';

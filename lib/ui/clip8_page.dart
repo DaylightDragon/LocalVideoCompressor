@@ -352,6 +352,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                         controller: c,
                         onHotkeyTap: () => unawaited(_editHotkey()),
                       ),
+                      if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
                       Expanded(
                         child: Stack(
                           children: [
@@ -731,6 +732,278 @@ class _WindowButtonState extends State<_WindowButton> {
                 color: foreground,
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Slim startup ribbon shown when FFmpeg/ffprobe are not found. Stays out of
+/// the way; detailed setup steps live behind the "How to set up" button.
+class _FfmpegMissingBar extends StatelessWidget {
+  const _FfmpegMissingBar({required this.controller});
+
+  final AppController controller;
+
+  Future<void> _recheck(BuildContext context) async {
+    await controller.recheckFfmpeg();
+    if (!context.mounted) return;
+    if (!controller.ffmpegAvailable) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(S.ffmpegStillMissing, style: const TextStyle(fontWeight: FontWeight.w600)),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: ClipColors.ink,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openHelp(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _FfmpegHelpDialog(controller: controller),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      decoration: const BoxDecoration(
+        color: ClipColors.warningBg,
+        border: Border(bottom: BorderSide(color: ClipColors.warningBorder)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.warning_amber_rounded, size: 16, color: ClipColors.warning),
+          const SizedBox(width: 7),
+          Text(
+            S.ffmpegMissingTitle,
+            style: const TextStyle(
+              fontSize: 12.0,
+              fontWeight: FontWeight.w700,
+              color: ClipColors.text,
+              height: 1.1,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '— ${S.ffmpegMissingShort}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: ClipColors.textSecondary,
+                fontWeight: FontWeight.w500,
+                height: 1.1,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          SecondaryButton(
+            label: S.ffmpegHowToButton,
+            icon: Icons.help_outline_rounded,
+            height: 26,
+            fontSize: 11.3,
+            iconSize: 13.5,
+            horizontalPadding: 8,
+            borderColor: ClipColors.warningBorder,
+            onPressed: () => unawaited(_openHelp(context)),
+          ),
+          const SizedBox(width: 6),
+          SecondaryButton(
+            label: S.ffmpegRecheckButton,
+            icon: Icons.refresh_rounded,
+            height: 26,
+            fontSize: 11.3,
+            iconSize: 13.5,
+            horizontalPadding: 8,
+            borderColor: ClipColors.warningBorder,
+            onPressed: () => unawaited(_recheck(context)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Setup instructions opened from the FFmpeg-missing ribbon.
+class _FfmpegHelpDialog extends StatefulWidget {
+  const _FfmpegHelpDialog({required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<_FfmpegHelpDialog> createState() => _FfmpegHelpDialogState();
+}
+
+class _FfmpegHelpDialogState extends State<_FfmpegHelpDialog> {
+  bool _checking = false;
+  bool _stillMissing = false;
+
+  Future<void> _recheck() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _stillMissing = false;
+    });
+    await widget.controller.recheckFfmpeg();
+    if (!mounted) return;
+    if (widget.controller.ffmpegAvailable) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _checking = false;
+      _stillMissing = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final error = c.ffmpegError;
+    const bodyStyle = TextStyle(fontSize: 12.0, color: ClipColors.textSecondary, height: 1.4);
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 580),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: ClipColors.warningBg,
+                      borderRadius: BorderRadius.circular(3),
+                      border: Border.all(color: ClipColors.warningBorder),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(Icons.build_circle_outlined, size: 17, color: ClipColors.warning),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      S.ffmpegHelpTitle,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: ClipColors.text),
+                    ),
+                  ),
+                  IconAction(
+                    icon: Icons.close_rounded,
+                    tooltip: S.closeTooltip,
+                    size: 28,
+                    iconSize: 18,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Divider(height: 1, color: ClipColors.divider),
+              const SizedBox(height: 10),
+              Text(S.ffmpegHelpIntro, style: bodyStyle),
+              const SizedBox(height: 8),
+              Text(S.ffmpegHelpStep1, style: bodyStyle),
+              const SizedBox(height: 5),
+              Text(S.ffmpegHelpStep2, style: bodyStyle),
+              const SizedBox(height: 5),
+              Text(S.ffmpegHelpStep3, style: bodyStyle),
+              const SizedBox(height: 6),
+              SelectableText(
+                S.ffmpegHelpConfigPath(c.paths.configFile.path),
+                style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, fontWeight: FontWeight.w500),
+              ),
+              if (error != null && error.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+                  decoration: BoxDecoration(
+                    color: ClipColors.dangerBg,
+                    borderRadius: BorderRadius.circular(3),
+                    border: Border.all(color: ClipColors.dangerBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        S.ffmpegErrorDetailLabel,
+                        style: const TextStyle(
+                          fontSize: 9.4,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7,
+                          color: ClipColors.danger,
+                          height: 1.0,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        error,
+                        style: const TextStyle(
+                          fontSize: 11.2,
+                          color: ClipColors.textSecondary,
+                          height: 1.3,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_stillMissing) ...[
+                const SizedBox(height: 8),
+                Text(
+                  S.ffmpegStillMissing,
+                  style: const TextStyle(fontSize: 11.5, color: ClipColors.danger, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  SecondaryButton(
+                    label: S.ffmpegDownloadButton,
+                    icon: Icons.download_rounded,
+                    height: 34,
+                    fontSize: 12.0,
+                    iconSize: 14.5,
+                    onPressed: () => unawaited(c.openFfmpegDownload()),
+                  ),
+                  SecondaryButton(
+                    label: S.ffmpegShowConfigButton,
+                    icon: Icons.folder_open_rounded,
+                    height: 34,
+                    fontSize: 12.0,
+                    iconSize: 14.5,
+                    onPressed: () => unawaited(c.showConfigFile()),
+                  ),
+                  PrimaryButton(
+                    label: S.ffmpegRecheckButton,
+                    icon: Icons.refresh_rounded,
+                    height: 34,
+                    fontSize: 12.2,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    onPressed: _checking ? null : () => unawaited(_recheck()),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

@@ -61,6 +61,10 @@ class AppController extends ChangeNotifier {
   String? configWarning;
   String? configSaveError;
 
+  // ---- FFmpeg availability (startup check + in-app setup help) -------------
+  bool ffmpegAvailable = true;
+  String? ffmpegError;
+
   /// Injected from main.dart. The callback receives the key-down handler that
   /// main wires to the show/hide toggle.
   Future<bool> Function(String spec, void Function() onPressed)? hotkeyRegisterer;
@@ -122,11 +126,68 @@ class AppController extends ChangeNotifier {
     if (loaded.warning != null) log.error('config', loaded.warning);
     _clipboardService = ClipboardService(log: log);
     _systemActions = SystemActions(log: log);
+    _detectFfmpeg();
     thumbnails = ThumbnailService(
       cacheDir: Directory(p.join(paths.configDir.path, 'thumbnails')),
       log: log,
     );
     await refreshFiles(selectNewest: true, folder: resolveInitialFolder(config));
+  }
+
+  void _detectFfmpeg() {
+    try {
+      FfmpegLocator.resolve(config);
+      ffmpegAvailable = true;
+      ffmpegError = null;
+    } on Clip8Exception catch (error) {
+      ffmpegAvailable = false;
+      ffmpegError = error.message;
+    } catch (error) {
+      ffmpegAvailable = false;
+      ffmpegError = S.unexpectedError(error);
+    }
+  }
+
+  /// Re-checks FFmpeg after the user edited PATH or config.json. Reloads
+  /// ffmpegPath/ffprobePath from disk first so manual config edits apply
+  /// without restarting the app.
+  Future<void> recheckFfmpeg() async {
+    if (phase != AppPhase.idle) return;
+    try {
+      final loaded = _configStore!.loadOrCreate();
+      config = loaded.config;
+      configWarning = loaded.warning;
+      if (loaded.warning != null) log.error('config', loaded.warning);
+    } catch (error) {
+      log.error('config reload failed', error);
+    }
+    _detectFfmpeg();
+    log.info('ffmpeg recheck: ${ffmpegAvailable ? 'found' : ffmpegError}');
+    actionError = null;
+    idleInfoMessage = null;
+    _recomputePlan();
+    notifyListeners();
+    if (ffmpegAvailable) {
+      await _loadDetails();
+      notifyListeners();
+    }
+  }
+
+  Future<void> showConfigFile() async {
+    try {
+      await _systemActions!.revealFile(paths.configFile.path);
+    } catch (error) {
+      log.error('reveal config failed', error);
+      reportExternalError('${S.revealFailedPrefix}: $error');
+    }
+  }
+
+  Future<void> openFfmpegDownload() async {
+    try {
+      await _systemActions!.openUrl('https://ffmpeg.org/download.html');
+    } catch (error) {
+      log.error('open ffmpeg download page failed', error);
+    }
   }
 
   /// Folder the browser should open now: last successfully opened folder,
