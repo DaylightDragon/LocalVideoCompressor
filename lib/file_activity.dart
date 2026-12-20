@@ -143,6 +143,11 @@ class FileActivity {
       'fuse.gvfsd-fuse',
     };
     const ignoredPrefixes = ['/snap/', '/var/snap/', '/run/user/', '/sys/', '/proc/', '/dev/'];
+    // Bootloader/EFI partitions (/boot, /boot/efi, /efi and anything mounted
+    // below them) are system-managed, not user storage — keep them out of the
+    // volume list.
+    const ignoredBootMounts = {'/boot', '/boot/efi', '/efi'};
+    const ignoredBootPrefixes = ['/boot/', '/efi/'];
     try {
       final File file = File('/proc/mounts').existsSync()
           ? File('/proc/mounts')
@@ -155,6 +160,10 @@ class FileActivity {
           final fs = parts[2].toLowerCase();
           if (ignoredFs.contains(fs)) continue;
           if (mount != '/' && ignoredPrefixes.any(mount.startsWith)) continue;
+          if (ignoredBootMounts.contains(mount) ||
+              ignoredBootPrefixes.any(mount.startsWith)) {
+            continue;
+          }
           roots.add(mount);
         }
       }
