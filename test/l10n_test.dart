@@ -176,6 +176,8 @@ void main() {
       en.browserRefreshTooltip,
       en.browserCopyPathTooltip,
       en.browserPathCopied,
+      en.browserOpenInFileManagerTooltip,
+      en.openFolderFailedPrefix,
       en.browserOpenInPlayerTooltip,
       en.openPlayerFailedPrefix,
       en.windowMinimize,

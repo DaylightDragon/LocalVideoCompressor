@@ -1135,6 +1135,18 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Opens [folder] in the OS file manager (Explorer / Finder / default
+  /// Linux file manager) without changing the app's current browser folder.
+  Future<void> openFolderExternally(String folder) async {
+    try {
+      await _systemActions!.openFolder(folder);
+      log.info('open folder in file manager: $folder');
+    } catch (error) {
+      log.error('open folder in file manager failed', error);
+      reportExternalError('${S.openFolderFailedPrefix}: $error');
+    }
+  }
+
   /// Opens a video in the system-default media player (used when clicking a
   /// preview thumbnail in the file browser). The original is only read.
   Future<void> openInSystemPlayer(String path) async {

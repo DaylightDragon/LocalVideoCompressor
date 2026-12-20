@@ -303,6 +303,12 @@ class AppStrings {
       _t('На уровень выше (Backspace / Alt+←)', 'Up one level (Backspace / Alt+←)');
   String get browserRefreshTooltip => _t('Обновить папку (F5)', 'Refresh folder (F5)');
   String get browserCopyPathTooltip => _t('Копировать путь', 'Copy path');
+  String get browserOpenInFileManagerTooltip =>
+      _t('Открыть в системном файловом менеджере', 'Open in system file manager');
+  String get openFolderFailedPrefix => _t(
+        'Не удалось открыть папку в файловом менеджере',
+        'Could not open the folder in the file manager',
+      );
   String get browserPathCopied =>
       _t('Путь скопирован в буфер обмена', 'Path copied to clipboard');
   String get browserOpenInPlayerTooltip =>

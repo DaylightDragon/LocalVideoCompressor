@@ -843,6 +843,16 @@ class FileBrowserState extends State<FileBrowser> {
           Expanded(child: _buildBreadcrumb()),
           const SizedBox(width: 6),
           IconAction(
+            icon: Icons.folder_open_rounded,
+            tooltip: S.browserOpenInFileManagerTooltip,
+            size: 28,
+            iconSize: 16,
+            onPressed: widget.enabled && !_loading && _currentDir != null
+                ? () => unawaited(c.openFolderExternally(_currentDir!))
+                : null,
+          ),
+          const SizedBox(width: 2),
+          IconAction(
             icon: Icons.content_copy_rounded,
             tooltip: S.browserCopyPathTooltip,
             size: 28,

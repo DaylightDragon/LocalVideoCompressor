@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.0.4] - 2026-12-20
+
+### Added
+- File browser toolbar button **"Open in system file manager"** (folder icon
+  next to copy path): opens the current browser folder in Explorer / Finder /
+  the OS file manager without changing the browser's current folder. Disabled
+  in the Windows drives overview where no single directory is open.
+
 ## [1.0.3] - 2026-12-20
 
 ### Added
