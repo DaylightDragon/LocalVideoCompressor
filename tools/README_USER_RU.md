@@ -4,6 +4,27 @@
 (H.264 + AAC) под заданный лимит размера (по умолчанию 20 МБ) — удобно для
 Discord и других мессенджеров. **Оригиналы никогда не изменяются.**
 
+## Особенности Linux-сборки
+
+Linux-пакет собирается скриптом `tools/build_linux.sh` на Linux-хосте.
+
+- Исполняемый файл: `videocompressor` (запускать из папки сборки:
+  `./videocompressor`). `yt-dlp` лежит рядом как `yt-dlp`.
+- Нужные пакеты на целевой машине: `ffmpeg` (вместе с `ffprobe`),
+  `libmpv2`/`mpv`, GTK 3, а для трея/хоткеев —
+  `libayatana-appindicator3-1` и `libkeybinder-3.0-0` (имена пакетов зависят
+  от дистрибутива). Без FFmpeg приложение показывает баннер настройки и не
+  читает/не сжимает видео.
+- Конфиг: `~/.config/videocompressor/config.json` (или
+  `$XDG_CONFIG_HOME/videocompressor/config.json`); результаты по умолчанию:
+  `~/Videos/VideoCompressor/outbox`; загрузки YouTube:
+  `~/.config/videocompressor/youtube/downloads`.
+- Файловый буфер обмена работает через GTK; если Discord не вставляет файл
+  по `Ctrl+V`, нажмите «Показать в папке» и перетащите файл вручную.
+- Для YouTube/Shorts нужен `yt-dlp` (в комплекте) и желательно Node.js/Deno/Bun
+  для роликов с челленджами; FFmpeg нужен для сжатия и скачивания потоков.
+- Автозапуск — через `~/.config/autostart/videocompressor.desktop`.
+
 ## Что лежит в папке
 
 - `VideoCompressor.exe` — приложение.

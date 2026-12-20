@@ -4,6 +4,28 @@ Portable Windows x64 build. VideoCompressor compresses a video into an MP4
 (H.264 + AAC) that fits a chosen size limit (20 MB by default) — convenient
 for Discord and other messengers. **Originals are never modified.**
 
+## Linux package notes
+
+This Linux bundle is built with `tools/build_linux.sh` on a Linux host.
+
+- Executable: `videocompressor` (run it from the bundle folder:
+  `./videocompressor`). `yt-dlp` is bundled next to it as `yt-dlp`.
+- Runtime packages needed on the target machine: `ffmpeg` (includes
+  `ffprobe`), `libmpv2`/`mpv`, GTK 3, and for tray/hotkeys
+  `libayatana-appindicator3-1` and `libkeybinder-3.0-0` (package names vary by
+  distribution). Without FFmpeg the app shows a setup banner and cannot
+  read/compress videos.
+- Config: `~/.config/videocompressor/config.json` (or
+  `$XDG_CONFIG_HOME/videocompressor/config.json`); default output:
+  `~/Videos/VideoCompressor/outbox`; YouTube downloads:
+  `~/.config/videocompressor/youtube/downloads`.
+- File clipboard uses GTK; if Discord does not accept `Ctrl+V`, use
+  **Show in folder** and drag the file manually.
+- YouTube/Shorts needs `yt-dlp` (bundled) and optionally Node.js/Deno/Bun for
+  challenge-protected videos; FFmpeg is required for compression and for
+  downloading streams.
+- Autostart uses `~/.config/autostart/videocompressor.desktop`.
+
 ## Folder contents
 
 - `VideoCompressor.exe` — the app.

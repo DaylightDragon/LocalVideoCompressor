@@ -252,7 +252,7 @@
 - Один код на Flutter для Windows, Linux, macOS (структура с заделом под Android). Платформенные зависимости: `window_manager` (окно/трей), `tray_manager` (иконка в трее), `hotkey_manager` (глобальная клавиша), `file_selector` (диалоги), `pasteboard` (файловый буфер), `url_launcher` (Discord/браузер), `ffi` (Win32-проверка блокировки файла), `media_kit` / `media_kit_video` / `media_kit_libs_video` (потоковое воспроизведение через libmpv со звуком и аппаратным декодированием в редакторе), `desktop_drop` (локальный форк, передающий перетащенные файлы и текст/URL), а также yt-dlp для метаданных и скачивания YouTube/Shorts.
 - **Windows-сборка собрана и проверена** на этой машине (см. выше).
 - **Linux/macOS:** исходники и нативные раннеры созданы (`linux/`, `macos/`), добавлен CI-workflow `.github/workflows/build.yml` для сборки под все три ОС. На этой машине их запуск не проверялся.
-  - Linux-зависимости: `clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (keybinder нужен `hotkey_manager`, appindicator — трею).
+  - Linux-зависимости: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (libmpv/epoxy для воспроизведения `media_kit_video`, keybinder для `hotkey_manager`, appindicator для трея).
   - macOS: `flutter build macos --release`; в `Runner/*.entitlements` **выключен App Sandbox**, иначе прототип не смог бы запускать пользовательский FFmpeg и читать произвольные папки. Для распространения понадобится подпись/нотаризация.
   - На Linux/macOS ожидание рендера опирается только на стабильность размера/mtime (см. выше).
 - Локальные форки плагинов лежат в `packages/` (подключены через `path` в `pubspec.yaml`, чтобы не зависеть от несовместимых версий с pub.dev):
@@ -263,10 +263,10 @@
 
 ## Версионирование
 
-- Текущая версия: **1.8.5** — хранится в `VERSION`, `pubspec.yaml` (`1.8.5+27`) и `lib/version.dart`, показывается в футере окна.
+- Текущая версия: **1.8.6** — хранится в `VERSION`, `pubspec.yaml` (`1.8.6+28`) и `lib/version.dart`, показывается в футере окна.
 - История изменений: `CHANGELOG.md` (формат Keep a Changelog, SemVer `MAJOR.MINOR.PATCH`: небольшие улучшения/исправления поднимают PATCH, новые возможности — MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
 - Поднять версию: `pwsh -File tools\bump_version.ps1 -NewVersion 1.5.1` — обновляет `VERSION`, `pubspec.yaml`, `lib/version.dart` и первую строку `tools\SHARE_README.txt`; затем дополните `CHANGELOG.md`, соберите релиз, закоммитьте и поставьте тег `v1.5.1`.
-- `tools\build_windows.ps1` сверяет `VERSION` с `pubspec.yaml` (при расхождении останавливает сборку) и печатает версию. В репозитории стоят теги `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4` и `v1.8.5`.
+- `tools\build_windows.ps1` сверяет `VERSION` с `pubspec.yaml` (при расхождении останавливает сборку) и печатает версию. В репозитории стоят теги `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` и `v1.8.6`.
 
 ## Сборка и разработка
 
@@ -294,6 +294,19 @@ flutter build linux --release      # build/linux/x64/release/bundle/
 flutter build macos --release      # build/macos/Build/Products/Release/VideoCompressor.app
 ```
 
+**Однокомандная сборка Linux** (запускать на Linux; зависимости скрипт не ставит):
+
+```bash
+# Зависимости сборки (Ubuntu/Debian)
+sudo apt-get install -y clang cmake ninja-build pkg-config curl \
+  libgtk-3-dev liblzma-dev libepoxy-dev libmpv-dev mpv \
+  libayatana-appindicator3-dev libkeybinder-3.0-dev
+
+./tools/build_linux.sh
+```
+
+Скрипт проверяет версию/тулчейн/модули pkg-config, запускает `flutter build linux --release`, скачивает и сверяет SHA-256 официальный Linux-бинарник `yt-dlp` (`tools/fetch_ytdlp_linux.sh`, кэш в `tools/bin/`), копирует всё в `dist/linux/VideoCompressor/`, кладёт `README_USER.md` / `README_USER_RU.md` и упаковывает в `dist/VideoCompressor-linux-x64.tar.gz` (или `-arm64`). Если при копировании репозитория потерялись права на запуск — запускай как `bash tools/build_linux.sh` (или `chmod +x tools/*.sh`). FFmpeg/ffprobe и системная libmpv — runtime-зависимости на целевой машине.
+
 Структура:
 
 ```
@@ -319,7 +332,7 @@ lib/
   ui/clip8_page.dart        экран, панель действий, диалоги размера и записи горячей клавиши (внутреннее имя файла сохранено)
 packages/                   локальные форки плагинов
 test/                       юнит-тесты
-tools/                      make_icons.py, build_windows.ps1, bump_version.ps1, SHARE_README.txt
+tools/                      make_icons.py, build_windows.ps1, build_linux.sh, fetch_ytdlp_linux.sh, bump_version.ps1, SHARE_README.txt, README_USER.md, README_USER_RU.md
 VERSION / CHANGELOG.md      версия релиза и история изменений
 windows/ linux/ macos/      нативные раннеры Flutter
 dist/                       готовая Windows-сборка

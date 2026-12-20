@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.6] - 2026-12-20
+
+### Added
+- Linux build tooling: `tools/build_linux.sh` (checks Linux/Flutter/clang/
+  cmake/ninja/pkg-config modules `gtk+-3.0`, `epoxy`, `mpv`,
+  `keybinder-3.0`, `ayatana-appindicator3-0.1`/`appindicator3-0.1`; verifies
+  `VERSION` vs `pubspec.yaml`; runs `flutter build linux --release`; fetches
+  yt-dlp; copies the bundle to `dist/linux/VideoCompressor/` with
+  `README_USER.md`/`README_USER_RU.md`; creates
+  `dist/VideoCompressor-linux-<arch>.tar.gz`) and
+  `tools/fetch_ytdlp_linux.sh` (downloads official `yt-dlp_linux` /
+  `yt-dlp_linux_aarch64` for release `2026.12.12`, verifies SHA-256 against
+  `SHA2-256SUMS`, caches as `tools/bin/yt-dlp`).
+- CI Linux dependency list now includes `libmpv-dev mpv libepoxy-dev curl`.
+- User READMEs gained Linux package notes (executable `videocompressor`,
+  runtime packages, config/download paths, tray/hotkey/clipboard notes).
+
 ## [1.8.5] - 2026-12-20
 
 ### Fixed
