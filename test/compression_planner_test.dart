@@ -9,6 +9,7 @@ MediaInfo media({
   int height = 1080,
   double fps = 30,
   bool audio = true,
+  int sourceAudioKbps = 0,
 }) {
   return MediaInfo(
     path: 'x.mp4',
@@ -21,6 +22,7 @@ MediaInfo media({
     hasAudio: audio,
     audioChannels: audio ? 2 : 0,
     audioSampleRate: audio ? 48000 : 0,
+    sourceAudioKbps: sourceAudioKbps,
   );
 }
 
@@ -306,6 +308,74 @@ void main() {
         isA<Clip8Exception>().having((e) => e.message, 'message', contains('слишком длинное')),
       ),
     );
+  });
+
+  test('fixed audio bitrate is reserved and the rest of the budget goes to video', () {
+    final longClip = media(duration: 608.08, width: 1280, height: 464, fps: 24, sourceAudioKbps: 128);
+    final auto = CompressionPlanner.create(longClip, 20);
+    expect(auto.audioKbps, 48);
+    expect(auto.outputHeight, 360);
+
+    final fixed96 = CompressionPlanner.create(
+      longClip,
+      20,
+      preferredAudioKbps: 96,
+      audioMode: AudioQualityMode.bitrate,
+    );
+    expect(fixed96.audioKbps, 96);
+    expect(fixed96.videoKbps, auto.videoKbps - 48);
+    expect(fixed96.outputHeight, 360);
+
+    final fixed128 = CompressionPlanner.create(
+      longClip,
+      20,
+      preferredAudioKbps: 128,
+      audioMode: AudioQualityMode.bitrate,
+    );
+    expect(fixed128.audioKbps, 128);
+    expect(fixed128.videoKbps, lessThan(fixed96.videoKbps));
+    expect(fixed128.totalKbps, lessThanOrEqualTo(auto.totalKbps));
+  });
+
+  test('same-as-source audio matches the source bitrate capped at 320 kbps', () {
+    final source128 = media(duration: 608.08, width: 1280, height: 464, fps: 24, sourceAudioKbps: 128);
+    final plan128 = CompressionPlanner.create(source128, 20, audioMode: AudioQualityMode.source);
+    expect(plan128.audioKbps, 128);
+    expect(plan128.videoKbps, CompressionPlanner.create(
+      source128,
+      20,
+      preferredAudioKbps: 128,
+      audioMode: AudioQualityMode.bitrate,
+    ).videoKbps);
+
+    final lossless = media(duration: 600, sourceAudioKbps: 1411);
+    final capped = CompressionPlanner.create(lossless, 100, audioMode: AudioQualityMode.source);
+    expect(capped.audioKbps, 320);
+
+    final unknown = media(duration: 600, sourceAudioKbps: 0);
+    final fallback = CompressionPlanner.create(unknown, 100, audioMode: AudioQualityMode.source);
+    expect(fallback.audioKbps, 192);
+
+    final silent = CompressionPlanner.create(media(audio: false), 20, audioMode: AudioQualityMode.source);
+    expect(silent.audioKbps, 0);
+  });
+
+  test('fixed audio that leaves no room for video is rejected with a clear error', () {
+    final longClip = media(duration: 608.08, width: 1280, height: 464, fps: 24);
+    expect(
+      () => CompressionPlanner.create(
+        longClip,
+        20,
+        preferredAudioKbps: 256,
+        audioMode: AudioQualityMode.bitrate,
+      ),
+      throwsA(
+        isA<Clip8Exception>().having((e) => e.message, 'message', contains('не помещается в лимит')),
+      ),
+    );
+    // Auto mode still clamps the audio down and produces a valid plan.
+    final auto = CompressionPlanner.create(longClip, 20, preferredAudioKbps: 256);
+    expect(auto.audioKbps, 48);
   });
 
   test('Label helper formats target in Russian', () {

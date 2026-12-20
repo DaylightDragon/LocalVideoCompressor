@@ -239,6 +239,38 @@ void main() {
     }
   });
 
+  test('audio mode round-trips in config and defaults to auto', () {
+    final legacy = AppConfig.fromJson({'outputFolder': 'out'}, defaultOutput: 'out');
+    expect(legacy.audioMode, AudioQualityMode.auto);
+    expect(legacy.audioKbps, 96);
+
+    final fixed = AppConfig(
+      outputFolder: 'out',
+      audioKbps: 128,
+      audioMode: AudioQualityMode.bitrate,
+    );
+    final decodedFixed = AppConfig.fromJson(
+      jsonDecode(jsonEncode(fixed.toJson())) as Map<String, dynamic>,
+      defaultOutput: 'out',
+    );
+    expect(decodedFixed.audioMode, AudioQualityMode.bitrate);
+    expect(decodedFixed.audioKbps, 128);
+    expect(decodedFixed.toJson(), fixed.toJson());
+
+    final source = AppConfig(outputFolder: 'out', audioMode: AudioQualityMode.source);
+    final decodedSource = AppConfig.fromJson(
+      jsonDecode(jsonEncode(source.toJson())) as Map<String, dynamic>,
+      defaultOutput: 'out',
+    );
+    expect(decodedSource.audioMode, AudioQualityMode.source);
+
+    final bogus = AppConfig.fromJson(
+      {'outputFolder': 'out', 'audioMode': 'something-else'},
+      defaultOutput: 'out',
+    );
+    expect(bogus.audioMode, AudioQualityMode.auto);
+  });
+
   test('default outbox is separate from a favourite folder', () {
     final inbox = p.join(temp.path, 'Source');
     final outbox = p.join(temp.path, 'Outbox');

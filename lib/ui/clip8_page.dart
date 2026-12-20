@@ -893,6 +893,8 @@ class _SettingsBar extends StatelessWidget {
           const SizedBox(width: 6),
           _CeilingDropdown(controller: c, onRefocus: onRefocus),
           const SizedBox(width: 6),
+          _AudioDropdown(controller: c, onRefocus: onRefocus),
+          const SizedBox(width: 6),
           SecondaryButton(
             label: S.fileButton,
             icon: Icons.video_file_outlined,
@@ -1156,6 +1158,68 @@ class _CeilingDropdown extends StatelessWidget {
       ],
       onSelected: (value) {
         unawaited(c.setMaxHeight(value));
+        onRefocus();
+      },
+    );
+  }
+}
+
+class _AudioDropdown extends StatelessWidget {
+  const _AudioDropdown({required this.controller, required this.onRefocus});
+
+  final AppController controller;
+  final VoidCallback onRefocus;
+
+  String _valueLabel() {
+    final c = controller;
+    switch (c.config.audioMode) {
+      case AudioQualityMode.auto:
+        return S.audioAutoOption;
+      case AudioQualityMode.source:
+        return S.audioSourceOption;
+      case AudioQualityMode.bitrate:
+        return '${c.config.audioKbps} ${S.kbpsUnit}';
+    }
+  }
+
+  int _selectedValue() {
+    final c = controller;
+    switch (c.config.audioMode) {
+      case AudioQualityMode.auto:
+        return kAudioOptionAuto;
+      case AudioQualityMode.source:
+        return kAudioOptionSource;
+      case AudioQualityMode.bitrate:
+        return c.config.audioKbps;
+    }
+  }
+
+  String _tooltip() {
+    final sourceKbps = controller.selectedMedia?.sourceAudioKbps ?? 0;
+    if (sourceKbps > 0) {
+      return '${S.audioTooltip}\n${S.audioSourceBitrate(sourceKbps)}';
+    }
+    return S.audioTooltip;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    return _MenuDropdown<int>(
+      icon: Icons.graphic_eq_rounded,
+      label: S.audioLabel,
+      value: _valueLabel(),
+      tooltip: _tooltip(),
+      enabled: c.canEdit,
+      selected: _selectedValue(),
+      options: [
+        _DropdownOption<int>(kAudioOptionAuto, S.audioAutoOption),
+        for (final kbps in c.audioBitrateOptions)
+          _DropdownOption<int>(kbps, '$kbps ${S.kbpsUnit}'),
+        _DropdownOption<int>(kAudioOptionSource, S.audioSourceOption),
+      ],
+      onSelected: (value) {
+        unawaited(c.setAudioOption(value));
         onRefocus();
       },
     );
@@ -1447,11 +1511,94 @@ class _DetailsStrip extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (c.phase == AppPhase.idle &&
+                    !c.selectedFitsLimit &&
+                    plan != null &&
+                    plan.hasAudio) ...[
+                  const SizedBox(height: 4),
+                  _BitrateSplitBar(plan: plan),
+                ],
               ],
             ),
           ),
           const SizedBox(width: 12),
           pill,
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact video/audio bitrate split shown under the compression plan, with a
+/// warning when audio takes a large share of the budget.
+class _BitrateSplitBar extends StatelessWidget {
+  const _BitrateSplitBar({required this.plan});
+
+  final CompressionPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = plan.totalKbps <= 0 ? 1 : plan.totalKbps;
+    final audioPct = ((plan.audioKbps * 100) / total).round().clamp(0, 100).toInt();
+    final videoPct = 100 - audioPct;
+    final warn = audioPct >= 33;
+    const audioColor = Color(0xFFE59A2E);
+    Widget dot(Color color) => Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(1)),
+        );
+    const legendStyle = TextStyle(
+      fontSize: 10.3,
+      color: ClipColors.muted,
+      fontWeight: FontWeight.w600,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
+    return Tooltip(
+      message: S.bitrateSplitTooltip(
+        '${plan.videoKbps} ${S.kbpsUnit}',
+        '${plan.audioKbps} ${S.kbpsUnit}',
+        videoPct,
+        audioPct,
+      ),
+      waitDuration: const Duration(milliseconds: 450),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 150,
+            height: 7,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: ClipColors.field,
+              borderRadius: BorderRadius.circular(2),
+              border: Border.all(color: ClipColors.divider, width: 0.5),
+            ),
+            child: Row(
+              children: [
+                if (videoPct > 0)
+                  Expanded(flex: videoPct, child: Container(color: ClipColors.accent)),
+                if (audioPct > 0)
+                  Expanded(flex: audioPct, child: Container(color: audioColor)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          dot(ClipColors.accent),
+          const SizedBox(width: 4),
+          Text(S.videoShareLabel(videoPct), style: legendStyle),
+          const SizedBox(width: 8),
+          dot(audioColor),
+          const SizedBox(width: 4),
+          Text(S.audioShareLabel(audioPct), style: legendStyle),
+          if (warn) ...[
+            const SizedBox(width: 5),
+            Tooltip(
+              message: S.audioBudgetWarning(audioPct),
+              waitDuration: const Duration(milliseconds: 400),
+              child: const Icon(Icons.warning_amber_rounded, size: 13, color: ClipColors.warning),
+            ),
+          ],
         ],
       ),
     );

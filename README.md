@@ -82,6 +82,7 @@ Example `config.json` (clean install):
   "hotkey": "Alt+Numpad7",
   "preset": "medium",
   "audioKbps": 96,
+  "audioMode": "auto",
   "ffmpegPath": "ffmpeg",
   "ffprobePath": "ffprobe",
   "maxListedFiles": 40
@@ -93,7 +94,8 @@ Example `config.json` (clean install):
 - `targetMB` — limit in decimal megabytes, **20** by default (the limit on a regular Discord server without boosts). In the UI: `8 / 10 / 12 / 20 / 25 / 50 / 100 MB` and **"Custom size…"** (any value from 0.5 to 2000 MB in 0.1 steps; saved in the config).
 - `maxHeight` — **resolution ceiling** of the result: caps the frame **height** for any aspect ratio. In the UI: "Ceiling: 4K / 1440p / 1080p / 720p / 480p / 360p", default `1080`; the choice is remembered between launches. VideoCompressor **never upscales**: if the source is smaller, it stays as it is. Proportions are preserved: with a 720p ceiling a 16:9 1920×1080 clip becomes 1280×720, 4:3 1440×1080 → 960×720, square 1080×1080 → 720×720, vertical 1080×1920 → 404×720, ultrawide 21:9 2560×1080 → 1706×720. Width and height are always even (a `yuv420p` requirement); if rounding the pixel width cannot represent the exact ratio, FFmpeg sets SAR so the display aspect ratio stays the source's. A non-standard value (e.g. `900`) sets a tier with height 900: 16:9 1920×1080 → 1600×900, 4:3 1440×1080 → 1200×900.
 - `preset` — x264 preset (`medium` by default; `slow` etc. can be set in the config).
-- `audioKbps` — target audio bitrate (96 by default; reduced automatically for long/tight clips).
+- `audioKbps` — preferred/fixed audio bitrate (96 by default). In `auto` mode it can be reduced on long or tight clips (down to 48–96 kbps); in `bitrate` mode exactly this bitrate is reserved for audio (a clear error is shown if no room is left for video).
+- `audioMode` — how the audio bitrate is chosen: `auto` (default, adaptive balance), `bitrate` (fixed `audioKbps`) or `source` ("Same as source": `min(source audio bitrate, 320 kbps)`). Exposed in the UI as the **Audio** dropdown.
 - `hotkey` — global hotkey, `Alt+Numpad7` by default. The easiest way to change it is right in VideoCompressor (click the hotkey chip in the header), but `config.json` works too. Supports `Ctrl/Alt/Shift/Win` modifiers and letters, digits, Numpad, F1–F12, Space, Enter, arrows, Home/End/PageUp/PageDown/Insert/Delete, etc. If the string is invalid or the key is taken, VideoCompressor shows a warning and stays available from the tray.
 - `maxListedFiles` — internal limit for auto-selecting the newest export on startup / hotkey (40 by default). The built-in browser shows all files in the current folder; this value does not affect it.
 
@@ -129,6 +131,27 @@ The main part of the window is a custom file manager, not just a list of recent 
   - each tier's bits per pixel is computed (threshold 0.030) and the highest tier that passes is chosen.
 - **Audio:** AAC ~96 kbps (64/48 kbps on tight budgets). Long videos may drop to a lower resolution — expected with a fixed limit (20 MB by default).
 - **Errors and cancellation:** cancelling kills the FFmpeg process, deletes temporary files and never touches the original. FFmpeg error text goes to `videocompressor.log` and the UI.
+
+## Audio quality
+
+The settings bar has an **Audio** dropdown:
+
+- **Auto** (default) — the previous adaptive balance: on long or tight clips the audio bitrate is reduced automatically (to 64, then to 48 kbps).
+- **64 / 96 / 128 / 160 / 192 / 256 kbps** — fixed bitrate: audio gets the chosen share of the budget and the rest goes to video. If no room is left for video under the selected limit, a clear error suggests raising the limit or lowering the audio bitrate.
+- **Same as source** — `min(source audio bitrate, 320 kbps)` (the source bitrate comes from ffprobe; 192 kbps is used when it is unknown). For a 128 kbps source this is 128 kbps.
+
+Under the plan line a **bitrate split bar** is shown (blue = video share, amber = audio share) with percentages and a kbps tooltip. When audio takes 33% or more of the budget, a warning icon appears: video quality may drop noticeably. The choice is saved in `config.json` (`audioMode`, `audioKbps`).
+
+Measurement on `THE_STARS_ARE_FALLING….mp4` (10:08, 1280×464@24, 76.6 MB source: video ~876 kbps, AAC audio 128 kbps; 2-pass `medium`, 992×360; VMAF against the source scaled to 992×360; SI-SDR against the source track resampled to 48 kHz):
+
+| Setting | Audio | Audio, MB | Video | Time | VMAF mean / min / harm | Audio SI-SDR |
+|---|---:|---:|---:|---:|---|---:|
+| Auto, 20 MB | 48 kbps | 3.6 | ~205 kbps | — | 84.96 / 45.09 / 84.46 | 12.14 dB |
+| 96 kbps, 20 MB | 96 kbps | 7.2 | ~157 kbps | ~33 s | 79.33 / 32.16 / 78.36 | 16.38 dB |
+| Same as source (128), 20 MB | 128 kbps | 9.6 | ~125 kbps | ~33 s | 73.43 / 21.28 / 71.80 | 21.54 dB |
+| Same as source (128), 25 MB | 128 kbps | 9.6 | ~189 kbps | ~33 s | 83.38 / 42.22 / 82.77 | 21.54 dB |
+
+The Auto row is an already existing output, so its encode time was not measured; the other variants encoded in ~33 s on this machine. Returning audio to 128 kbps at 20 MB takes ~6 MB out of the ~19.3 MB budget: video drops from ~205 to ~125 kbps, mean VMAF 85→73, minimum 45→21 — noticeable in complex scenes. The compromise is 96 kbps (SI-SDR 12→16 dB, VMAF 85→79) or a 25 MB limit with 128 kbps audio (VMAF 83, audio 21.5 dB). At 50 MB with 128 kbps audio, video keeps the native 1280×464 resolution.
 
 ## Waiting for the render
 
@@ -198,12 +221,19 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
   - `packages/hotkey_manager_windows` — fixes global hotkeys: the original 0.2.0 passed a USB HID usage to `RegisterHotKey` instead of a virtual key code and did not check the registration error. Now the HID usage is translated to a VK (letters, digits, Numpad, F1–F12, navigation), and errors are returned to Dart.
   - `packages/pasteboard` — fixes Windows `writeFiles`: the original did not call `EmptyClipboard()` before `SetClipboardData(CF_HDROP)` (the file was not copied when the clipboard was non-empty) and did not check errors; `Preferred DropEffect = copy` was added. The macOS/Linux implementation is taken from 0.5.0.
 
+## Versioning
+
+- Current version: **1.0.2** — stored in `VERSION`, `pubspec.yaml` (`1.0.2+4`) and `lib/version.dart`, and shown in the window footer.
+- Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: fixes and small improvements bump PATCH, `1.0.1 → 1.0.2`).
+- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.0.3` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.0.3`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` and `v1.0.2`.
+
 ## Building and development
 
 ```powershell
 flutter pub get
 flutter analyze
-flutter test                 # 45 unit tests: planner, scanner, config/migration, formatting, localization, hotkeys
+flutter test                 # 49 unit tests: planner, scanner, config/migration, formatting, localization, hotkeys
 flutter run -d windows       # debugging
 ```
 
@@ -236,6 +266,7 @@ lib/
   thumbnails.dart           lazy FFmpeg video previews + disk cache
   config_store.dart         OS paths, config.json, defaults, legacy Clip8 config migration
   l10n.dart                 Russian and English strings, system language detection, plurals, dates and units
+  version.dart              current app version (updated by tools/bump_version.ps1)
   models.dart / formatting.dart / cancellation.dart / logger.dart
   desktop/                  hotkey, clipboard, tray, autostart, system actions, single instance
   ui/file_browser.dart      built-in browser: navigation, list/tile views, previews, file selection
@@ -243,7 +274,8 @@ lib/
   ui/clip8_page.dart        screen, action panel, custom size and hotkey dialogs (internal file name kept)
 packages/                   local plugin forks
 test/                       unit tests
-tools/                      make_icons.py, build_windows.ps1
+tools/                      make_icons.py, build_windows.ps1, bump_version.ps1, SHARE_README.txt
+VERSION / CHANGELOG.md      release version and change history
 windows/ linux/ macos/      native Flutter runners
 dist/                       ready Windows build
 ```

@@ -14,6 +14,20 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+
+# Versioning: VERSION is the single source of truth for the release version;
+# pubspec.yaml carries version+build. Refuse to build if they drifted apart.
+$versionFile = Join-Path $root 'VERSION'
+$pubspecFile = Join-Path $root 'pubspec.yaml'
+if (Test-Path $versionFile) {
+    $releaseVersion = ([IO.File]::ReadAllText($versionFile)).Trim()
+    $pubText = [IO.File]::ReadAllText($pubspecFile)
+    if ($pubText -notmatch ('(?m)^version:\s*' + [regex]::Escape($releaseVersion) + '\+\d+\s*$')) {
+        throw "Version mismatch: VERSION=$releaseVersion but pubspec.yaml differs. Run tools\bump_version.ps1 first."
+    }
+    Write-Host "Building VideoCompressor $releaseVersion"
+}
+
 $hasNonAscii = @($root.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count -gt 0
 $stage = $null
 

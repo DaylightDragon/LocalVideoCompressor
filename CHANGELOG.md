@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to VideoCompressor are documented in this file.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the project uses [Semantic Versioning](https://semver.org/):
+`MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
+
+## [1.0.2] - 2026-12-20
+
+### Added
+- Audio quality control: **Audio** dropdown in the settings bar with `Auto`,
+  fixed `64 / 96 / 128 / 160 / 192 / 256 kbps` and `Same as source`
+  (`min(source audio bitrate, 320 kbps)`). Persisted as `audioMode`
+  (`auto` / `bitrate` / `source`) and `audioKbps` in `config.json`.
+- Source audio bitrate detection via ffprobe (`sourceAudioKbps`).
+- Video/audio bitrate split bar under the selected file's plan with a warning
+  when audio takes 33% or more of the total bitrate budget.
+- Clear error when a fixed audio bitrate leaves no room for video under the
+  selected size limit.
+- Project versioning: `VERSION`, `CHANGELOG.md`, `lib/version.dart`,
+  `tools/bump_version.ps1`; the footer shows the current version; the Windows
+  build script validates `VERSION` against `pubspec.yaml`.
+
+### Changed
+- Audio in the 10-minute animated short test (`THE_STARS_ARE_FALLING...`):
+  measured trade-offs are documented in the README (Auto 48 kbps vs fixed
+  96/128 kbps, and 25 MB limit with 128 kbps audio).
+
+## [1.0.1] - 2026-12-20
+
+Baseline before versioning: Russian/English UI with automatic system language
+detection, favourites and last-opened folder history, frameless custom window
+controls, height-based resolution ceiling for any aspect ratio, drag & drop,
+copyable path, mouse/keyboard navigation buttons, preview thumbnails with
+double-click opening the system player, full-width maximized layout, and a
+two-pass passlog fix for FFmpeg builds that index the audio stream.

@@ -512,6 +512,42 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Bitrates offered in the audio quality dropdown (includes a custom value
+  /// from config.json if it is not a standard preset).
+  List<int> get audioBitrateOptions {
+    final options = <int>[...kAudioBitratePresets];
+    if (!options.contains(config.audioKbps)) {
+      options.add(config.audioKbps);
+      options.sort();
+    }
+    return options;
+  }
+
+  /// Handles the audio dropdown: [kAudioOptionAuto], [kAudioOptionSource] or
+  /// a fixed bitrate in kbps. Persists the choice and recalculates the plan.
+  Future<void> setAudioOption(int value) async {
+    if (phase != AppPhase.idle) return;
+    final beforeMode = config.audioMode;
+    final beforeKbps = config.audioKbps;
+    if (value == kAudioOptionAuto) {
+      config.audioMode = AudioQualityMode.auto;
+      // Auto starts from the standard adaptive preference; the last fixed
+      // bitrate should not silently change how Auto behaves.
+      config.audioKbps = kDefaultAudioKbps;
+    } else if (value == kAudioOptionSource) {
+      config.audioMode = AudioQualityMode.source;
+    } else {
+      config.audioMode = AudioQualityMode.bitrate;
+      config.audioKbps = value.clamp(32, 320);
+    }
+    if (beforeMode == config.audioMode && beforeKbps == config.audioKbps) return;
+    actionError = null;
+    idleInfoMessage = null;
+    await _saveConfig();
+    _recomputePlan();
+    notifyListeners();
+  }
+
   List<int> get maxHeightOptions {
     final options = <int>[...kMaxHeightPresets];
     if (!options.contains(config.maxHeight)) {
@@ -568,6 +604,7 @@ class AppController extends ChangeNotifier {
           media,
           config.targetMB,
           preferredAudioKbps: config.audioKbps,
+          audioMode: config.audioMode,
           maxHeight: config.maxHeight,
         );
         detailsError = null;
@@ -601,6 +638,7 @@ class AppController extends ChangeNotifier {
         media,
         config.targetMB,
         preferredAudioKbps: config.audioKbps,
+        audioMode: config.audioMode,
         maxHeight: config.maxHeight,
       );
       detailsError = null;

@@ -196,6 +196,9 @@ class MediaProbe {
       hasAudio: audio != null,
       audioChannels: audio == null ? 0 : (_toInt(audio['channels']) ?? 0),
       audioSampleRate: audio == null ? 0 : (_toInt(audio['sample_rate']) ?? 0),
+      sourceAudioKbps: audio == null
+          ? 0
+          : (((_toInt(audio['bit_rate']) ?? 0) / 1000).round()),
     );
   }
 }
@@ -237,6 +240,7 @@ class CompressionPlanner {
     MediaInfo media,
     double targetMB, {
     int preferredAudioKbps = 96,
+    AudioQualityMode audioMode = AudioQualityMode.auto,
     double bitrateScale = 1.0,
     double minBpp = defaultMinBpp,
     int maxHeight = 1080,
@@ -250,11 +254,30 @@ class CompressionPlanner {
 
     var audioKbps = 0;
     if (media.hasAudio) {
-      audioKbps = preferredAudioKbps.clamp(32, 320);
-      if (totalKbps < 450) audioKbps = math.min(audioKbps, 64);
-      if (totalKbps < 260) audioKbps = math.min(audioKbps, 48);
-      if (totalKbps - audioKbps < 96) {
-        audioKbps = math.max(24, math.min(audioKbps, (totalKbps * 0.22).floor()));
+      switch (audioMode) {
+        case AudioQualityMode.auto:
+          audioKbps = preferredAudioKbps.clamp(32, 320);
+          if (totalKbps < 450) audioKbps = math.min(audioKbps, 64);
+          if (totalKbps < 260) audioKbps = math.min(audioKbps, 48);
+          if (totalKbps - audioKbps < 96) {
+            audioKbps = math.max(24, math.min(audioKbps, (totalKbps * 0.22).floor()));
+          }
+        case AudioQualityMode.bitrate:
+          audioKbps = preferredAudioKbps.clamp(32, 320);
+        case AudioQualityMode.source:
+          // "Same as source": preserve the source audio bitrate, capped at
+          // the AAC ceiling; fall back to 192 kbps when ffprobe did not
+          // report a bitrate.
+          final source = media.sourceAudioKbps > 0 ? media.sourceAudioKbps : 192;
+          audioKbps = source.clamp(24, kMaxAudioSourceKbps);
+      }
+      if (audioMode != AudioQualityMode.auto && totalKbps - audioKbps < 20) {
+        throw Clip8Exception(
+          S.audioTooHighForLimit(
+            '$audioKbps ${S.kbpsUnit}',
+            formatTargetLabel(targetMB),
+          ),
+        );
       }
     }
     final videoKbps = (totalKbps - audioKbps).floor();
@@ -421,6 +444,7 @@ class CompressionService {
           media,
           targetMB,
           preferredAudioKbps: config.audioKbps,
+          audioMode: config.audioMode,
           bitrateScale: scale,
           maxHeight: config.maxHeight,
         );

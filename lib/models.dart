@@ -44,6 +44,31 @@ const List<double> kTargetPresetsMB = [8, 10, 12, 20, 25, 50, 100];
 /// Resolution ceilings offered in the UI / accepted by config.json.
 const List<int> kMaxHeightPresets = [2160, 1440, 1080, 720, 480, 360];
 
+/// Audio bitrates (kbps) offered as fixed presets in the UI.
+const List<int> kAudioBitratePresets = [64, 96, 128, 160, 192, 256];
+
+/// Sentinel option values for the audio quality dropdown.
+const int kAudioOptionAuto = 0;
+const int kAudioOptionSource = -1;
+const int kDefaultAudioKbps = 96;
+
+/// Upper cap when matching the source audio bitrate (kbps).
+const int kMaxAudioSourceKbps = 320;
+
+/// How the audio bitrate is chosen for a compression plan.
+enum AudioQualityMode {
+  /// Adaptive balance (previous behaviour): the preferred bitrate is reduced
+  /// automatically on long or tight clips.
+  auto,
+
+  /// Reserve the fixed [AppConfig.audioKbps] for audio, giving the rest to
+  /// video.
+  bitrate,
+
+  /// Match the source audio bitrate, capped at [kMaxAudioSourceKbps].
+  source,
+}
+
 class AppConfig {
   AppConfig({
     required this.outputFolder,
@@ -53,6 +78,7 @@ class AppConfig {
     this.hotkey = kDefaultHotkey,
     this.preset = kDefaultPreset,
     this.audioKbps = 96,
+    this.audioMode = AudioQualityMode.auto,
     this.ffmpegPath = 'ffmpeg',
     this.ffprobePath = 'ffprobe',
     this.maxListedFiles = 40,
@@ -80,7 +106,12 @@ class AppConfig {
   /// x264 preset: slower = smaller/better, faster = quicker.
   String preset;
 
+  /// Preference used by [AudioQualityMode.auto] and the exact bitrate (kbps)
+  /// reserved for audio in [AudioQualityMode.bitrate].
   int audioKbps;
+
+  /// Audio allocation policy; see [AudioQualityMode].
+  AudioQualityMode audioMode;
   String ffmpegPath;
   String ffprobePath;
   int maxListedFiles;
@@ -98,6 +129,7 @@ class AppConfig {
         'hotkey': hotkey,
         'preset': preset,
         'audioKbps': audioKbps,
+        'audioMode': audioMode.name,
         'ffmpegPath': ffmpegPath,
         'ffprobePath': ffprobePath,
         'maxListedFiles': maxListedFiles,
@@ -151,6 +183,7 @@ class AppConfig {
       hotkey: asString(json['hotkey'], kDefaultHotkey),
       preset: asString(json['preset'], kDefaultPreset),
       audioKbps: asInt(json['audioKbps'], 96),
+      audioMode: _parseAudioMode(json['audioMode']),
       ffmpegPath: asString(json['ffmpegPath'], 'ffmpeg'),
       ffprobePath: asString(json['ffprobePath'], 'ffprobe'),
       maxListedFiles: asInt(json['maxListedFiles'], 40),
@@ -162,6 +195,8 @@ class AppConfig {
     if (targetMB.isNaN || targetMB.isInfinite) targetMB = kDefaultTargetMB;
     targetMB = double.parse(targetMB.clamp(0.5, 2000.0).toStringAsFixed(1));
     audioKbps = audioKbps.clamp(32, 320);
+    // audioMode is validated by _parseAudioMode when loading JSON; keep it
+    // as-is for programmatic construction (enum guarantees a valid value).
     maxListedFiles = maxListedFiles.clamp(5, 500);
     maxHeight = maxHeight.clamp(240, 4320);
     final normalizedPreset = preset.toLowerCase().trim();
@@ -194,6 +229,14 @@ class AppConfig {
     }
     favoriteFolders = cleaned;
   }
+}
+
+AudioQualityMode _parseAudioMode(dynamic value) {
+  final raw = value is String ? value.trim().toLowerCase() : '';
+  for (final mode in AudioQualityMode.values) {
+    if (mode.name == raw) return mode;
+  }
+  return AudioQualityMode.auto;
 }
 
 class VideoFile {
@@ -236,6 +279,7 @@ class MediaInfo {
     required this.hasAudio,
     required this.audioChannels,
     required this.audioSampleRate,
+    this.sourceAudioKbps = 0,
   });
 
   final String path;
@@ -250,6 +294,9 @@ class MediaInfo {
   final bool hasAudio;
   final int audioChannels;
   final int audioSampleRate;
+
+  /// Source audio bitrate in kbps (0 when ffprobe did not report it).
+  final int sourceAudioKbps;
 }
 
 class CompressionPlan {

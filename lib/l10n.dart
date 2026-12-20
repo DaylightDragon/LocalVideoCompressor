@@ -1,5 +1,7 @@
 import 'dart:ui' show Locale;
 
+import 'version.dart';
+
 /// Supported UI languages. Russian is chosen when the system UI language is
 /// Russian; every other system language falls back to English.
 const String kLanguageEnglish = 'en';
@@ -471,6 +473,38 @@ class AppStrings {
             'A lower ceiling gives a cleaner picture within the same limit.',
       );
 
+  String get audioLabel => _t('Звук', 'Audio');
+  String get audioAutoOption => _t('Авто', 'Auto');
+  String get audioSourceOption => _t('Как в оригинале', 'Same as source');
+  String get audioTooltip => _t(
+        'Качество звука. «Авто» — баланс: на длинных и тесных роликах битрейт звука снижается автоматически (до 48–96 кбит/с). '
+            'Фиксированные значения (64–256 кбит/с) резервируют выбранный битрейт под звук и уменьшают битрейт видео. '
+            '«Как в оригинале» — min(битрейт звука исходника, 320 кбит/с).',
+        'Audio quality. "Auto" balances: on long or tight clips the audio bitrate is reduced automatically (down to 48–96 kbps). '
+            'Fixed values (64–256 kbps) reserve the chosen bitrate for audio and reduce the video bitrate. '
+            '"Same as source" = min(source audio bitrate, 320 kbps).',
+      );
+  String audioSourceBitrate(int kbps) => _t(
+        'Битрейт звука в исходнике: $kbps кбит/с.',
+        'Source audio bitrate: $kbps kbps.',
+      );
+  String audioTooHighForLimit(String audio, String limit) => _t(
+        'Звук $audio не помещается в лимит $limit: не остаётся места под видео. '
+            'Увеличьте лимит или выберите звук ниже.',
+        'Audio $audio does not fit into the $limit limit: no room is left for video. '
+            'Increase the limit or choose a lower audio bitrate.',
+      );
+  String videoShareLabel(int percent) => _t('видео $percent%', 'video $percent%');
+  String audioShareLabel(int percent) => _t('звук $percent%', 'audio $percent%');
+  String bitrateSplitTooltip(String video, String audio, int videoPct, int audioPct) => _t(
+        'Бюджет битрейта: видео ~$video ($videoPct%) · звук $audio ($audioPct%)',
+        'Bitrate budget: video ~$video ($videoPct%) · audio $audio ($audioPct%)',
+      );
+  String audioBudgetWarning(int audioPct) => _t(
+        'Звук забирает $audioPct% битрейта — видео может заметно потерять в качестве.',
+        'Audio takes $audioPct% of the bitrate — video quality may drop noticeably.',
+      );
+
   // ---- Clip8 page: file details / status -----------------------------------
 
   String get noVideoSelectedHint => _t(
@@ -600,8 +634,8 @@ class AppStrings {
       _t('Вернуться к проводнику и выбрать следующий файл', 'Return to the browser and pick the next file');
 
   String get footerLeft => _t(
-        'ОРИГИНАЛЫ НЕ ИЗМЕНЯЮТСЯ  ·  FFMPEG  ·  ЛОКАЛЬНО',
-        'ORIGINALS ARE NEVER MODIFIED  ·  FFMPEG  ·  LOCAL',
+        'ОРИГИНАЛЫ НЕ ИЗМЕНЯЮТСЯ  ·  FFMPEG  ·  ЛОКАЛЬНО  ·  v$kAppVersion',
+        'ORIGINALS ARE NEVER MODIFIED  ·  FFMPEG  ·  LOCAL  ·  v$kAppVersion',
       );
   String get footerRight => _t(
         'Enter — действие  ·  F5 — обновить  ·  Ctrl+O — файл  ·  Esc — в трей',
