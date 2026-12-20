@@ -179,7 +179,11 @@ Future<void> main(List<String> args) async {
         unawaited(handleHotkeyToggle());
       });
   controller.hotkeyUnregisterer = hotkeyService.unregister;
-  await controller.resumeCurrentHotkey();
+  controller.hotkeySuspender = hotkeyService.suspend;
+  // Don't block the first frame on the Wayland GlobalShortcuts portal: the
+  // desktop permission dialog is shown asynchronously and may wait for the
+  // user while the app window is already visible.
+  unawaited(controller.resumeCurrentHotkey());
 
   final autostart = AutostartService(log: log);
   late final TrayService tray;

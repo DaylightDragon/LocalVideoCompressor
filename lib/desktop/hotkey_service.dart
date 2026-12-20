@@ -147,14 +147,140 @@ const Map<String, PhysicalKeyboardKey> _keys = {
   'right': PhysicalKeyboardKey.arrowRight,
 };
 
+enum HotkeyRegistrationStatus { ok, cancelled, unavailable, failed }
+
+/// True when the desktop is GNOME (or a GNOME-based shell). GNOME's portal
+/// does not implement GlobalShortcuts, so there we fall back to a custom
+/// keybinding in the media-keys settings that launches this executable.
+bool get isGnomeSession {
+  final desktop = (Platform.environment['XDG_CURRENT_DESKTOP'] ?? '').toLowerCase();
+  final session = (Platform.environment['XDG_SESSION_DESKTOP'] ?? '').toLowerCase();
+  return desktop.contains('gnome') ||
+      desktop == 'ubuntu' ||
+      session.contains('gnome') ||
+      session == 'ubuntu';
+}
+
+/// Maps a key name used in config specs (e.g. `numpad7`) to an XKB keysym
+/// name, which is what the GlobalShortcuts portal and GNOME accelerators use.
+String? _xkbKeyName(String keyName) {
+  final lower = keyName.toLowerCase();
+  if (lower.length == 1) return lower;
+  final fn = RegExp(r'^f(\d+)$').firstMatch(lower);
+  if (fn != null) return 'F${fn.group(1)}';
+  if (lower.startsWith('numpad')) return 'KP_${lower.substring(6)}';
+  const special = {
+    'space': 'space',
+    'enter': 'Return',
+    'tab': 'Tab',
+    'escape': 'Escape',
+    'esc': 'Escape',
+    'backspace': 'BackSpace',
+    'insert': 'Insert',
+    'delete': 'Delete',
+    'home': 'Home',
+    'end': 'End',
+    'pageup': 'Page_Up',
+    'pagedown': 'Page_Down',
+    'up': 'Up',
+    'down': 'Down',
+    'left': 'Left',
+    'right': 'Right',
+  };
+  return special[lower];
+}
+
+/// Converts a parsed binding into the XDG shortcuts trigger syntax used by
+/// org.freedesktop.portal.GlobalShortcuts, e.g. `CTRL+ALT+KP_7`.
+String? portalTriggerFromBinding(HotkeyBinding binding) {
+  final keyName = hotkeyKeyNameForPhysicalKey(binding.key);
+  final key = keyName == null ? null : _xkbKeyName(keyName);
+  if (key == null) return null;
+  final parts = <String>[];
+  if (binding.modifiers.contains(HotKeyModifier.control)) parts.add('CTRL');
+  if (binding.modifiers.contains(HotKeyModifier.alt)) parts.add('ALT');
+  if (binding.modifiers.contains(HotKeyModifier.shift)) parts.add('SHIFT');
+  if (binding.modifiers.contains(HotKeyModifier.meta)) parts.add('LOGO');
+  parts.add(key);
+  return parts.join('+');
+}
+
+/// Converts a parsed binding into GTK/GNOME accelerator syntax, e.g.
+/// `<Alt>KP_7` or `<Control><Alt>t`.
+String? gnomeAcceleratorFromBinding(HotkeyBinding binding) {
+  final keyName = hotkeyKeyNameForPhysicalKey(binding.key);
+  final key = keyName == null ? null : _xkbKeyName(keyName);
+  if (key == null) return null;
+  final buffer = StringBuffer();
+  if (binding.modifiers.contains(HotKeyModifier.control)) buffer.write('<Control>');
+  if (binding.modifiers.contains(HotKeyModifier.alt)) buffer.write('<Alt>');
+  if (binding.modifiers.contains(HotKeyModifier.shift)) buffer.write('<Shift>');
+  if (binding.modifiers.contains(HotKeyModifier.meta)) buffer.write('<Super>');
+  buffer.write(key);
+  return buffer.toString();
+}
+
+String _gvariantString(String value) {
+  final escaped = value.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+  return "'$escaped'";
+}
+
+String _shellQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
+
 class HotkeyService {
-  Future<bool> register(String spec, VoidCallback onPressed) async {
+  static const MethodChannel _portalChannel = MethodChannel('dev.videocompressor.app/hotkey');
+
+  static const String _gnomeMediaKeysSchema = 'org.gnome.settings-daemon.plugins.media-keys';
+  static const String _gnomeCustomPath =
+      '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/videocompressor/';
+  static const String _gnomeCustomSchema =
+      'org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$_gnomeCustomPath';
+
+  VoidCallback? _onPressed;
+  bool _suppressActivation = false;
+  bool _portalHandlerInstalled = false;
+  bool _portalSessionActive = false;
+  String? _portalActiveSpec;
+  bool _gnomeBound = false;
+  String? _gnomeActiveSpec;
+
+  Future<HotkeyRegistrationStatus> register(String spec, VoidCallback onPressed) async {
     // hotkey_manager_linux uses keybinder (XGrabKey, X11 only). Under Wayland
     // the plugin still returns true even though no global key is delivered;
-    // report unavailable so the UI shows the tray/relaunch fallback notice.
-    if (isWaylandSession) return false;
+    // ask the XDG Desktop Portal instead, and fall back to GNOME's custom
+    // keybinding settings when the portal has no GlobalShortcuts interface.
+    if (isWaylandSession) {
+      final binding = HotkeyBinding.tryParse(spec) ?? HotkeyBinding.tryParse(kDefaultHotkey);
+      if (binding == null) return HotkeyRegistrationStatus.failed;
+      _onPressed = onPressed;
+      _suppressActivation = false;
+
+      if (_portalSessionActive && _portalActiveSpec == binding.spec) {
+        return HotkeyRegistrationStatus.ok;
+      }
+      if (_gnomeBound && _gnomeActiveSpec == binding.spec) {
+        return HotkeyRegistrationStatus.ok;
+      }
+
+      final trigger = portalTriggerFromBinding(binding);
+      final portal = trigger == null
+          ? HotkeyRegistrationStatus.failed
+          : await _registerPortal(trigger, binding.spec);
+      if (portal == HotkeyRegistrationStatus.ok ||
+          portal == HotkeyRegistrationStatus.cancelled) {
+        return portal;
+      }
+      if (isGnomeSession) {
+        _unregisterGnome();
+        final gnome = _registerGnome(binding);
+        if (gnome == HotkeyRegistrationStatus.ok) return gnome;
+        return portal == HotkeyRegistrationStatus.unavailable ? gnome : portal;
+      }
+      return portal;
+    }
+
     final binding = HotkeyBinding.tryParse(spec) ?? HotkeyBinding.tryParse(kDefaultHotkey);
-    if (binding == null) return false;
+    if (binding == null) return HotkeyRegistrationStatus.failed;
     await unregister();
     try {
       final hotKey = HotKey(
@@ -163,13 +289,136 @@ class HotkeyService {
         scope: HotKeyScope.system,
       );
       await hotKeyManager.register(hotKey, keyDownHandler: (_) => onPressed());
-      return true;
+      return HotkeyRegistrationStatus.ok;
     } catch (_) {
-      return false;
+      return HotkeyRegistrationStatus.failed;
     }
   }
 
+  /// Temporarily ignores the Wayland portal shortcut while the in-app hotkey
+  /// recorder is open, without closing the portal session (so cancelling the
+  /// recorder does not require going through the system dialog again).
+  Future<void> suspend() async {
+    if (isWaylandSession && _portalSessionActive) {
+      _suppressActivation = true;
+      return;
+    }
+    await unregister();
+  }
+
+  Future<HotkeyRegistrationStatus> _registerPortal(String trigger, String spec) async {
+    if (!_portalHandlerInstalled) {
+      _portalHandlerInstalled = true;
+      _portalChannel.setMethodCallHandler((call) async {
+        if (call.method == 'activated' && !_suppressActivation) {
+          _onPressed?.call();
+        }
+        return null;
+      });
+    }
+    try {
+      final result = await _portalChannel.invokeMapMethod<String, dynamic>('register', {
+        'trigger': trigger,
+        'description': 'Show or hide the VideoCompressor window',
+      });
+      final status = result?['status'] as String?;
+      switch (status) {
+        case 'ok':
+          _portalSessionActive = true;
+          _portalActiveSpec = spec;
+          return HotkeyRegistrationStatus.ok;
+        case 'cancelled':
+          _portalSessionActive = false;
+          _portalActiveSpec = null;
+          return HotkeyRegistrationStatus.cancelled;
+        case 'unavailable':
+          _portalSessionActive = false;
+          _portalActiveSpec = null;
+          return HotkeyRegistrationStatus.unavailable;
+        default:
+          _portalSessionActive = false;
+          _portalActiveSpec = null;
+          return HotkeyRegistrationStatus.failed;
+      }
+    } on MissingPluginException {
+      return HotkeyRegistrationStatus.unavailable;
+    } catch (_) {
+      return HotkeyRegistrationStatus.failed;
+    }
+  }
+
+  HotkeyRegistrationStatus _registerGnome(HotkeyBinding binding) {
+    final accelerator = gnomeAcceleratorFromBinding(binding);
+    if (accelerator == null) return HotkeyRegistrationStatus.failed;
+    try {
+      final entries = _gnomeCustomPaths();
+      if (!entries.contains(_gnomeCustomPath)) entries.add(_gnomeCustomPath);
+      final listValue = entries.isEmpty
+          ? '@as []'
+          : '[${entries.map(_gvariantString).join(', ')}]';
+      if (!_gsettingsSet(_gnomeMediaKeysSchema, 'custom-keybindings', listValue)) {
+        return HotkeyRegistrationStatus.failed;
+      }
+      final command = _shellQuote(Platform.resolvedExecutable);
+      final ok = _gsettingsSet(_gnomeCustomSchema, 'name', _gvariantString('VideoCompressor')) &&
+          _gsettingsSet(_gnomeCustomSchema, 'command', _gvariantString(command)) &&
+          _gsettingsSet(_gnomeCustomSchema, 'binding', _gvariantString(accelerator));
+      if (!ok) return HotkeyRegistrationStatus.failed;
+      _gnomeBound = true;
+      _gnomeActiveSpec = binding.spec;
+      return HotkeyRegistrationStatus.ok;
+    } catch (_) {
+      return HotkeyRegistrationStatus.failed;
+    }
+  }
+
+  List<String> _gnomeCustomPaths() {
+    final result = Process.runSync(
+      'gsettings',
+      const ['get', _gnomeMediaKeysSchema, 'custom-keybindings'],
+    );
+    if (result.exitCode != 0) return <String>[];
+    final text = '${result.stdout}'.trim();
+    return RegExp(r"'([^']*)'")
+        .allMatches(text)
+        .map((m) => m.group(1)!)
+        .where((path) => path.isNotEmpty)
+        .toList();
+  }
+
+  bool _gsettingsSet(String schema, String key, String value) {
+    final result = Process.runSync('gsettings', ['set', schema, key, value]);
+    return result.exitCode == 0;
+  }
+
+  void _unregisterGnome() {
+    if (!_gnomeBound) return;
+    _gnomeBound = false;
+    _gnomeActiveSpec = null;
+    try {
+      final entries = _gnomeCustomPaths()..remove(_gnomeCustomPath);
+      final listValue = entries.isEmpty
+          ? '@as []'
+          : '[${entries.map(_gvariantString).join(', ')}]';
+      _gsettingsSet(_gnomeMediaKeysSchema, 'custom-keybindings', listValue);
+      for (final key in const ['name', 'command', 'binding']) {
+        Process.runSync('gsettings', ['reset', _gnomeCustomSchema, key]);
+      }
+    } catch (_) {}
+  }
+
   Future<void> unregister() async {
+    if (isWaylandSession) {
+      if (_portalSessionActive || _portalHandlerInstalled) {
+        try {
+          await _portalChannel.invokeMethod('unregister');
+        } catch (_) {}
+        _portalSessionActive = false;
+        _portalActiveSpec = null;
+      }
+      _unregisterGnome();
+      return;
+    }
     try {
       await hotKeyManager.unregisterAll();
     } catch (_) {}

@@ -69,6 +69,8 @@ class AppController extends ChangeNotifier {
   // ---- Hotkey / notices -------------------------------------------------
   bool hotkeyRegistered = false;
   bool hotkeyFallbackUsed = false;
+  bool hotkeyRegistrationPending = false;
+  HotkeyRegistrationStatus hotkeyRegistrationStatus = HotkeyRegistrationStatus.failed;
   String activeHotkeySpec = kDefaultHotkey;
   String? configWarning;
   String? configSaveError;
@@ -128,8 +130,9 @@ class AppController extends ChangeNotifier {
 
   /// Injected from main.dart. The callback receives the key-down handler that
   /// main wires to the show/hide toggle.
-  Future<bool> Function(String spec, void Function() onPressed)? hotkeyRegisterer;
+  Future<HotkeyRegistrationStatus> Function(String spec, void Function() onPressed)? hotkeyRegisterer;
   Future<void> Function()? hotkeyUnregisterer;
+  Future<void> Function()? hotkeySuspender;
 
   // ---- Folder scan / selection -----------------------------------------
   List<VideoFile> files = [];
@@ -1002,38 +1005,46 @@ class AppController extends ChangeNotifier {
   /// then Videos → home → root/first drive.
   String get startFolder => resolveInitialFolder(config);
 
-  Future<bool> _registerHotkeySpec(String spec) async {
+  Future<HotkeyRegistrationStatus> _registerHotkeySpec(String spec) async {
     final registerer = hotkeyRegisterer;
-    if (registerer == null) return false;
+    if (registerer == null) return HotkeyRegistrationStatus.unavailable;
     try {
       return await registerer(spec, () {
         unawaited(handleShowRequest());
       });
     } catch (error) {
       log.error('hotkey register failed ($spec)', error);
-      return false;
+      return HotkeyRegistrationStatus.failed;
     }
   }
 
   /// Registers the currently configured hotkey (or Alt+Numpad7 if config has
   /// an invalid value). Also used by main.dart during startup.
   Future<void> resumeCurrentHotkey() async {
-    await hotkeyUnregisterer?.call();
     final configured = config.hotkey;
     final valid = isValidHotkeySpec(configured);
     final effective = valid ? configured : kDefaultHotkey;
-    final ok = await _registerHotkeySpec(effective);
+    hotkeyRegistrationPending = true;
+    notifyListeners();
+    final outcome = await _registerHotkeySpec(effective);
     activeHotkeySpec = effective;
-    hotkeyRegistered = ok;
+    hotkeyRegistered = outcome == HotkeyRegistrationStatus.ok;
+    hotkeyRegistrationStatus = outcome;
     hotkeyFallbackUsed = !valid;
-    log.info('hotkey: configured="$configured" effective="$effective" registered=$ok');
+    hotkeyRegistrationPending = false;
+    log.info('hotkey: configured="$configured" effective="$effective" status=${outcome.name}');
     notifyListeners();
   }
 
   /// Temporarily releases the global hotkey while the recorder dialog is open,
   /// so pressing the current combination does not trigger show/hide.
   Future<void> suspendHotkey() async {
-    await hotkeyUnregisterer?.call();
+    final suspender = hotkeySuspender;
+    if (suspender != null) {
+      await suspender();
+    } else {
+      await hotkeyUnregisterer?.call();
+    }
     hotkeyRegistered = false;
     log.info('hotkey: temporarily suspended for editing');
     notifyListeners();
@@ -1050,13 +1061,16 @@ class AppController extends ChangeNotifier {
     }
 
     final previousConfigured = config.hotkey;
-    await hotkeyUnregisterer?.call();
-    final ok = await _registerHotkeySpec(normalized);
-    if (ok) {
+    hotkeyRegistrationPending = true;
+    notifyListeners();
+    final outcome = await _registerHotkeySpec(normalized);
+    if (outcome == HotkeyRegistrationStatus.ok) {
       config.hotkey = normalized;
       await _saveConfig();
       activeHotkeySpec = normalized;
       hotkeyRegistered = true;
+      hotkeyRegistrationStatus = outcome;
+      hotkeyRegistrationPending = false;
       hotkeyFallbackUsed = false;
       log.info('hotkey: changed to "$normalized"');
       notifyListeners();
@@ -1065,12 +1079,18 @@ class AppController extends ChangeNotifier {
 
     final previousValid = isValidHotkeySpec(previousConfigured);
     final rollbackSpec = previousValid ? previousConfigured : kDefaultHotkey;
-    final restored = await _registerHotkeySpec(rollbackSpec);
+    final rollbackOutcome = await _registerHotkeySpec(rollbackSpec);
     activeHotkeySpec = rollbackSpec;
-    hotkeyRegistered = restored;
+    hotkeyRegistered = rollbackOutcome == HotkeyRegistrationStatus.ok;
+    hotkeyRegistrationStatus = rollbackOutcome;
+    hotkeyRegistrationPending = false;
     hotkeyFallbackUsed = !previousValid;
-    log.error('hotkey: could not register "$normalized"; rollback="$rollbackSpec" restored=$restored');
+    log.error('hotkey: could not register "$normalized" (${outcome.name}); '
+        'rollback="$rollbackSpec" status=${rollbackOutcome.name}');
     notifyListeners();
+    if (outcome == HotkeyRegistrationStatus.cancelled) {
+      return S.hotkeyAssignCancelled(formatHotkey(normalized), formatHotkey(rollbackSpec));
+    }
     return S.hotkeyAssignFailed(formatHotkey(normalized), formatHotkey(rollbackSpec));
   }
 
@@ -1078,11 +1098,15 @@ class AppController extends ChangeNotifier {
 
   String? get systemNotice {
     final parts = <String>[];
-    if (!Platform.isAndroid) {
+    if (!Platform.isAndroid && !hotkeyRegistrationPending) {
       if (!hotkeyRegistered) {
-        parts.add(isWaylandSession
-            ? S.hotkeyWaylandUnavailable(formatHotkey(activeHotkeySpec))
-            : S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
+        if (isWaylandSession && hotkeyRegistrationStatus == HotkeyRegistrationStatus.cancelled) {
+          parts.add(S.hotkeyPermissionDenied(formatHotkey(activeHotkeySpec)));
+        } else if (isWaylandSession) {
+          parts.add(S.hotkeyWaylandUnavailable(formatHotkey(activeHotkeySpec)));
+        } else {
+          parts.add(S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
+        }
       } else if (hotkeyFallbackUsed) {
         parts.add(S.hotkeyConfigNotRecognized(formatHotkey(activeHotkeySpec)));
       }

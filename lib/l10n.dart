@@ -158,6 +158,18 @@ class AppStrings {
             'you can bind a system shortcut that launches VideoCompressor.',
       );
 
+  String hotkeyPermissionDenied(String spec) => _t(
+        'Разрешение на глобальную горячую клавишу $spec не выдано в системном диалоге. '
+            'Нажмите на клавишу в заголовке окна, чтобы запросить его снова.',
+        'Permission for the global hotkey $spec was not granted in the system dialog. '
+            'Click the hotkey in the header to request it again.',
+      );
+
+  String hotkeyAssignCancelled(String normalized, String rollback) => _t(
+        'Назначение $normalized отменено в системном диалоге. Оставлено $rollback.',
+        'Assigning $normalized was cancelled in the system dialog. Kept $rollback.',
+      );
+
   String settingsNotSaved(Object error) =>
       _t('Настройки не сохранены: $error', 'Settings were not saved: $error');
 

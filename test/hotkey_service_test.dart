@@ -29,6 +29,18 @@ void main() {
     expect(isValidHotkeySpec(''), isFalse);
   });
 
+  test('maps bindings to portal trigger and GNOME accelerator syntax', () {
+    final numpad = HotkeyBinding.tryParse('Alt+Numpad7')!;
+    expect(portalTriggerFromBinding(numpad), 'ALT+KP_7');
+    expect(gnomeAcceleratorFromBinding(numpad), '<Alt>KP_7');
+    final combo = HotkeyBinding.tryParse('Ctrl+Shift+V')!;
+    expect(portalTriggerFromBinding(combo), 'CTRL+SHIFT+v');
+    expect(gnomeAcceleratorFromBinding(combo), '<Control><Shift>v');
+    final superAlt = HotkeyBinding.tryParse('Win+Alt+Space')!;
+    expect(portalTriggerFromBinding(superAlt), 'ALT+LOGO+space');
+    expect(gnomeAcceleratorFromBinding(superAlt), '<Alt><Super>space');
+  });
+
   test('detects Wayland vs X11 sessions', () {
     expect(detectWaylandSession(const {'XDG_SESSION_TYPE': 'wayland'}), isTrue);
     expect(detectWaylandSession(const {'XDG_SESSION_TYPE': 'WAYLAND'}), isTrue);
