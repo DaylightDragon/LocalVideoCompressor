@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.7.1] - 2026-12-20
+
+### Fixed
+- Favorites sidebar: the remove ("×") buttons and hover highlight no longer
+  overlap the overlay scrollbar / sit cramped at the right edge. The sidebar
+  is slightly wider (172 px), the list reserves a 12 px right gutter for the
+  scrollbar, and each remove button is a 28×28 rounded target with a 4 px
+  right margin and a slightly larger 14.5 px icon.
+
 ## [1.7.0] - 2026-12-20
 
 ### Added

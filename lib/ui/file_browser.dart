@@ -1096,13 +1096,15 @@ class FileBrowserState extends State<FileBrowser> {
     }
 
     return Container(
-      width: 156,
+      width: 172,
       decoration: const BoxDecoration(
         color: Color(0xFFF7F8FA),
         border: Border(right: BorderSide(color: ClipColors.border)),
       ),
       child: ListView(
-        padding: const EdgeInsets.only(bottom: 8),
+        // Reserve a gutter on the right for the overlay scrollbar so sidebar
+        // labels and the remove-favorite button never sit underneath it.
+        padding: const EdgeInsets.only(right: 12, bottom: 8),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(11, 5, 4, 1),
@@ -1973,7 +1975,7 @@ class _FavoriteSidebarItem extends StatelessWidget {
                         left: BorderSide(color: active ? ClipColors.accent : Colors.transparent, width: 2),
                       ),
                     ),
-                    padding: const EdgeInsets.only(left: 9, right: 3),
+                    padding: const EdgeInsets.only(left: 9, right: 4),
                     child: Row(
                       children: [
                         Icon(Icons.folder_outlined, size: 14.5, color: active ? ClipColors.accent : fg),
@@ -1997,19 +1999,23 @@ class _FavoriteSidebarItem extends StatelessWidget {
                 ),
               ),
             ),
-            Tooltip(
-              message: S.browserRemoveFavoriteTooltip,
-              waitDuration: const Duration(milliseconds: 500),
-              child: InkWell(
-                onTap: onRemove,
-                hoverColor: const Color(0x14B42318),
-                child: SizedBox(
-                  width: 22,
-                  height: 28,
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 13.5,
-                    color: onRemove == null ? ClipColors.faint : ClipColors.muted,
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Tooltip(
+                message: S.browserRemoveFavoriteTooltip,
+                waitDuration: const Duration(milliseconds: 500),
+                child: InkWell(
+                  onTap: onRemove,
+                  borderRadius: BorderRadius.circular(3),
+                  hoverColor: const Color(0x14B42318),
+                  child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 14.5,
+                      color: onRemove == null ? ClipColors.faint : ClipColors.muted,
+                    ),
                   ),
                 ),
               ),
