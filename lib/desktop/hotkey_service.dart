@@ -334,7 +334,7 @@ class HotkeyService {
     try {
       final result = await _portalChannel.invokeMapMethod<String, dynamic>('register', {
         'trigger': trigger,
-        'description': 'Show or hide the VideoCompressor window',
+        'description': 'Show or hide the Video Compressor window',
         'forcePrompt': forcePrompt,
       });
       final status = result?['status'] as String?;
@@ -384,7 +384,7 @@ class HotkeyService {
         return HotkeyRegistrationStatus.failed;
       }
       final command = _shellQuote(Platform.resolvedExecutable);
-      final ok = _gsettingsSet(_gnomeCustomSchema, 'name', _gvariantString('VideoCompressor')) &&
+      final ok = _gsettingsSet(_gnomeCustomSchema, 'name', _gvariantString('Video Compressor')) &&
           _gsettingsSet(_gnomeCustomSchema, 'command', _gvariantString(command)) &&
           _gsettingsSet(_gnomeCustomSchema, 'binding', _gvariantString(accelerator));
       if (!ok) return HotkeyRegistrationStatus.failed;

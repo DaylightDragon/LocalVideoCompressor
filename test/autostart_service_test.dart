@@ -14,6 +14,7 @@ void main() {
     final entry = buildLinuxAutostartEntry('/opt/Video Compressor/videocompressor');
     expect(entry, contains('[Desktop Entry]'));
     expect(entry, contains('Type=Application'));
+    expect(entry, contains('Name=Video Compressor'));
     expect(entry, contains('Exec="/opt/Video Compressor/videocompressor" --autostart'));
     expect(entry, contains('Terminal=false'));
     expect(entry, contains('StartupNotify=false'));
@@ -32,3 +33,5 @@ void main() {
     expect(plist, contains('/Applications/VideoCompressor.app/Contents/MacOS/VideoCompressor'));
   });
 }
+
+

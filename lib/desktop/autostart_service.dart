@@ -33,7 +33,7 @@ String _desktopExecQuote(String executable) {
 String buildLinuxAutostartEntry(String executable) {
   return '[Desktop Entry]\n'
       'Type=Application\n'
-      'Name=VideoCompressor\n'
+      'Name=Video Compressor\n'
       'Comment=Quick local video compression for Discord\n'
       'Exec=${_desktopExecQuote(executable)} $kAutostartArg\n'
       'Terminal=false\n'
@@ -168,7 +168,8 @@ class AutostartService {
         if (!text.contains('<string>$kAutostartArg</string>')) {
           await _setMac(true);
         }
-      } else if (!text.contains(' $kAutostartArg')) {
+      } else if (!text.contains(' $kAutostartArg') ||
+          !text.contains('Name=Video Compressor\n')) {
         await _setLinux(true);
       }
     } catch (error) {

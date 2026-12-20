@@ -12,6 +12,7 @@ import 'app_controller.dart';
 import 'config_store.dart';
 import 'desktop/autostart_service.dart';
 import 'desktop/hotkey_service.dart';
+import 'desktop/linux_desktop_entry.dart';
 import 'desktop/single_instance.dart';
 import 'desktop/tray_service.dart';
 import 'ffmpeg.dart';
@@ -54,6 +55,8 @@ Future<void> main(List<String> args) async {
   final sessionType = (Platform.environment['XDG_SESSION_TYPE'] ?? '').trim();
   final sessionPart = sessionType.isEmpty ? '' : ', session=$sessionType';
   log.info('--- VideoCompressor startup (${Platform.operatingSystem} ${Platform.version.split(' ').first}, locale=${systemLocale.toLanguageTag()}, ui=${S.languageCode}$sessionPart) ---');
+
+  ensureLinuxDesktopEntry(log: log);
 
   final launchHidden = isBackgroundLaunchArgs(args);
 
