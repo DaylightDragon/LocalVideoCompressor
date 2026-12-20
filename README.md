@@ -23,6 +23,10 @@ Now:
 
 You do not have to look for the file in Explorer either: you can **drag it from any folder straight into the window** — it becomes selected immediately (marked as coming from another folder), and all that is left is to press **Compress**.
 
+## Built Github Releases
+
+They are just for Windows, uploaded manually. You can build it for Linux/macOS from sources. Future releases might at some point automate release publishing and add other platforms, but for now this is how it is.  
+
 ## Quick start (Windows)
 
 The project lives at `D:\Stuff\Development\Tools\LocalVideoCompressor`.
