@@ -46,6 +46,30 @@ void op_unref(RegisterOp* op) {
   }
 }
 
+// Removing a GDBus signal subscription from inside its own callback can crash
+// GLib while it is still iterating the subscription list, so defer removal to
+// the next main-loop iteration.
+struct DeferredUnsubscribe {
+  GDBusConnection* bus;
+  gulong id;
+};
+
+gboolean deferred_unsubscribe_cb(gpointer data) {
+  DeferredUnsubscribe* pending = static_cast<DeferredUnsubscribe*>(data);
+  g_dbus_connection_signal_unsubscribe(pending->bus, pending->id);
+  g_object_unref(pending->bus);
+  g_free(pending);
+  return G_SOURCE_REMOVE;
+}
+
+void unsubscribe_later(GDBusConnection* bus, gulong id) {
+  if (bus == nullptr || id == 0) return;
+  DeferredUnsubscribe* pending = g_new0(DeferredUnsubscribe, 1);
+  pending->bus = G_DBUS_CONNECTION(g_object_ref(bus));
+  pending->id = id;
+  g_idle_add(deferred_unsubscribe_cb, pending);
+}
+
 void respond_status(FlMethodCall* call,
                     const gchar* status,
                     const gchar* message = nullptr,
@@ -69,10 +93,10 @@ void respond_status(FlMethodCall* call,
 }
 
 void close_session(PortalState* state) {
-  if (state->bus != nullptr && state->activated_sub != 0) {
-    g_dbus_connection_signal_unsubscribe(state->bus, state->activated_sub);
+  if (state->activated_sub != 0) {
+    unsubscribe_later(state->bus, state->activated_sub);
+    state->activated_sub = 0;
   }
-  state->activated_sub = 0;
   if (state->session_handle != nullptr) {
     if (state->bus != nullptr) {
       g_dbus_connection_call(state->bus, kPortalDest, state->session_handle,
@@ -144,10 +168,10 @@ void finish_op(RegisterOp* op,
   op->finished = TRUE;
   PortalState* state = op->state;
   if (state->pending == op) state->pending = nullptr;
-  if (op->request_sub != 0 && state->bus != nullptr) {
-    g_dbus_connection_signal_unsubscribe(state->bus, op->request_sub);
+  if (op->request_sub != 0) {
+    unsubscribe_later(state->bus, op->request_sub);
+    op->request_sub = 0;
   }
-  op->request_sub = 0;
   if (close) close_session(state);
   respond_status(op->call, status, message, trigger_description);
   g_clear_object(&op->call);
@@ -191,10 +215,10 @@ void on_bind_response(GDBusConnection*,
   if (op->finished) return;
 
   PortalState* state = op->state;
-  if (op->request_sub != 0 && state->bus != nullptr) {
-    g_dbus_connection_signal_unsubscribe(state->bus, op->request_sub);
+  if (op->request_sub != 0) {
+    unsubscribe_later(state->bus, op->request_sub);
+    op->request_sub = 0;
   }
-  op->request_sub = 0;
 
   guint32 response = 2;
   GVariant* results = nullptr;
@@ -263,10 +287,10 @@ void on_create_response(GDBusConnection*,
   if (op->finished) return;
 
   PortalState* state = op->state;
-  if (op->request_sub != 0 && state->bus != nullptr) {
-    g_dbus_connection_signal_unsubscribe(state->bus, op->request_sub);
+  if (op->request_sub != 0) {
+    unsubscribe_later(state->bus, op->request_sub);
+    op->request_sub = 0;
   }
-  op->request_sub = 0;
 
   guint32 response = 2;
   GVariant* results = nullptr;
@@ -291,8 +315,9 @@ void on_create_response(GDBusConnection*,
     return;
   }
 
-  if (state->activated_sub != 0 && state->bus != nullptr) {
-    g_dbus_connection_signal_unsubscribe(state->bus, state->activated_sub);
+  if (state->activated_sub != 0) {
+    unsubscribe_later(state->bus, state->activated_sub);
+    state->activated_sub = 0;
   }
   state->session_handle = g_strdup(session);
   g_free(session);
@@ -371,6 +396,7 @@ void start_register(PortalState* state,
   close_session(state);
 
   RegisterOp* op = g_new0(RegisterOp, 1);
+  op->refs = 1;  // g_new0 does not run C++ default member initializers.
   op->state = state;
   op->call = FL_METHOD_CALL(g_object_ref(call));
   op->trigger = g_strdup(trigger != nullptr ? trigger : "");
@@ -464,7 +490,7 @@ void global_shortcuts_portal_register(FlEngine* engine) {
     // under a generic executable name. Use the installed desktop entry when
     // present, otherwise the application id from linux/CMakeLists.txt.
     const gchar* app_ids[] = {"VideoCompressor", "dev.videocompressor.app"};
-    gboolean registered = FALSE;
+    g_autofree gchar* last_error = nullptr;
     for (const gchar* app_id : app_ids) {
       GVariantBuilder empty;
       g_variant_builder_init(&empty, G_VARIANT_TYPE_VARDICT);
@@ -475,12 +501,25 @@ void global_shortcuts_portal_register(FlEngine* engine) {
           g_variant_new("(sa{sv})", app_id, &empty), nullptr,
           G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, &register_error);
       if (reply != nullptr) {
-        registered = TRUE;
+        g_clear_pointer(&last_error, g_free);
         break;
       }
+      // Launching from a desktop/systemd scope already associates the
+      // connection with an application ID; that is fine.
+      if (register_error != nullptr &&
+          strstr(register_error->message, "already associated") != nullptr) {
+        g_clear_pointer(&last_error, g_free);
+        break;
+      }
+      g_free(last_error);
+      last_error = g_strdup_printf("%s: %s", app_id,
+                                   register_error != nullptr
+                                       ? register_error->message
+                                       : "unknown error");
     }
-    if (!registered) {
-      g_warning("GlobalShortcuts: host portal registration failed");
+    if (last_error != nullptr) {
+      g_warning("GlobalShortcuts: host portal registration failed (%s)",
+                last_error);
     }
   }
   fl_method_channel_set_method_call_handler(state->channel, method_call_cb,
