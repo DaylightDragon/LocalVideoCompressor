@@ -97,6 +97,9 @@ Future<void> main(List<String> args) async {
     } catch (error) {
       log.error('hide window failed', error);
     }
+    // Lets the editor pause live playback instead of leaving audio running
+    // while the app sits in the tray.
+    controller.notifyWindowHidden();
   }
 
   controller.showWindow = showMainWindow;

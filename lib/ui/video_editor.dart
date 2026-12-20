@@ -90,6 +90,11 @@ class _VideoEditorState extends State<VideoEditor> {
   late final Player _player;
   late final VideoController _videoController;
   final List<StreamSubscription<dynamic>> _playerSubs = [];
+  final FocusNode _editorFocus = FocusNode(debugLabel: 'video-editor');
+
+  late double _volume;
+  Timer? _volumeSaveTimer;
+  int _lastWindowHiddenEpoch = 0;
 
   bool _playing = false;
   bool _playerPlaying = false;
@@ -111,11 +116,26 @@ class _VideoEditorState extends State<VideoEditor> {
 
   Size _previewFrameSize = Size.zero;
 
+  /// Crop-preview viewport zoom (1.0 = whole frame fits) and the normalized
+  /// frame point shown at the viewport center. Independent of the crop rect.
+  double _cropViewZoom = 1.0;
+  Offset _cropViewCenter = const Offset(0.5, 0.5);
+  int? _panPointerId;
+  Offset _lastPanPosition = Offset.zero;
+
   VideoEdit? _cropDragStart;
   String _cropDragCorner = '';
   Offset _cropDragAccum = Offset.zero;
 
   double get _duration => widget.media.durationSeconds;
+
+  /// Static preview frames are extracted up to the source width (capped at
+  /// 1920) so zooming the crop viewport does not fall apart into blocks.
+  int get _previewMaxWidth {
+    final width = widget.media.width;
+    if (width <= 0) return 1280;
+    return math.min(1920, math.max(2, width));
+  }
 
   @override
   void initState() {
@@ -123,7 +143,11 @@ class _VideoEditorState extends State<VideoEditor> {
     _edit = widget.controller.editFor(widget.path) ?? VideoEdit.empty;
     final range = _edit.trimRange(_duration);
     _playhead = range.$1.clamp(0.0, _duration).toDouble();
+    _volume = widget.controller.config.previewVolume.clamp(0.0, 1.0).toDouble();
+    _lastWindowHiddenEpoch = widget.controller.windowHiddenEpoch;
+    widget.controller.addListener(_onControllerChanged);
     _player = Player();
+    unawaited(_player.setVolume(_volume * 100));
     final output = _playerOutputSize();
     _videoController = VideoController(
       _player,
@@ -139,6 +163,49 @@ class _VideoEditorState extends State<VideoEditor> {
     _playerSubs.add(_player.stream.completed.listen(_onPlayerCompleted));
     _playerSubs.add(_player.stream.error.listen(_onPlayerError));
     unawaited(_fetchPreview(_playhead));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _editorFocus.requestFocus();
+    });
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    final epoch = widget.controller.windowHiddenEpoch;
+    if (epoch == _lastWindowHiddenEpoch) return;
+    _lastWindowHiddenEpoch = epoch;
+    if (_playing) {
+      widget.controller.log.info('editor playback paused: window hidden to tray');
+      _pausePlayback();
+    }
+  }
+
+  void _onVolumeChanged(double value) {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    if ((clamped - _volume).abs() >= 0.00001) {
+      setState(() {
+        _volume = clamped;
+      });
+      unawaited(_player.setVolume(clamped * 100));
+    }
+    _volumeSaveTimer?.cancel();
+    _volumeSaveTimer = Timer(const Duration(milliseconds: 350), _persistVolume);
+  }
+
+  void _onVolumeChangeEnd(double value) {
+    final clamped = value.clamp(0.0, 1.0).toDouble();
+    if ((clamped - _volume).abs() >= 0.00001) {
+      setState(() {
+        _volume = clamped;
+      });
+      unawaited(_player.setVolume(clamped * 100));
+    }
+    _persistVolume();
+  }
+
+  void _persistVolume() {
+    _volumeSaveTimer?.cancel();
+    _volumeSaveTimer = null;
+    unawaited(widget.controller.setPreviewVolume(_volume));
   }
 
   (int, int) _playerOutputSize() {
@@ -156,6 +223,13 @@ class _VideoEditorState extends State<VideoEditor> {
 
   @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _volumeSaveTimer?.cancel();
+    _volumeSaveTimer = null;
+    if ((widget.controller.config.previewVolume - _volume).abs() > 0.0005) {
+      unawaited(widget.controller.setPreviewVolume(_volume));
+    }
+    _editorFocus.dispose();
     _startTimeout?.cancel();
     for (final sub in _playerSubs) {
       unawaited(sub.cancel());
@@ -202,7 +276,7 @@ class _VideoEditorState extends State<VideoEditor> {
     final bytes = await widget.controller.frameAt(
       widget.path,
       time,
-      maxWidth: 960,
+      maxWidth: _previewMaxWidth,
       priority: true,
     );
     if (!mounted || requestId != _previewRequestId) return;
@@ -305,7 +379,9 @@ class _VideoEditorState extends State<VideoEditor> {
   void _pausePlayback() {
     if (!_playing) return;
     _cancelStartTimeout();
-    if (_player.state.playing) unawaited(_player.pause());
+    // Unconditional pause also covers a play() request that is still in
+    // flight (e.g. playback started and the window was hidden immediately).
+    unawaited(_player.pause());
     setState(() {
       _playing = false;
       _playerPlaying = false;
@@ -327,7 +403,7 @@ class _VideoEditorState extends State<VideoEditor> {
   void _finishPlayback() {
     if (!mounted) return;
     _cancelStartTimeout();
-    if (_player.state.playing) unawaited(_player.pause());
+    unawaited(_player.pause());
     setState(() {
       _playing = false;
       _playerPlaying = false;
@@ -370,7 +446,13 @@ class _VideoEditorState extends State<VideoEditor> {
   }
 
   void _onPlayerPlaying(bool value) {
-    if (!mounted || _playerPlaying == value) return;
+    if (!mounted) return;
+    if (value && !_playing) {
+      // A late play() acknowledgement after pause/hide: never let audio keep
+      // running when the editor is logically stopped.
+      unawaited(_player.pause());
+    }
+    if (_playerPlaying == value) return;
     setState(() {
       _playerPlaying = value;
     });
@@ -397,7 +479,7 @@ class _VideoEditorState extends State<VideoEditor> {
       // Scrubbing on the timeline takes over the playhead, so leave live
       // playback first; pressing Play resumes from the new position.
       _cancelStartTimeout();
-      if (_player.state.playing) unawaited(_player.pause());
+      unawaited(_player.pause());
     }
     setState(() {
       _playing = false;
@@ -410,9 +492,25 @@ class _VideoEditorState extends State<VideoEditor> {
     _queuePreview(clamped);
   }
 
+  double get _frameDuration {
+    final fps = widget.media.fps;
+    if (fps.isFinite && fps > 0.1 && fps <= 1000) return 1.0 / fps;
+    return 1.0 / 25.0;
+  }
+
+  /// Steps to the previous/next source frame (snapped to the frame grid).
+  void _stepFrame(int direction) {
+    if (_duration <= 0.1) return;
+    final frame = _frameDuration;
+    final maxFrame = math.max(0, (_duration / frame).floor());
+    final current = (_playhead / frame).round().clamp(0, maxFrame).toInt();
+    final next = (current + direction).clamp(0, maxFrame).toInt();
+    _setPlayhead(math.min(_duration, next * frame));
+  }
+
   void _close() {
     _cancelStartTimeout();
-    if (_playing) unawaited(_player.pause());
+    unawaited(_player.pause());
     widget.onClose();
   }
 
@@ -539,12 +637,94 @@ class _VideoEditorState extends State<VideoEditor> {
     _cropDragAccum = Offset.zero;
   }
 
+  Offset _clampViewCenter(Offset center, double zoom) {
+    final half = 0.5 / zoom;
+    return Offset(
+      center.dx.clamp(half, 1.0 - half).toDouble(),
+      center.dy.clamp(half, 1.0 - half).toDouble(),
+    );
+  }
+
+  /// Zooms the crop-preview viewport around [viewPoint] (frame-local pixels)
+  /// so the frame point under the cursor stays under the cursor.
+  void _zoomCropViewAt(Offset viewPoint, double factor) {
+    if (_previewFrameSize.isEmpty || !factor.isFinite || factor <= 0) return;
+    final fw = _previewFrameSize.width;
+    final fh = _previewFrameSize.height;
+    final oldZoom = _cropViewZoom;
+    final newZoom = (oldZoom * factor).clamp(1.0, 8.0).toDouble();
+    if ((newZoom - oldZoom).abs() < 0.0001) return;
+    final vx = viewPoint.dx.clamp(0.0, fw).toDouble();
+    final vy = viewPoint.dy.clamp(0.0, fh).toDouble();
+    final fx = (vx - fw / 2) / (oldZoom * fw) + _cropViewCenter.dx;
+    final fy = (vy - fh / 2) / (oldZoom * fh) + _cropViewCenter.dy;
+    final cx = fx - (vx - fw / 2) / (newZoom * fw);
+    final cy = fy - (vy - fh / 2) / (newZoom * fh);
+    setState(() {
+      _cropViewZoom = newZoom;
+      _cropViewCenter = newZoom <= 1.0001
+          ? const Offset(0.5, 0.5)
+          : _clampViewCenter(Offset(cx, cy), newZoom);
+    });
+  }
+
+  void _panCropView(Offset delta) {
+    if (_cropViewZoom <= 1.0001 || _previewFrameSize.isEmpty) return;
+    final fw = _previewFrameSize.width;
+    final fh = _previewFrameSize.height;
+    final center = Offset(
+      _cropViewCenter.dx - delta.dx / (_cropViewZoom * fw),
+      _cropViewCenter.dy - delta.dy / (_cropViewZoom * fh),
+    );
+    setState(() {
+      _cropViewCenter = _clampViewCenter(center, _cropViewZoom);
+    });
+  }
+
+  void _resetCropView() {
+    if (_cropViewZoom <= 1.0001 && _cropViewCenter == const Offset(0.5, 0.5)) return;
+    setState(() {
+      _cropViewZoom = 1.0;
+      _cropViewCenter = const Offset(0.5, 0.5);
+    });
+  }
+
+  void _onPreviewPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      final delta = event.scrollDelta;
+      if (delta.dy.abs() < 0.01 || delta.dx.abs() > delta.dy.abs()) return;
+      final factor = math.pow(1.0017, -delta.dy).clamp(0.5, 2.0).toDouble();
+      _zoomCropViewAt(event.localPosition, factor);
+    } else if (event is PointerScaleEvent) {
+      _zoomCropViewAt(event.localPosition, event.scale.clamp(0.7, 1.4).toDouble());
+    }
+  }
+
+  void _onPreviewPointerDown(PointerDownEvent event) {
+    if ((event.buttons & (kMiddleMouseButton | kSecondaryMouseButton)) != 0) {
+      _panPointerId = event.pointer;
+      _lastPanPosition = event.position;
+    }
+  }
+
+  void _onPreviewPointerMove(PointerMoveEvent event) {
+    if (_panPointerId != event.pointer) return;
+    final delta = event.position - _lastPanPosition;
+    _lastPanPosition = event.position;
+    _panCropView(delta);
+  }
+
+  void _onPreviewPointerEnd(PointerEvent event) {
+    if (_panPointerId == event.pointer) _panPointerId = null;
+  }
+
   void _updateCropDrag(Offset delta) {
     final start = _cropDragStart;
     if (start == null || _previewFrameSize.isEmpty) return;
     _cropDragAccum += delta;
-    final dx = _cropDragAccum.dx / _previewFrameSize.width;
-    final dy = _cropDragAccum.dy / _previewFrameSize.height;
+    final scale = _cropViewZoom;
+    final dx = _cropDragAccum.dx / (_previewFrameSize.width * scale);
+    final dy = _cropDragAccum.dy / (_previewFrameSize.height * scale);
     if (_cropDragCorner == 'move') {
       final w = start.cropRight - start.cropLeft;
       final h = start.cropBottom - start.cropTop;
@@ -558,8 +738,8 @@ class _VideoEditorState extends State<VideoEditor> {
       ));
       return;
     }
-    final minW = math.max(0.04, 24 / _previewFrameSize.width);
-    final minH = math.max(0.04, 24 / _previewFrameSize.height);
+    final minW = math.max(0.04, 24 / (_previewFrameSize.width * _cropViewZoom));
+    final minH = math.max(0.04, 24 / (_previewFrameSize.height * _cropViewZoom));
     final ratio = cropAspectRatio(start.cropAspect, widget.media.width, widget.media.height);
     final isLeft = _cropDragCorner == 'tl' || _cropDragCorner == 'bl';
     final isTop = _cropDragCorner == 'tl' || _cropDragCorner == 'tr';
@@ -604,42 +784,57 @@ class _VideoEditorState extends State<VideoEditor> {
   @override
   Widget build(BuildContext context) {
     final media = widget.media;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildTopBar(),
-          const SizedBox(height: 10),
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _buildPreviewPane()),
-                const SizedBox(width: 12),
-                SizedBox(width: 252, child: _buildSidePanel()),
-              ],
-            ),
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false): _togglePlayback,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _stepFrame(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _stepFrame(1),
+        const SingleActivator(LogicalKeyboardKey.comma): () => _stepFrame(-1),
+        const SingleActivator(LogicalKeyboardKey.period): () => _stepFrame(1),
+      },
+      child: Focus(
+        focusNode: _editorFocus,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildTopBar(),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _buildPreviewPane()),
+                    const SizedBox(width: 12),
+                    SizedBox(width: 252, child: _buildSidePanel()),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 188,
+                child: _TimelineEditor(
+                  controller: widget.controller,
+                  path: widget.path,
+                  media: media,
+                  playhead: _playhead,
+                  trimStart: _edit.trimRange(_duration).$1,
+                  trimEnd: _edit.trimRange(_duration).$2,
+                  playing: _playing,
+                  volume: _volume,
+                  onPlayhead: _setPlayhead,
+                  onTrimChanged: _setTrimRange,
+                  onTogglePlay: _togglePlayback,
+                  onSetStartHere: _setStartHere,
+                  onSetEndHere: _setEndHere,
+                  onVolumeChanged: _onVolumeChanged,
+                  onVolumeChangeEnd: _onVolumeChangeEnd,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 188,
-            child: _TimelineEditor(
-              controller: widget.controller,
-              path: widget.path,
-              media: media,
-              playhead: _playhead,
-              trimStart: _edit.trimRange(_duration).$1,
-              trimEnd: _edit.trimRange(_duration).$2,
-              playing: _playing,
-              onPlayhead: _setPlayhead,
-              onTrimChanged: _setTrimRange,
-              onTogglePlay: _togglePlayback,
-              onSetStartHere: _setStartHere,
-              onSetEndHere: _setEndHere,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -699,6 +894,26 @@ class _VideoEditorState extends State<VideoEditor> {
             ],
           ),
         ),
+        const SizedBox(width: 10),
+        SecondaryButton(
+          label: S.editResetFile,
+          icon: Icons.restart_alt_rounded,
+          height: 30,
+          fontSize: 11.2,
+          iconSize: 14,
+          horizontalPadding: 8,
+          onPressed: _edit.isDefault ? null : _resetFileEdit,
+        ),
+        const SizedBox(width: 6),
+        SecondaryButton(
+          label: S.editResetAllCount(widget.controller.editCount),
+          icon: Icons.delete_sweep_outlined,
+          height: 30,
+          fontSize: 11.2,
+          iconSize: 14,
+          horizontalPadding: 8,
+          onPressed: widget.controller.editCount == 0 ? null : _resetAllEdits,
+        ),
       ],
     );
   }
@@ -727,16 +942,28 @@ class _VideoEditorState extends State<VideoEditor> {
           _previewFrameSize = frameSize;
           final left = (constraints.maxWidth - fw) / 2;
           final top = (constraints.maxHeight - fh) / 2;
+          final zoom = _cropViewZoom;
+          final center = _cropViewCenter;
+          final contentLeft = fw / 2 - center.dx * fw * zoom;
+          final contentTop = fh / 2 - center.dy * fh * zoom;
+          final contentWidth = fw * zoom;
+          final contentHeight = fh * zoom;
+          double mapX(double u) => (u - center.dx) * zoom * fw + fw / 2;
+          double mapY(double v) => (v - center.dy) * zoom * fh + fh / 2;
           final cropRect = Rect.fromLTRB(
-            _edit.cropLeft * fw,
-            _edit.cropTop * fh,
-            _edit.cropRight * fw,
-            _edit.cropBottom * fh,
+            mapX(_edit.cropLeft),
+            mapY(_edit.cropTop),
+            mapX(_edit.cropRight),
+            mapY(_edit.cropBottom),
           );
-          Widget handle(String corner, double cx, double cy, MouseCursor cursor) {
-            return Positioned(
-              left: (cx - 6).clamp(0.0, math.max(0.0, fw - 12)).toDouble(),
-              top: (cy - 6).clamp(0.0, math.max(0.0, fh - 12)).toDouble(),
+          final handles = <Widget>[];
+          void addHandle(String corner, Offset point, MouseCursor cursor) {
+            if (point.dx < -0.5 || point.dx > fw + 0.5 || point.dy < -0.5 || point.dy > fh + 0.5) {
+              return;
+            }
+            handles.add(Positioned(
+              left: (point.dx - 6).clamp(0.0, math.max(0.0, fw - 12)).toDouble(),
+              top: (point.dy - 6).clamp(0.0, math.max(0.0, fh - 12)).toDouble(),
               child: MouseRegion(
                 cursor: cursor,
                 child: GestureDetector(
@@ -757,8 +984,12 @@ class _VideoEditorState extends State<VideoEditor> {
                   ),
                 ),
               ),
-            );
+            ));
           }
+          addHandle('tl', cropRect.topLeft, SystemMouseCursors.resizeUpLeft);
+          addHandle('tr', cropRect.topRight, SystemMouseCursors.resizeUpRight);
+          addHandle('bl', cropRect.bottomLeft, SystemMouseCursors.resizeDownLeft);
+          addHandle('br', cropRect.bottomRight, SystemMouseCursors.resizeDownRight);
 
           return Stack(
             children: [
@@ -767,113 +998,158 @@ class _VideoEditorState extends State<VideoEditor> {
                 top: top,
                 width: fw,
                 height: fh,
-                child: Stack(
-                  clipBehavior: Clip.hardEdge,
-                  fit: StackFit.expand,
-                  children: [
-                    ColoredBox(
-                      color: const Color(0xFF161B26),
-                      child: _previewBytes != null
-                          ? Image.memory(
-                              _previewBytes!,
-                              fit: BoxFit.fill,
-                              gaplessPlayback: true,
-                              filterQuality: FilterQuality.medium,
-                            )
-                          : const SizedBox.expand(),
-                    ),
-                    IgnorePointer(
-                      child: Opacity(
-                        opacity: _playing ? 1 : 0,
-                        child: Video(
-                          controller: _videoController,
-                          controls: NoVideoControls,
-                          fit: BoxFit.fill,
-                          fill: const Color(0xFF161B26),
-                          aspectRatio: media.width / media.height,
-                          filterQuality: FilterQuality.medium,
-                          wakelock: false,
-                          pauseUponEnteringBackgroundMode: false,
-                          resumeUponEnteringForegroundMode: false,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerSignal: _onPreviewPointerSignal,
+                  onPointerDown: _onPreviewPointerDown,
+                  onPointerMove: _onPreviewPointerMove,
+                  onPointerUp: _onPreviewPointerEnd,
+                  onPointerCancel: _onPreviewPointerEnd,
+                  child: Stack(
+                    clipBehavior: Clip.hardEdge,
+                    fit: StackFit.expand,
+                    children: [
+                      const ColoredBox(color: Color(0xFF161B26)),
+                      Positioned(
+                        left: contentLeft,
+                        top: contentTop,
+                        width: contentWidth,
+                        height: contentHeight,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (_previewBytes != null)
+                              Image.memory(
+                                _previewBytes!,
+                                fit: BoxFit.fill,
+                                gaplessPlayback: true,
+                                filterQuality: FilterQuality.medium,
+                              ),
+                            IgnorePointer(
+                              child: Opacity(
+                                opacity: _playing ? 1 : 0,
+                                child: Video(
+                                  controller: _videoController,
+                                  controls: NoVideoControls,
+                                  fit: BoxFit.fill,
+                                  fill: const Color(0xFF161B26),
+                                  aspectRatio: media.width / media.height,
+                                  filterQuality: FilterQuality.medium,
+                                  wakelock: false,
+                                  pauseUponEnteringBackgroundMode: false,
+                                  resumeUponEnteringForegroundMode: false,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    CustomPaint(painter: _CropOverlayPainter(cropRect: cropRect)),
-                    Positioned.fromRect(
-                      rect: cropRect,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.move,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanStart: (_) => _startCropMove(),
-                          onPanUpdate: (details) => _updateCropDrag(details.delta),
-                          onPanEnd: (_) => _endCropDrag(),
-                          onPanCancel: _endCropDrag,
-                          child: const SizedBox.expand(),
+                      if (zoom > 1.0001)
+                        Positioned.fill(
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.grab,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onPanUpdate: (details) => _panCropView(details.delta),
+                            ),
+                          ),
+                        ),
+                      CustomPaint(painter: _CropOverlayPainter(cropRect: cropRect)),
+                      Positioned.fromRect(
+                        rect: cropRect,
+                        child: MouseRegion(
+                          cursor: SystemMouseCursors.move,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onPanStart: (_) => _startCropMove(),
+                            onPanUpdate: (details) => _updateCropDrag(details.delta),
+                            onPanEnd: (_) => _endCropDrag(),
+                            onPanCancel: _endCropDrag,
+                            child: const SizedBox.expand(),
+                          ),
                         ),
                       ),
-                    ),
-                    handle('tl', cropRect.left, cropRect.top, SystemMouseCursors.resizeUpLeft),
-                    handle('tr', cropRect.right, cropRect.top, SystemMouseCursors.resizeUpRight),
-                    handle('bl', cropRect.left, cropRect.bottom, SystemMouseCursors.resizeDownLeft),
-                    handle('br', cropRect.right, cropRect.bottom, SystemMouseCursors.resizeDownRight),
-                    if (!_previewSynced)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: ColoredBox(
-                            color: _playing
-                                ? Colors.black.withValues(alpha: 0.22)
-                                : Colors.black.withValues(alpha: _previewBytes == null ? 0.45 : 0.38),
-                            child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    _syncOverlayText,
-                                    style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w600),
-                                  ),
-                                ],
+                      ...handles,
+                      if (zoom > 1.0001)
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xB30B0F16),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: Text(
+                                '${(zoom * 100).round()}%',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Tooltip(
-                        message: _syncTooltip,
-                        waitDuration: const Duration(milliseconds: 400),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: const Color(0xB30B0F16),
-                            borderRadius: BorderRadius.circular(3),
-                            border: Border.all(
-                              color: _previewSynced
-                                  ? const Color(0xFF62D19A).withValues(alpha: 0.7)
-                                  : const Color(0xFFFFB74D).withValues(alpha: 0.7),
+                      if (!_previewSynced)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: ColoredBox(
+                              color: _playing
+                                  ? Colors.black.withValues(alpha: 0.22)
+                                  : Colors.black.withValues(alpha: _previewBytes == null ? 0.45 : 0.38),
+                              child: Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      _syncOverlayText,
+                                      style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                          alignment: Alignment.center,
-                          child: _previewSynced
-                              ? const Icon(Icons.check_rounded, size: 15, color: Color(0xFF62D19A))
-                              : const SizedBox(
-                                  width: 12,
-                                  height: 12,
-                                  child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFFFB74D)),
-                                ),
+                        ),
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Tooltip(
+                          message: _syncTooltip,
+                          waitDuration: const Duration(milliseconds: 400),
+                          child: Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: const Color(0xB30B0F16),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(
+                                color: _previewSynced
+                                    ? const Color(0xFF62D19A).withValues(alpha: 0.7)
+                                    : const Color(0xFFFFB74D).withValues(alpha: 0.7),
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: _previewSynced
+                                ? const Icon(Icons.check_rounded, size: 15, color: Color(0xFF62D19A))
+                                : const SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFFFB74D)),
+                                  ),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -936,6 +1212,26 @@ class _VideoEditorState extends State<VideoEditor> {
               onPressed: _edit.hasCrop || _edit.cropAspect != 'original' ? _resetCrop : null,
             ),
             const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${S.editCropZoomLabel}: ${(_cropViewZoom * 100).round()}%',
+                    style: const TextStyle(fontSize: 11.0, color: ClipColors.textSecondary, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                SecondaryButton(
+                  label: S.editCropZoomReset,
+                  icon: Icons.zoom_out_map_rounded,
+                  height: 26,
+                  fontSize: 10.4,
+                  iconSize: 13,
+                  horizontalPadding: 7,
+                  onPressed: _cropViewZoom > 1.0001 ? _resetCropView : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
             Text(
               S.editCropHint,
               style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, height: 1.32, fontWeight: FontWeight.w500),
@@ -963,30 +1259,6 @@ class _VideoEditorState extends State<VideoEditor> {
             Text(
               S.editEditsSessionHint,
               style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, height: 1.32, fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 9),
-            SizedBox(
-              width: double.infinity,
-              child: SecondaryButton(
-                label: S.editResetFile,
-                icon: Icons.restart_alt_rounded,
-                height: 32,
-                fontSize: 11.6,
-                iconSize: 14.5,
-                onPressed: _edit.isDefault ? null : _resetFileEdit,
-              ),
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              width: double.infinity,
-              child: SecondaryButton(
-                label: S.editResetAllCount(widget.controller.editCount),
-                icon: Icons.delete_sweep_outlined,
-                height: 32,
-                fontSize: 11.6,
-                iconSize: 14.5,
-                onPressed: widget.controller.editCount == 0 ? null : _resetAllEdits,
-              ),
             ),
           ],
         ),
@@ -1038,29 +1310,29 @@ class _CropOverlayPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final full = Offset.zero & size;
-    final rect = Rect.fromLTRB(
-      cropRect.left.clamp(0.0, size.width),
-      cropRect.top.clamp(0.0, size.height),
-      cropRect.right.clamp(0.0, size.width),
-      cropRect.bottom.clamp(0.0, size.height),
-    );
-    final outside = Path.combine(PathOperation.difference, Path()..addRect(full), Path()..addRect(rect));
+    final viewport = Offset.zero & size;
+    canvas.save();
+    canvas.clipRect(viewport);
+    final visibleCrop = cropRect.intersect(viewport);
+    final outside = visibleCrop.width <= 0 || visibleCrop.height <= 0
+        ? (Path()..addRect(viewport))
+        : Path.combine(PathOperation.difference, Path()..addRect(viewport), Path()..addRect(visibleCrop));
     canvas.drawPath(outside, Paint()..color = const Color(0x99000000));
     final border = Paint()
       ..color = Colors.white.withValues(alpha: 0.92)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
-    canvas.drawRect(rect, border);
+    canvas.drawRect(cropRect, border);
     final grid = Paint()
       ..color = Colors.white.withValues(alpha: 0.32)
       ..strokeWidth = 0.7;
     for (var i = 1; i <= 2; i++) {
-      final x = rect.left + rect.width * i / 3;
-      final y = rect.top + rect.height * i / 3;
-      canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), grid);
-      canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), grid);
+      final x = cropRect.left + cropRect.width * i / 3;
+      final y = cropRect.top + cropRect.height * i / 3;
+      canvas.drawLine(Offset(x, cropRect.top), Offset(x, cropRect.bottom), grid);
+      canvas.drawLine(Offset(cropRect.left, y), Offset(cropRect.right, y), grid);
     }
+    canvas.restore();
   }
 
   @override
@@ -1078,11 +1350,14 @@ class _TimelineEditor extends StatefulWidget {
     required this.trimStart,
     required this.trimEnd,
     required this.playing,
+    required this.volume,
     required this.onPlayhead,
     required this.onTrimChanged,
     required this.onTogglePlay,
     required this.onSetStartHere,
     required this.onSetEndHere,
+    required this.onVolumeChanged,
+    required this.onVolumeChangeEnd,
   });
 
   final AppController controller;
@@ -1092,11 +1367,14 @@ class _TimelineEditor extends StatefulWidget {
   final double trimStart;
   final double trimEnd;
   final bool playing;
+  final double volume;
   final ValueChanged<double> onPlayhead;
   final void Function(double start, double end) onTrimChanged;
   final VoidCallback onTogglePlay;
   final VoidCallback onSetStartHere;
   final VoidCallback onSetEndHere;
+  final ValueChanged<double> onVolumeChanged;
+  final ValueChanged<double> onVolumeChangeEnd;
 
   @override
   State<_TimelineEditor> createState() => _TimelineEditorState();
@@ -1274,6 +1552,59 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                 onPressed: widget.onSetEndHere,
               ),
               const Spacer(),
+              Tooltip(
+                message: S.editVolumeTooltip,
+                waitDuration: const Duration(milliseconds: 400),
+                child: Icon(
+                  widget.volume <= 0.0001
+                      ? Icons.volume_off_rounded
+                      : (widget.volume < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
+                  size: 17,
+                  color: ClipColors.muted,
+                ),
+              ),
+              const SizedBox(width: 2),
+              ExcludeFocus(
+                child: SizedBox(
+                  width: 92,
+                  height: 28,
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      activeTrackColor: ClipColors.accent,
+                      inactiveTrackColor: ClipColors.border,
+                      thumbColor: ClipColors.accent,
+                      overlayColor: ClipColors.accent.withValues(alpha: 0.14),
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                      trackShape: const RectangularSliderTrackShape(),
+                    ),
+                    child: Slider(
+                      value: widget.volume.clamp(0.0, 1.0).toDouble(),
+                      min: 0,
+                      max: 1,
+                      divisions: 100,
+                      onChanged: widget.onVolumeChanged,
+                      onChangeEnd: widget.onVolumeChangeEnd,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 36,
+                child: Text(
+                  '${(widget.volume.clamp(0.0, 1.0) * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 11.0,
+                    fontWeight: FontWeight.w700,
+                    color: ClipColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
               IconAction(
                 icon: Icons.zoom_out_rounded,
                 tooltip: S.editZoomOut,

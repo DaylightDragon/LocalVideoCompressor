@@ -762,9 +762,11 @@ class AppStrings {
   String get editAspectOriginal => _t('Как в оригинале', 'Original');
   String get editAspectFree => _t('Свободно', 'Free');
   String get editCropReset => _t('Сбросить обрезку', 'Reset crop');
+  String get editCropZoomLabel => _t('Масштаб', 'Zoom');
+  String get editCropZoomReset => _t('Сбросить вид', 'Reset view');
   String get editCropHint => _t(
-        'Тяните рамку, чтобы двигать, и углы — чтобы менять размер.',
-        'Drag the rectangle to move it and its corners to resize.',
+        'Тяните рамку, чтобы двигать, и углы — чтобы менять размер. Колесо мыши над кадром — масштаб, средняя или правая кнопка мыши — сдвиг вида.',
+        'Drag the rectangle to move it and its corners to resize. Mouse wheel over the frame zooms the view; middle or right mouse button drags it.',
       );
   String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
   String get editSegmentStart => _t('Начало здесь', 'Start here');
@@ -772,7 +774,12 @@ class AppStrings {
   String get editPlay => _t('Воспроизвести', 'Play');
   String get editPause => _t('Пауза', 'Pause');
   String get editPlayTooltip =>
-      _t('Воспроизведение со звуком', 'Playback with sound');
+      _t('Воспроизведение со звуком (Пробел)', 'Playback with sound (Space)');
+  String get editVolumeLabel => _t('Громкость', 'Volume');
+  String get editVolumeTooltip => _t(
+        'Громкость предпросмотра (сохраняется между запусками)',
+        'Preview volume (remembered between launches)',
+      );
   String get editPlaybackLoading =>
       _t('Запуск воспроизведения…', 'Starting playback…');
   String get editPlaybackBuffering => _t('Буферизация…', 'Buffering…');
@@ -790,8 +797,8 @@ class AppStrings {
   String editDurationOfSource(String effective, String source) =>
       _t('$effective (из $source)', '$effective (of $source)');
   String get editTimelineHint => _t(
-        'Клик или перетаскивание по линейке двигают плейхед; края участка можно тянуть. Колесо мыши — масштаб таймлайна, Shift+колесо — прокрутка.',
-        'Click or drag the ruler to move the playhead; drag the segment edges to trim. Mouse wheel zooms the timeline, Shift+wheel scrolls.',
+        'Клик или перетаскивание по линейке двигают плейхед; края участка можно тянуть. Колесо мыши — масштаб таймлайна, Shift+колесо — прокрутка. Пробел — воспроизведение, стрелки ←/→ и , . — шаг по кадрам.',
+        'Click or drag the ruler to move the playhead; drag the segment edges to trim. Mouse wheel zooms the timeline, Shift+wheel scrolls. Space toggles playback; Left/Right arrows and , . step by frame.',
       );
 
   // ---- Units, numbers, dates ------------------------------------------------

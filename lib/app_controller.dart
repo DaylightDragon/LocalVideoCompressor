@@ -60,6 +60,10 @@ class AppController extends ChangeNotifier {
   /// show, "Ещё файл", result dismissal.
   int browserNavigateToken = 0;
 
+  // Incremented whenever the window is hidden to the tray. The editor listens
+  // to this so live playback stops when the window disappears.
+  int windowHiddenEpoch = 0;
+
   // ---- Hotkey / notices -------------------------------------------------
   bool hotkeyRegistered = false;
   bool hotkeyFallbackUsed = false;
@@ -697,6 +701,15 @@ class AppController extends ChangeNotifier {
     return options;
   }
 
+  /// Editor preview volume (0.0–1.0). Persisted in config.json; called when
+  /// the volume slider is released/committed.
+  Future<void> setPreviewVolume(double value) async {
+    final normalized = double.parse(value.clamp(0.0, 1.0).toStringAsFixed(2));
+    if ((normalized - config.previewVolume).abs() < 0.0001) return;
+    config.previewVolume = normalized;
+    await _saveConfig();
+  }
+
   Future<void> setTargetMB(double value) async {
     if (phase != AppPhase.idle) return;
     final normalized = double.parse(value.clamp(0.5, 2000.0).toStringAsFixed(1));
@@ -1319,6 +1332,12 @@ class AppController extends ChangeNotifier {
       idleInfoMessage = null;
       notifyListeners();
     }
+  }
+
+  /// Called by main.dart after the window has been hidden to the tray.
+  void notifyWindowHidden() {
+    windowHiddenEpoch++;
+    notifyListeners();
   }
 
   Future<void> hideToTray() async {

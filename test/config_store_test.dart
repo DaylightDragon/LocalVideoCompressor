@@ -27,6 +27,7 @@ void main() {
         'hotkey': 'Alt+Numpad7',
         'preset': 'medium',
         'audioKbps': 96,
+        'previewVolume': 0.35,
       },
       defaultOutput: 'outbox',
     );
@@ -39,6 +40,7 @@ void main() {
     expect(cfg.maxListedFiles, 40);
     expect(cfg.maxHeight, 720);
     expect(cfg.audioMode, AudioQualityMode.source);
+    expect(cfg.previewVolume, 0.35);
 
     final encoded = jsonEncode(cfg.toJson());
     final decoded = AppConfig.fromJson(
@@ -61,8 +63,10 @@ void main() {
       maxListedFiles: 1,
       maxHeight: 50,
       hotkey: '  ',
+      previewVolume: 5,
     )..normalize();
     expect(cfg.targetMB, 0.5);
+    expect(cfg.previewVolume, 1.0);
     expect(cfg.preset, kDefaultPreset);
     expect(cfg.audioKbps, 32);
     expect(cfg.maxListedFiles, 5);
@@ -89,6 +93,8 @@ void main() {
     expect(first.config.maxHeight, kDefaultMaxHeight);
     expect(first.config.maxHeight, 720);
     expect(first.config.audioMode, AudioQualityMode.source);
+    expect(first.config.previewVolume, kDefaultPreviewVolume);
+    expect(first.config.previewVolume, 0.1);
     expect(first.config.targetMB, kDefaultTargetMB);
     expect(first.config.favoriteFolders, isEmpty);
     expect(first.config.lastOpenedFolder, isEmpty);
@@ -102,6 +108,7 @@ void main() {
     first.config.lastOpenedFolder = favoriteB;
     first.config.outputFolder = outbox;
     first.config.hotkey = 'Alt+Numpad7';
+    first.config.previewVolume = 0.25;
     store.save(first.config);
 
     final second = store.loadOrCreate();
@@ -110,6 +117,7 @@ void main() {
     expect(second.config.targetMB, 10);
     expect(second.config.maxHeight, 480);
     expect(second.config.audioMode, AudioQualityMode.auto);
+    expect(second.config.previewVolume, 0.25);
     expect(second.config.favoriteFolders, [favoriteA, favoriteB]);
     expect(second.config.lastOpenedFolder, favoriteB);
     expect(second.config.outputFolder, outbox);
@@ -133,11 +141,13 @@ void main() {
     expect(kDefaultTargetMB, 20);
     expect(kDefaultMaxHeight, 720);
     expect(kDefaultAudioMode, AudioQualityMode.source);
+    expect(kDefaultPreviewVolume, 0.1);
     expect(kTargetPresetsMB, containsAll(<double>[8, 10, 12, 20, 25, 50, 100]));
     final cfg = AppConfig(outputFolder: defaultOutputFolder());
     expect(cfg.targetMB, 20);
     expect(cfg.maxHeight, 720);
     expect(cfg.audioMode, AudioQualityMode.source);
+    expect(cfg.previewVolume, 0.1);
     expect(cfg.favoriteFolders, isEmpty);
     expect(cfg.lastOpenedFolder, isEmpty);
     expect(defaultOutputFolder(), contains('VideoCompressor'));

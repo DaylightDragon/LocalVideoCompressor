@@ -88,6 +88,7 @@ Example `config.json` (clean install):
   "preset": "medium",
   "audioKbps": 96,
   "audioMode": "source",
+  "previewVolume": 0.1,
   "ffmpegPath": "ffmpeg",
   "ffprobePath": "ffprobe",
   "maxListedFiles": 40
@@ -101,6 +102,7 @@ Example `config.json` (clean install):
 - `preset` — x264 preset (`medium` by default; `slow` etc. can be set in the config).
 - `audioKbps` — preferred/fixed audio bitrate (96 by default). In `auto` mode it can be reduced on long or tight clips (down to 48–96 kbps); in `bitrate` mode exactly this bitrate is reserved for audio (a clear error is shown if no room is left for video). Values above the source audio bitrate are capped to the source, and the effective bitrate is used in the plan.
 - `audioMode` — how the audio bitrate is chosen: `source` (default, "Same as source": `min(source audio bitrate, 320 kbps)`), `auto` (adaptive balance) or `bitrate` (fixed `audioKbps`). Exposed in the UI as the **Audio** dropdown.
+- `previewVolume` — editor preview volume from `0.0` to `1.0`, default `0.1` (10%). Set by the volume slider in the timeline toolbar and remembered between launches; it only affects preview playback, never the encoded output's loudness.
 - Fresh-install defaults: **20 MB** limit, **720p** ceiling, **"Same as source"** audio. Values already stored in `config.json` are preserved on upgrade.
 - `hotkey` — global hotkey, `Alt+Numpad7` by default. The easiest way to change it is right in VideoCompressor (click the hotkey chip in the header), but `config.json` works too. Supports `Ctrl/Alt/Shift/Win` modifiers and letters, digits, Numpad, F1–F12, Space, Enter, arrows, Home/End/PageUp/PageDown/Insert/Delete, etc. If the string is invalid or the key is taken, VideoCompressor shows a warning and stays available from the tray.
 - `maxListedFiles` — internal limit for auto-selecting the newest export on startup / hotkey (40 by default). The built-in browser shows all files in the current folder; this value does not affect it.
@@ -131,8 +133,9 @@ The main part of the window is a custom file manager, not just a list of recent 
 The **Edit** button next to Compress opens a separate edit mode for the selected file; "Back to compress" (or Esc) returns. Edits live only in memory for the current app session, are stored per file (including files picked via drag & drop or the system dialog) and never modify the original. You can reset the current file's edit or all edits at once from the editor and from the main screen ("Reset all edits (N)").
 
 - **Timeline and export segment:** asynchronous source thumbnails, zoom in/out (buttons, Fit, and the mouse wheel anchored at the cursor; Shift+wheel or the scrollbar pans, trackpad pinch works too), horizontal scrolling. Click or drag on the ruler to move the independent playhead (this pauses live playback); drag the segment edges or use "Start here" / "End here" to set the start/end at the playhead. Play starts real streaming playback with sound through libmpv (`media_kit`) with hardware decoding; the playhead follows the player's clock, and a zoomed-in timeline auto-follows it. Timeline thumbnails and paused frames still come from FFmpeg.
+- **Playback keyboard and volume:** **Space** toggles playback (ignoring key repeat), **Left/Right arrows** and **,** / **.** step one frame back/forward (snapped to the frame grid of the source fps; works on the Russian layout too). A volume slider in the timeline toolbar (0–100%, **10% by default**) controls preview loudness and is saved between launches as `previewVolume` in `config.json`. Hiding the window to the tray automatically pauses live playback.
 - **Frame and sync status:** the preview above the timeline shows the frame at the playhead. While the requested frame is being extracted, the previous frame is dimmed with a "Syncing frame…" spinner; once the frame matches the playhead (tolerance 0.06 s), a green check appears. During streaming playback the tolerance is wider (0.45 s, since the player clock drives the timeline), and the indicator only switches to "Starting playback…" / "Buffering…" / "Syncing playback…" when the player is actually not ready or out of sync.
-- **Crop:** a rectangle with handles is drawn over the full frame; drag it to move, drag corners to resize. Aspect presets: "Original", "Free", 16:9, 9:16, 4:3, 1:1, 21:9. Moving the playhead or zooming the timeline does not move the crop. Crop pixels are rounded to even dimensions (yuv420p requirement).
+- **Crop and crop viewport:** a rectangle with handles is drawn over the full frame; drag it to move, drag corners to resize. Aspect presets: "Original", "Free", 16:9, 9:16, 4:3, 1:1, 21:9. The crop viewport itself zooms 1×–8× with the mouse wheel over the frame (anchored under the cursor; trackpad pinch works too), pans with the middle/right mouse button (or left-drag outside the crop rectangle when zoomed), shows a zoom badge and can be reset with "Reset view". The crop rectangle stays attached to the frame, moves/resizes account for zoom, and playback uses the same zoomed viewport. Moving the playhead or zooming the timeline does not move the crop. Paused preview frames are extracted at up to source resolution (capped at 1920 px wide) so zooming stays sharp. Crop pixels are rounded to even dimensions (yuv420p requirement).
 - **Effect on compression:** selected segment duration drives the bitrate budget (a short segment gets bitrate for its own size instead of producing a file far smaller than the limit), and crop dimensions drive resolution tiers and aspect ratio; FFmpeg gets `-ss`/`-t`, `crop=w:h:x:y` and `scale`. The strict "never over the limit" guarantee and retries stay in place. A file with edits is always re-encoded, even if the original already fits the limit. The plan summary shows segment duration (`10:00 (of 10:08)`) and cropped resolution.
 
 ## How compression works
@@ -244,10 +247,10 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Versioning
 
-- Current version: **1.2.0** — stored in `VERSION`, `pubspec.yaml` (`1.2.0+8`) and `lib/version.dart`, and shown in the window footer.
+- Current version: **1.3.0** — stored in `VERSION`, `pubspec.yaml` (`1.3.0+9`) and `lib/version.dart`, and shown in the window footer.
 - Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
-- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.2.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.2.1`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0` and `v1.2.0`.
+- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.3.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.3.1`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0` and `v1.3.0`.
 
 ## Building and development
 

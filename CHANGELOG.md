@@ -5,6 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- Preview volume slider in the edit timeline toolbar (0–100%, **10% by
+  default** so previews are not painfully loud), persisted between launches
+  as `previewVolume` in `config.json`; existing config values are preserved.
+- Editor keyboard shortcuts: **Space** toggles playback, **Left/Right arrows**
+  and **,** / **.** step one frame back/forward (works in the Russian layout;
+  held punctuation keys repeat).
+- Crop viewport zoom: mouse wheel over the preview frame zooms 1×–8× around
+  the cursor (trackpad pinch works too); pan with middle/right mouse drag or
+  left-drag outside the crop rectangle; zoom badge, percentage in the crop
+  panel and "Reset view". Crop move/resize account for the zoom, playback
+  shares the zoomed viewport, and paused preview frames are now extracted up
+  to source resolution (capped at 1920 px wide) for sharper zoomed views.
+
+### Fixed
+- Live editor playback now pauses automatically when the window is hidden to
+  the tray (close button, Escape outside the editor, or the global hotkey),
+  including a guard against a late `play()` acknowledgement starting audio
+  again in the background.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
