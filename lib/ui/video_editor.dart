@@ -102,6 +102,7 @@ class _VideoEditorState extends State<VideoEditor> {
   bool _playbackStarting = false;
   bool _awaitingStartPosition = false;
   bool _startSeekIssued = false;
+  bool _playIssued = false;
   bool _holdLastVideoFrame = false;
   bool _scrubResumePlayback = false;
   int _playbackAttempt = 0;
@@ -399,6 +400,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _playbackStarting = true;
       _awaitingStartPosition = true;
       _startSeekIssued = false;
+      _playIssued = false;
       _playStartTarget = startAt;
       _playhead = startAt;
       _holdLastVideoFrame = false;
@@ -432,6 +434,8 @@ class _VideoEditorState extends State<VideoEditor> {
         }
       });
       await _player.play();
+      if (!mounted || !_playing || attempt != _playbackAttempt) return;
+      _playIssued = true;
     } catch (error) {
       if (!mounted || attempt != _playbackAttempt) return;
       widget.controller.log.error('playback start failed', error);
@@ -444,6 +448,7 @@ class _VideoEditorState extends State<VideoEditor> {
           _playbackStarting = false;
           _awaitingStartPosition = false;
           _startSeekIssued = false;
+          _playIssued = false;
         });
         _queuePreview(_playhead);
       }
@@ -455,7 +460,7 @@ class _VideoEditorState extends State<VideoEditor> {
     _cancelStartTimeout();
     _playbackAttempt++;
     _scrubResumePlayback = false;
-    final hadLiveFrame = _playerPlaying || !_playbackStarting;
+    final hadLiveFrame = !_playbackStarting;
     widget.controller.log.info(
       'editor pause: playerPlaying=$_playerPlaying playbackStarting=$_playbackStarting '
       'previewLoading=$_previewLoading displayed=${_displayedFrameTime.toStringAsFixed(3)} '
@@ -471,6 +476,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _playbackStarting = false;
       _awaitingStartPosition = false;
       _startSeekIssued = false;
+      _playIssued = false;
       _holdLastVideoFrame = hadLiveFrame;
     });
     _queuePreview(_playhead);
@@ -497,6 +503,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _playbackStarting = false;
       _awaitingStartPosition = false;
       _startSeekIssued = false;
+      _playIssued = false;
       _holdLastVideoFrame = true;
       _playhead = _duration;
     });
@@ -510,9 +517,10 @@ class _VideoEditorState extends State<VideoEditor> {
     if (!_playing) return;
     if (_awaitingStartPosition) {
       // Ignore every position event emitted before we issued the start seek
-      // (open()/stop() reset the position to zero and the old guard could
-      // mistake that zero for an accepted start position).
-      if (!_startSeekIssued) return;
+      // or before play() completed: seeking while paused updates time-pos
+      // while the mpv texture still contains the frame from the previous
+      // position, so accepting that event would reveal the stale frame.
+      if (!_startSeekIssued || !_playIssued) return;
       final target = _playStartTarget;
       // A stale zero emitted by open()/stop() must not sync a moved playhead.
       final nearTarget = (seconds - target).abs() <= 0.75 && !(seconds <= 0.001 && target > 0.25);
@@ -522,8 +530,17 @@ class _VideoEditorState extends State<VideoEditor> {
       _awaitingStartPosition = false;
       _cancelStartTimeout();
       setState(() {
-        _playbackStarting = false;
         _playhead = seconds.clamp(0.0, _duration).toDouble();
+      });
+      // Keep the static preview on screen for a short grace period after
+      // playback is actually running, so the live mpv layer cannot expose
+      // the old texture before the first frame at the new position is drawn.
+      _startTimeout = Timer(const Duration(milliseconds: 120), () {
+        _startTimeout = null;
+        if (!mounted || !_playing || !_playbackStarting) return;
+        setState(() {
+          _playbackStarting = false;
+        });
       });
       return;
     }
@@ -583,6 +600,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _playbackStarting = false;
       _awaitingStartPosition = false;
       _startSeekIssued = false;
+      _playIssued = false;
       _holdLastVideoFrame = false;
       _playhead = clamped;
     });

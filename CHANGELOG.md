@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.5.4] - 2026-12-20
+
+### Fixed
+- Editor: resuming playback after scrubbing while paused no longer flashes
+  the old mpv frame (seen in a 60 fps capture as ~4 frames of the previous
+  position before the new frame appears). Seeking while paused can emit a
+  position event at the target before mpv has presented the new frame into
+  its texture, and the editor accepted it and revealed the live layer too
+  early. Start position is now accepted only after `player.play()` has
+  completed, and the static preview stays visible for a 120 ms grace period
+  after that before the live layer is shown. Pausing during that grace keeps
+  the static frame instead of the stale texture.
+
 ## [1.5.3] - 2026-12-20
 
 ### Fixed
