@@ -567,7 +567,12 @@ class CompressionService {
       inputPath,
       '-map',
       '0:v:0',
-      if (pass == 2 && plan.hasAudio) ...['-map', '0:a:0?'],
+      // Pass 1 maps audio too, so both passes have the same output stream
+      // layout. FFmpeg can derive the passlog suffix from output stream count;
+      // a video-only pass 1 wrote `x264pass-0.log` while a pass 2 with audio
+      // looked for `x264pass-1.log` (newer FFmpeg builds) and failed with
+      // "Error reading log file ... for pass-2 encoding".
+      if (plan.hasAudio) ...['-map', '0:a:0?'],
       '-sn',
       '-dn',
       '-map_metadata',
@@ -591,21 +596,22 @@ class CompressionService {
       if (filters.isNotEmpty) ...['-vf', filters.join(',')],
     ];
 
+    if (plan.hasAudio) {
+      args.addAll([
+        '-c:a',
+        'aac',
+        '-b:a',
+        '${plan.audioKbps}k',
+        '-ac',
+        '2',
+        '-ar',
+        '48000',
+      ]);
+    }
+
     if (pass == 1) {
-      args.addAll(['-an', '-f', 'null', '-']);
+      args.addAll(['-f', 'null', '-']);
     } else {
-      if (plan.hasAudio) {
-        args.addAll([
-          '-c:a',
-          'aac',
-          '-b:a',
-          '${plan.audioKbps}k',
-          '-ac',
-          '2',
-          '-ar',
-          '48000',
-        ]);
-      }
       args.addAll([
         '-movflags',
         '+faststart',
