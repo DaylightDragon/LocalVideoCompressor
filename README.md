@@ -19,7 +19,7 @@ Now:
    - If the file is still rendering, VideoCompressor waits for it to finish and only then starts compression.
    - If the file is already smaller than the limit, it is not re-encoded at all — it is simply copied to the clipboard.
 5. A few seconds later the finished file is **on the clipboard as a file**. Open Discord and press **Ctrl+V** (if you copied something else in the meantime, click **Copy file** in VideoCompressor).
-6. The original is never modified: the result is written to a separate `outbox` folder.
+6. The original is never modified. The result initially stays in a temporary session folder; press **Save** on the result screen to copy it into `outbox`.
 
 You do not have to look for the file in Explorer either: you can **drag it from any folder straight into the window** — it becomes selected immediately (marked as coming from another folder), and all that is left is to press **Compress**.
 
@@ -61,9 +61,9 @@ The config is created on first launch. The limit, resolution ceiling, favorite f
 
 The `VIDEOCOMPRESSOR_CONFIG_DIR` environment variable overrides the config folder (the legacy `CLIP8_CONFIG_DIR` name is also accepted).
 
-Default folders (clean install, no hard-coded paths like `E:\...`): there are no favorite folders, and results are written to a separate `outbox` folder by default:
+Default folders (clean install, no hard-coded paths like `E:\...`): there are no favorite folders, and results are copied to a separate `outbox` folder by default when you press **Save**:
 
-| OS | Default favorite folders | Where results are written |
+| OS | Default favorite folders | Where Save writes results |
 |---|---|---|
 | Windows | none (empty list with a hint) | `%USERPROFILE%\Videos\VideoCompressor\outbox` |
 | macOS | none | `~/Movies/VideoCompressor/outbox` |
@@ -156,7 +156,7 @@ The browser sidebar has a dedicated **YouTube** section with two sub-tabs: **Lin
 
 ## How compression works
 
-- **Source is read-only.** The original is never renamed, moved or modified. x264 temporary files and the intermediate MP4 are created in the system `%TEMP%` and in `outbox` (a hidden temp file), then deleted. The finished file is named `<original>_<limit>mb.mp4` (for 20 MB — `_20mb.mp4`; on collision — `_20mb_2.mp4`, etc.).
+- **Source is read-only.** The original is never renamed, moved or modified. x264 temporary files and the encoded MP4 are created in the system `%TEMP%` (`VideoCompressor\results\session_*`), then the intermediate files are deleted. The result screen shows the file from that temporary folder and copies it to the clipboard, but `outbox` stays untouched until you press **Save** explicitly; the temporary result is removed when the app exits (old session folders are cleared on the next start). On Save the file is named `<original>_<limit>mb.mp4` (for 20 MB — `_20mb.mp4`; on collision — `_20mb_2.mp4`, etc.); for a file that already fit the limit, Save copies the original with its extension. This applies equally to local files and YouTube/Shorts sources.
 - **Two x264 passes** (2-pass ABR): H.264 High, `yuv420p`, `+faststart`, AAC stereo 48 kHz; metadata and extra tracks are stripped. The MP4 container is Discord-compatible.
 - **Budget and size guarantee.** The limit is converted to bytes as `floor(targetMB × 1,000,000)`: 20 MB = 20,000,000 bytes, 50 MB = 50,000,000 bytes (decimal megabytes, not MiB). Encoding gets 96.5% of the limit (headroom for the MP4 container and ABR fluctuations). Total bitrate = `budget × 8 / duration`; audio is subtracted from it and the rest goes to video. After the second pass the actual file size is checked in bytes: if it is larger than the limit, a retry runs with the bitrate reduced proportionally to the overshoot (up to 3 attempts total). If it still does not fit, an error is shown and the file is not delivered. Therefore the finished file is **always ≤ the limit**: for 20 MB that is at most 20,000,000 bytes (not 20.1 MB); typically about 19.3 MB due to the 3.5% headroom.
 - **Resolution and fps:**
@@ -208,8 +208,8 @@ How readiness is detected:
 ## Discord
 
 - After compression the file is **automatically placed on the system clipboard as a file** (Windows `CF_HDROP` + `Preferred DropEffect=copy`, macOS `NSPasteboard` file URL, Linux URI-list via GTK clipboard). In Discord just press `Ctrl+V` in the message box.
-- The blue **Copy file** button (`Enter` on the result screen) simply puts the file on the clipboard again without opening Discord.
-- If pasting into Discord does not work (happens on Linux / some builds), click **Show in folder** and drag the file manually. The file lives in `outbox`.
+- The blue **Copy file** button (`Enter` on the result screen) simply puts the file on the clipboard again without opening Discord. The separate **Save** button copies the result from the temporary session folder into the configured `outbox` and re-points the clipboard to the saved path; until then `outbox` is not cluttered.
+- If pasting into Discord does not work (happens on Linux / some builds), click **Show in folder** and drag the file manually (this opens the temporary session folder before Save and `outbox` after Save).
 - VideoCompressor **never sends anything to Discord by itself** — it only prepares the file on the clipboard.
 
 ## Real-file test
@@ -265,17 +265,17 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Versioning
 
-- Current version: **1.4.0** — stored in `VERSION`, `pubspec.yaml` (`1.4.0+11`) and `lib/version.dart`, and shown in the window footer.
+- Current version: **1.5.0** — stored in `VERSION`, `pubspec.yaml` (`1.5.0+12`) and `lib/version.dart`, and shown in the window footer.
 - Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
-- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.4.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.4.1`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1` and `v1.4.0`.
+- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.5.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.5.1`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0` and `v1.5.0`.
 
 ## Building and development
 
 ```powershell
 flutter pub get
 flutter analyze
-flutter test                 # 58 unit tests: planner/edits, scanner, config/migration, formatting, localization, hotkeys, YouTube
+flutter test                 # 59 unit tests: planner/edits, scanner, config/migration, formatting, localization, hotkeys, YouTube
 pwsh -File tools\fetch_ytdlp.ps1  # optional manual fetch; build_windows.ps1 runs it automatically (official GitHub release + SHA-256)
 flutter run -d windows       # debugging
 ```

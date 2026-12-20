@@ -396,13 +396,20 @@ class CompressionPlanner {
 }
 
 class OutputNaming {
-  static Future<String> build(String inputPath, String outputDir, double targetMB) async {
+  static Future<String> build(
+    String inputPath,
+    String outputDir,
+    double targetMB, {
+    String extension = 'mp4',
+  }) async {
     final base = p.basenameWithoutExtension(inputPath);
+    final ext = extension.replaceFirst(RegExp(r'^\.+'), '').trim();
     final suffix = '_${_suffixNumber(targetMB)}mb';
-    var candidate = p.join(outputDir, '$base$suffix.mp4');
+    final effectiveExt = ext.isEmpty ? 'mp4' : ext;
+    var candidate = p.join(outputDir, '$base$suffix.$effectiveExt');
     var index = 2;
     while (await File(candidate).exists()) {
-      candidate = p.join(outputDir, '$base${suffix}_$index.mp4');
+      candidate = p.join(outputDir, '$base${suffix}_$index.$effectiveExt');
       index++;
     }
     return candidate;

@@ -2506,6 +2506,18 @@ class _ActionPanel extends StatelessWidget {
       hintFg = ClipColors.accentDark;
       hintBg = ClipColors.accentSoft;
       hintBorder = ClipColors.accentBorder;
+    } else if (c.savingResult) {
+      hintIcon = Icons.save_alt_rounded;
+      hintText = S.resultSavingFile;
+      hintFg = ClipColors.accentDark;
+      hintBg = ClipColors.accentSoft;
+      hintBorder = ClipColors.accentBorder;
+    } else if (c.resultSaveError != null) {
+      hintIcon = Icons.error_outline_rounded;
+      hintText = c.resultSaveError!;
+      hintFg = ClipColors.danger;
+      hintBg = ClipColors.dangerBg;
+      hintBorder = ClipColors.dangerBorder;
     } else if (c.clipboardHasResult) {
       if (c.revealError != null) {
         hintIcon = Icons.info_outline_rounded;
@@ -2528,7 +2540,7 @@ class _ActionPanel extends StatelessWidget {
       hintBorder = ClipColors.dangerBorder;
     }
 
-    final busy = c.copyingResult;
+    final busy = c.copyingResult || c.savingResult;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2635,6 +2647,22 @@ class _ActionPanel extends StatelessWidget {
                       unawaited(c.copyResultAgain());
                       onRefocus();
                     },
+            ),
+            SecondaryButton(
+              label: c.savingResult
+                  ? S.resultSavingButton
+                  : (c.resultSaved ? S.resultSavedButton : S.resultSaveButton),
+              icon: c.resultSaved ? Icons.check_rounded : Icons.save_alt_rounded,
+              height: 36,
+              fontSize: 12.2,
+              iconSize: 15,
+              onPressed: busy || c.resultSaved
+                  ? null
+                  : () {
+                      unawaited(c.saveResult());
+                      onRefocus();
+                    },
+              tooltip: S.resultSaveTooltip(c.config.outputFolder),
             ),
             SecondaryButton(
               label: S.showInFolder,

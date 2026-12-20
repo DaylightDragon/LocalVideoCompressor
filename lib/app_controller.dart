@@ -159,6 +159,13 @@ class AppController extends ChangeNotifier {
   bool openingDiscord = false;
   bool discordOpenFailed = false;
   String? revealError;
+  bool resultSaved = false;
+  bool savingResult = false;
+  String? resultSaveError;
+
+  /// Per-session folder under the system temp directory for compressed
+  /// results. Nothing is written to the user's outbox until they press Save.
+  Directory? _tempResultDir;
 
   // ---- Init ---------------------------------------------------------------
   Future<void> init() async {
@@ -178,7 +185,40 @@ class AppController extends ChangeNotifier {
       cacheDir: Directory(p.join(paths.configDir.path, 'thumbnails')),
       log: log,
     );
+    _cleanupOldTempResults();
     await refreshFiles(selectNewest: true, folder: resolveInitialFolder(config));
+  }
+
+  void _cleanupOldTempResults() {
+    try {
+      final root = Directory(p.join(Directory.systemTemp.path, 'VideoCompressor', 'results'));
+      if (root.existsSync()) root.deleteSync(recursive: true);
+    } catch (error) {
+      log.error('temp results cleanup failed', error);
+    }
+  }
+
+  Directory? _ensureResultTempDir() {
+    final existing = _tempResultDir;
+    if (existing != null) {
+      try {
+        if (!existing.existsSync()) existing.createSync(recursive: true);
+        return existing;
+      } catch (_) {
+        _tempResultDir = null;
+      }
+    }
+    try {
+      final root = Directory(p.join(Directory.systemTemp.path, 'VideoCompressor', 'results'));
+      final session = Directory(
+        p.join(root.path, 'session_${DateTime.now().microsecondsSinceEpoch}'),
+      )..createSync(recursive: true);
+      _tempResultDir = session;
+      return session;
+    } catch (error) {
+      log.error('temp results dir failed', error);
+      return null;
+    }
   }
 
   void _detectFfmpeg() {
@@ -1112,6 +1152,9 @@ class AppController extends ChangeNotifier {
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
+    resultSaved = false;
+    savingResult = false;
+    resultSaveError = null;
     detailsError = null;
     detailsLoading = false;
     _detailsGeneration++;
@@ -1607,6 +1650,9 @@ class AppController extends ChangeNotifier {
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
+    resultSaved = false;
+    savingResult = false;
+    resultSaveError = null;
     cancelling = false;
     activeInputPath = path;
 
@@ -1641,10 +1687,11 @@ class AppController extends ChangeNotifier {
       notifyListeners();
 
       final service = CompressionService(log: log);
+      final workDir = _ensureResultTempDir()?.path ?? config.outputFolder;
       final compression = await service.compress(
         config: config,
         inputPath: path,
-        outputDir: config.outputFolder,
+        outputDir: workDir,
         targetMB: config.targetMB,
         token: token,
         edit: editFor(path),
@@ -1659,6 +1706,9 @@ class AppController extends ChangeNotifier {
       _cancelToken = null;
 
       result = compression;
+      resultSaved = false;
+      savingResult = false;
+      resultSaveError = null;
       progress = null;
       waitStatus = null;
       phase = AppPhase.result;
@@ -1721,6 +1771,9 @@ class AppController extends ChangeNotifier {
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
+    resultSaved = false;
+    savingResult = false;
+    resultSaveError = null;
     actionError = error;
     idleInfoMessage = idleMessage;
     _restartIdleMonitor();
@@ -1749,10 +1802,11 @@ class AppController extends ChangeNotifier {
   // ---- Result actions -------------------------------------------------------
   Future<void> copyResultAgain() async {
     final current = result;
-    if (current == null || copyingResult) return;
+    if (current == null || copyingResult || savingResult) return;
     copyingResult = true;
     discordOpenFailed = false;
     revealError = null;
+    resultSaveError = null;
     notifyListeners();
     final copied = await _putResultOnClipboard('copy-again');
     copyingResult = false;
@@ -1779,6 +1833,80 @@ class AppController extends ChangeNotifier {
     }
     openingDiscord = false;
     notifyListeners();
+  }
+
+  /// Copies the finished result into the configured output folder. Until this
+  /// is called, results stay in the session temp folder (outbox is untouched).
+  Future<void> saveResult() async {
+    final current = result;
+    if (current == null || savingResult || resultSaved || isBusy || copyingResult) return;
+    savingResult = true;
+    resultSaveError = null;
+    notifyListeners();
+    try {
+      final outputDir = config.outputFolder;
+      await Directory(outputDir).create(recursive: true);
+      final sourcePath = current.skipped ? current.inputPath : current.outputPath;
+      final source = File(sourcePath);
+      if (!await source.exists()) {
+        throw Clip8Exception(S.resultFileMissing);
+      }
+      final extension = current.skipped
+          ? (p.extension(current.inputPath).isEmpty ? '.mp4' : p.extension(current.inputPath))
+          : '.mp4';
+      final destinationPath = await OutputNaming.build(
+        current.inputPath,
+        outputDir,
+        current.limitMB,
+        extension: extension,
+      );
+      final samePath = p.equals(p.normalize(sourcePath), p.normalize(destinationPath));
+      if (!samePath) {
+        try {
+          await source.rename(destinationPath);
+        } catch (_) {
+          await source.copy(destinationPath);
+          if (!current.skipped && !p.equals(p.normalize(sourcePath), p.normalize(current.inputPath))) {
+            try {
+              await source.delete();
+            } catch (_) {}
+          }
+        }
+      }
+      result = CompressionResult(
+        inputPath: current.inputPath,
+        outputPath: destinationPath,
+        inputBytes: current.inputBytes,
+        outputBytes: current.outputBytes,
+        limitMB: current.limitMB,
+        limitBytes: current.limitBytes,
+        elapsed: current.elapsed,
+        skipped: current.skipped,
+        media: current.media,
+        plan: current.plan,
+        attempts: current.attempts,
+      );
+      resultSaved = true;
+      savingResult = false;
+      resultSaveError = null;
+      // Refresh the clipboard so it points at the saved path instead of the
+      // temporary session copy.
+      final copied = await _putResultOnClipboard('save-result');
+      clipboardHasResult = copied;
+      clipboardError = copied ? null : S.clipboardWriteFailed;
+      log.info('result saved: $destinationPath (${current.outputBytes} B)');
+      notifyListeners();
+    } on Clip8Exception catch (error) {
+      savingResult = false;
+      resultSaveError = S.resultSaveFailed(error.message);
+      log.error('save result failed: ${error.message}');
+      notifyListeners();
+    } catch (error) {
+      savingResult = false;
+      resultSaveError = S.resultSaveFailed('$error');
+      log.error('save result failed', error);
+      notifyListeners();
+    }
   }
 
   Future<void> revealResult() async {
@@ -1861,6 +1989,9 @@ class AppController extends ChangeNotifier {
     openingDiscord = false;
     discordOpenFailed = false;
     revealError = null;
+    resultSaved = false;
+    savingResult = false;
+    resultSaveError = null;
     selectedPath = null;
     selectedFile = null;
     selectedMedia = null;
@@ -1890,6 +2021,9 @@ class AppController extends ChangeNotifier {
       openingDiscord = false;
       discordOpenFailed = false;
       revealError = null;
+      resultSaved = false;
+      savingResult = false;
+      resultSaveError = null;
       progress = null;
       waitStatus = null;
       actionError = null;
@@ -1933,6 +2067,12 @@ class AppController extends ChangeNotifier {
     _cancelYouTubeWork();
     _idleMonitor?.cancel();
     _cancelToken?.cancel();
+    try {
+      final tempDir = _tempResultDir;
+      if (tempDir != null && tempDir.existsSync()) {
+        tempDir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
     super.dispose();
   }
 }

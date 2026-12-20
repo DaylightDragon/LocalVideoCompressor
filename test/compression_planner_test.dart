@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:clip8/ffmpeg.dart';
 import 'package:clip8/formatting.dart';
 import 'package:clip8/models.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 MediaInfo media({
   double duration = 60,
@@ -505,6 +508,31 @@ void main() {
     expect(const VideoEdit().isDefault, isTrue);
     expect(const VideoEdit(trimStart: 1).isDefault, isFalse);
     expect(const VideoEdit(cropLeft: 0.2).isDefault, isFalse);
+  });
+
+  test('OutputNaming preserves extension and avoids collisions', () async {
+    final dir = await Directory.systemTemp.createTemp('vc_naming_');
+    try {
+      final first = await OutputNaming.build(
+        p.join('in', 'clip.mkv'),
+        dir.path,
+        20,
+        extension: 'mkv',
+      );
+      expect(p.basename(first), 'clip_20mb.mkv');
+      File(first).writeAsStringSync('x');
+      final second = await OutputNaming.build(
+        p.join('in', 'clip.mkv'),
+        dir.path,
+        20,
+        extension: '.mkv',
+      );
+      expect(p.basename(second), 'clip_20mb_2.mkv');
+      final mp4 = await OutputNaming.build('C:\\in\\clip.mkv', dir.path, 20);
+      expect(p.basename(mp4), 'clip_20mb.mp4');
+    } finally {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
   });
 
   test('Label helper formats target in Russian', () {

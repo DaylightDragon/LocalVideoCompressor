@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.5.0] - 2026-12-20
+
+### Added
+- Explicit **Save** button on the result screen (with a Saved state and a
+  tooltip showing the output folder, plus an inline error if saving fails).
+  It copies/moves the finished result into the configured `outbox` and
+  re-points the clipboard to the saved path. Works for compressed files, files
+  that already fit the limit (copies original with its extension) and
+  YouTube/Shorts results.
+
+### Changed
+- Compressed results are no longer written to `outbox` automatically. They are
+  created in a per-session folder under `%TEMP%\VideoCompressor\results\`
+  (cleaned on app exit and on next startup), auto-copied to the clipboard from
+  there, and removed automatically if the user never presses Save. `outbox` is
+  only populated by explicit Save actions.
+- `OutputNaming.build` accepts an extension, preserving the original extension
+  when saving an already-fitting file.
+
 ## [1.4.0] - 2026-12-20
 
 ### Added

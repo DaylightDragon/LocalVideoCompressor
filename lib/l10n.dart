@@ -803,6 +803,8 @@ class AppStrings {
       _t('  ·  попыток: $attempts', '  ·  attempts: $attempts');
   String get resultCopyingClipboard =>
       _t('Копирую файл в буфер обмена…', 'Copying the file to the clipboard…');
+  String get resultSavingFile =>
+      _t('Сохраняю файл в папку результатов…', 'Saving the file to the output folder…');
   String get resultOpeningDiscord =>
       _t('Файл в буфере. Открываю Discord…', 'File is on the clipboard. Opening Discord…');
   String get resultDiscordOpenFailed => _t(
@@ -831,6 +833,17 @@ class AppStrings {
         'Положить готовый файл в буфер обмена (потом Ctrl+V в Discord)',
         'Put the finished file on the clipboard (then Ctrl+V in Discord)',
       );
+  String get resultSavedButton => _t('Сохранено', 'Saved');
+  String get resultSaveButton => _t('Сохранить', 'Save');
+  String get resultSavingButton => _t('Сохраняю…', 'Saving…');
+  String resultSaveTooltip(String folder) => _t(
+        'Сохранить готовый файл в папку результатов: $folder',
+        'Save the finished file to the output folder: $folder',
+      );
+  String resultSaveFailed(String detail) =>
+      _t('Не удалось сохранить файл: $detail', 'Could not save the file: $detail');
+  String get resultFileMissing =>
+      _t('Готовый файл больше не найден во временной папке.', 'The finished file is no longer in the temp folder.');
   String get showInFolder => _t('Показать в папке', 'Show in folder');
   String get nextFile => _t('Ещё файл', 'Next file');
   String get nextFileTooltip =>
