@@ -130,7 +130,11 @@ class AppController extends ChangeNotifier {
 
   /// Injected from main.dart. The callback receives the key-down handler that
   /// main wires to the show/hide toggle.
-  Future<HotkeyRegistrationStatus> Function(String spec, void Function() onPressed)? hotkeyRegisterer;
+  Future<HotkeyRegistrationStatus> Function(
+    String spec,
+    void Function() onPressed, {
+    bool forcePrompt,
+  })? hotkeyRegisterer;
   Future<void> Function()? hotkeyUnregisterer;
   Future<void> Function()? hotkeySuspender;
 
@@ -1005,13 +1009,16 @@ class AppController extends ChangeNotifier {
   /// then Videos → home → root/first drive.
   String get startFolder => resolveInitialFolder(config);
 
-  Future<HotkeyRegistrationStatus> _registerHotkeySpec(String spec) async {
+  Future<HotkeyRegistrationStatus> _registerHotkeySpec(
+    String spec, {
+    bool forcePrompt = false,
+  }) async {
     final registerer = hotkeyRegisterer;
     if (registerer == null) return HotkeyRegistrationStatus.unavailable;
     try {
       return await registerer(spec, () {
         unawaited(handleShowRequest());
-      });
+      }, forcePrompt: forcePrompt);
     } catch (error) {
       log.error('hotkey register failed ($spec)', error);
       return HotkeyRegistrationStatus.failed;
@@ -1063,7 +1070,7 @@ class AppController extends ChangeNotifier {
     final previousConfigured = config.hotkey;
     hotkeyRegistrationPending = true;
     notifyListeners();
-    final outcome = await _registerHotkeySpec(normalized);
+    final outcome = await _registerHotkeySpec(normalized, forcePrompt: true);
     if (outcome == HotkeyRegistrationStatus.ok) {
       config.hotkey = normalized;
       await _saveConfig();

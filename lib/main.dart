@@ -175,9 +175,10 @@ Future<void> main(List<String> args) async {
     await controller.handleShowRequest();
   }
 
-  controller.hotkeyRegisterer = (spec, _) => hotkeyService.register(spec, () {
+  controller.hotkeyRegisterer = (spec, _, {bool forcePrompt = false}) =>
+      hotkeyService.register(spec, () {
         unawaited(handleHotkeyToggle());
-      });
+      }, forcePrompt: forcePrompt);
   controller.hotkeyUnregisterer = hotkeyService.unregister;
   controller.hotkeySuspender = hotkeyService.suspend;
   // Don't block the first frame on the Wayland GlobalShortcuts portal: the

@@ -244,7 +244,11 @@ class HotkeyService {
   bool _gnomeBound = false;
   String? _gnomeActiveSpec;
 
-  Future<HotkeyRegistrationStatus> register(String spec, VoidCallback onPressed) async {
+  Future<HotkeyRegistrationStatus> register(
+    String spec,
+    VoidCallback onPressed, {
+    bool forcePrompt = false,
+  }) async {
     // hotkey_manager_linux uses keybinder (XGrabKey, X11 only). Under Wayland
     // the plugin still returns true even though no global key is delivered;
     // ask the XDG Desktop Portal instead, and fall back to GNOME's custom
@@ -255,7 +259,9 @@ class HotkeyService {
       _onPressed = onPressed;
       _suppressActivation = false;
 
-      if (_portalSessionActive && _portalActiveSpec == binding.spec) {
+      if (_portalSessionActive &&
+          _portalActiveSpec == binding.spec &&
+          !forcePrompt) {
         return HotkeyRegistrationStatus.ok;
       }
       if (_gnomeBound && _gnomeActiveSpec == binding.spec) {
@@ -265,7 +271,7 @@ class HotkeyService {
       final trigger = portalTriggerFromBinding(binding);
       final portal = trigger == null
           ? HotkeyRegistrationStatus.failed
-          : await _registerPortal(trigger, binding.spec);
+          : await _registerPortal(trigger, binding.spec, forcePrompt: forcePrompt);
       if (portal == HotkeyRegistrationStatus.ok ||
           portal == HotkeyRegistrationStatus.cancelled) {
         return portal;
@@ -306,7 +312,11 @@ class HotkeyService {
     await unregister();
   }
 
-  Future<HotkeyRegistrationStatus> _registerPortal(String trigger, String spec) async {
+  Future<HotkeyRegistrationStatus> _registerPortal(
+    String trigger,
+    String spec, {
+    bool forcePrompt = false,
+  }) async {
     if (!_portalHandlerInstalled) {
       _portalHandlerInstalled = true;
       _portalChannel.setMethodCallHandler((call) async {
@@ -320,10 +330,19 @@ class HotkeyService {
       final result = await _portalChannel.invokeMapMethod<String, dynamic>('register', {
         'trigger': trigger,
         'description': 'Show or hide the VideoCompressor window',
+        'forcePrompt': forcePrompt,
       });
       final status = result?['status'] as String?;
+      final triggerDescription = (result?['triggerDescription'] as String?)?.trim();
       switch (status) {
         case 'ok':
+          // KDE's portal reports success with an empty trigger when the
+          // shortcut was remembered as unassigned (user denied it earlier).
+          if (triggerDescription != null && triggerDescription.isEmpty) {
+            _portalSessionActive = false;
+            _portalActiveSpec = null;
+            return HotkeyRegistrationStatus.cancelled;
+          }
           _portalSessionActive = true;
           _portalActiveSpec = spec;
           return HotkeyRegistrationStatus.ok;

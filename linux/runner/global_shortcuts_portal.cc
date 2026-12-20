@@ -10,7 +10,6 @@ constexpr char kGlobalShortcutsIface[] =
     "org.freedesktop.portal.GlobalShortcuts";
 constexpr char kRequestIface[] = "org.freedesktop.portal.Request";
 constexpr char kSessionIface[] = "org.freedesktop.portal.Session";
-constexpr char kShortcutId[] = "toggle";
 constexpr char kChannelName[] = "dev.videocompressor.app/hotkey";
 
 struct PortalState;
@@ -20,6 +19,7 @@ struct RegisterOp {
   FlMethodCall* call = nullptr;
   gchar* trigger = nullptr;
   gchar* description = nullptr;
+  gchar* shortcut_id = nullptr;
   gchar* predicted_session_path = nullptr;
   gulong request_sub = 0;
   gboolean finished = FALSE;
@@ -41,6 +41,7 @@ void op_unref(RegisterOp* op) {
   if (--op->refs == 0) {
     g_free(op->trigger);
     g_free(op->description);
+    g_free(op->shortcut_id);
     g_free(op->predicted_session_path);
     g_free(op);
   }
@@ -194,10 +195,10 @@ void on_activated(GDBusConnection*,
                 &options);
   g_variant_unref(options);
   if (state->session_handle == nullptr || id == nullptr ||
-      g_strcmp0(session, state->session_handle) != 0 ||
-      g_strcmp0(id, kShortcutId) != 0) {
+      g_strcmp0(session, state->session_handle) != 0) {
     return;
   }
+  if (!g_str_has_prefix(id, "toggle_")) return;
   if (state->channel == nullptr) return;
   g_autoptr(FlValue) args = fl_value_new_null();
   fl_method_channel_invoke_method(state->channel, "activated", args, nullptr,
@@ -241,7 +242,7 @@ void on_bind_response(GDBusConnection*,
     const gchar* shortcut_id = nullptr;
     GVariant* props = nullptr;
     while (g_variant_iter_next(&iter, "(&s@a{sv})", &shortcut_id, &props)) {
-      if (g_strcmp0(shortcut_id, kShortcutId) == 0) {
+      if (g_strcmp0(shortcut_id, op->shortcut_id) == 0) {
         gchar* description = nullptr;
         if (g_variant_lookup(props, "trigger_description", "s",
                              &description) &&
@@ -341,7 +342,7 @@ void on_create_response(GDBusConnection*,
     g_variant_builder_add(&shortcut_props, "{sv}", "preferred_trigger",
                           g_variant_new_string(op->trigger));
   }
-  g_variant_builder_add(&shortcuts, "(sa{sv})", kShortcutId,
+  g_variant_builder_add(&shortcuts, "(sa{sv})", op->shortcut_id,
                         &shortcut_props);
 
   GVariantBuilder options;
@@ -384,7 +385,8 @@ void on_create_call(GObject* source,
 void start_register(PortalState* state,
                     FlMethodCall* call,
                     const gchar* trigger,
-                    const gchar* description) {
+                    const gchar* description,
+                    gboolean force_prompt) {
   if (state->bus == nullptr) {
     respond_status(call, "unavailable", "D-Bus session bus is unavailable");
     return;
@@ -401,6 +403,17 @@ void start_register(PortalState* state,
   op->call = FL_METHOD_CALL(g_object_ref(call));
   op->trigger = g_strdup(trigger != nullptr ? trigger : "");
   op->description = g_strdup(description);
+  // KDE remembers a shortcut by component+id and never prompts again for an
+  // existing id (a previously denied/failed binding stays "none" forever).
+  // Derive the id from the trigger so changing the hotkey is a new binding,
+  // and add a nonce when the user explicitly asks to re-assign an existing
+  // combination.
+  if (force_prompt) {
+    op->shortcut_id = g_strdup_printf(
+        "toggle_%08x_%u", g_str_hash(op->trigger), ++state->token_counter);
+  } else {
+    op->shortcut_id = g_strdup_printf("toggle_%08x", g_str_hash(op->trigger));
+  }
   state->pending = op;
 
   gchar* token = next_token(state);
@@ -441,6 +454,7 @@ void method_call_cb(FlMethodChannel*,
     FlValue* args = fl_method_call_get_args(method_call);
     const gchar* trigger = nullptr;
     const gchar* description = nullptr;
+    gboolean force_prompt = FALSE;
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* value = fl_value_lookup_string(args, "trigger");
       if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_STRING) {
@@ -450,8 +464,12 @@ void method_call_cb(FlMethodChannel*,
       if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_STRING) {
         description = fl_value_get_string(value);
       }
+      value = fl_value_lookup_string(args, "forcePrompt");
+      if (value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_BOOL) {
+        force_prompt = fl_value_get_bool(value);
+      }
     }
-    start_register(state, method_call, trigger, description);
+    start_register(state, method_call, trigger, description, force_prompt);
     return;
   }
   if (g_strcmp0(method, "unregister") == 0) {
