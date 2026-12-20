@@ -962,6 +962,8 @@ class AppStrings {
       _t('Синхронизация воспроизведения…', 'Syncing playback…');
   String get editPlaybackSynced =>
       _t('Воспроизведение синхронизировано', 'Playback in sync');
+  String get editPlaybackEnded =>
+      _t('Воспроизведение завершено', 'Playback finished');
   String get editZoomOut => _t('Отдалить таймлайн', 'Zoom timeline out');
   String get editZoomIn => _t('Приблизить таймлайн', 'Zoom timeline in');
   String get editZoomFit => _t('Весь таймлайн', 'Full timeline');

@@ -249,6 +249,7 @@ void main() {
       en.editPlaybackBuffering,
       en.editSyncingPlayback,
       en.editPlaybackSynced,
+      en.editPlaybackEnded,
       en.editZoomOut,
       en.editZoomIn,
       en.editZoomFit,

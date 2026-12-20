@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.5] - 2026-12-20
+
+### Fixed
+- Editor playback end no longer requests a static preview at the exact end
+  and no longer hangs on "Syncing frame…". Reaching the end freezes the last
+  live frame, hides the sync overlay (tooltip "Playback finished") and keeps
+  the playhead at the duration; a new play starts from the beginning, any
+  seek steps clears the end state and resumes normal preview syncing.
+
 ## [1.8.4] - 2026-12-20
 
 ### Changed

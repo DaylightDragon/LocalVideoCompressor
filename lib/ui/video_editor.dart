@@ -103,6 +103,7 @@ class _VideoEditorState extends State<VideoEditor> {
   bool _awaitingStartPosition = false;
   bool _startSeekIssued = false;
   bool _playIssued = false;
+  bool _reachedEnd = false;
   bool _holdLastVideoFrame = false;
   bool _scrubResumePlayback = false;
   int _playbackAttempt = 0;
@@ -260,7 +261,8 @@ class _VideoEditorState extends State<VideoEditor> {
       !_playbackStarting &&
       (_playerPosition - _playhead).abs() <= _playingSyncThreshold;
 
-  bool get _previewSynced => _playing ? _playingSynced : _pausedFrameSynced;
+  bool get _previewSynced =>
+      _reachedEnd || (_playing ? _playingSynced : _pausedFrameSynced);
 
   /// Keep showing the last live (mpv) frame after a pause until the static
   /// preview frame at the paused playhead has been decoded and painted.
@@ -277,7 +279,10 @@ class _VideoEditorState extends State<VideoEditor> {
   }
 
   String get _syncTooltip {
-    if (_previewSynced) return _playing ? S.editPlaybackSynced : S.editFrameSynced;
+    if (_previewSynced) {
+      if (_reachedEnd) return S.editPlaybackEnded;
+      return _playing ? S.editPlaybackSynced : S.editFrameSynced;
+    }
     return _syncOverlayText;
   }
 
@@ -404,6 +409,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _playStartTarget = startAt;
       _playhead = startAt;
       _holdLastVideoFrame = false;
+      _reachedEnd = false;
       // Keep any in-flight static preview alive: it is what the preview pane
       // shows while the start seek is landing (the live mpv texture still
       // contains the frame from the previous position until then).
@@ -477,6 +483,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _awaitingStartPosition = false;
       _startSeekIssued = false;
       _playIssued = false;
+      _reachedEnd = false;
       _holdLastVideoFrame = hadLiveFrame;
     });
     _queuePreview(_playhead);
@@ -496,6 +503,13 @@ class _VideoEditorState extends State<VideoEditor> {
     _playbackAttempt++;
     _scrubResumePlayback = false;
     unawaited(_player.pause());
+    // Reach the end: do not request a static preview at the exact end (some
+    // files have no extractable frame there, which left the preview stuck on
+    // "Syncing frame…"). Just freeze the last live frame until the user seeks
+    // or starts playback again.
+    _previewRequestId++;
+    _previewLoading = false;
+    _pendingPreviewTime = null;
     setState(() {
       _playing = false;
       _playerPlaying = false;
@@ -505,9 +519,9 @@ class _VideoEditorState extends State<VideoEditor> {
       _startSeekIssued = false;
       _playIssued = false;
       _holdLastVideoFrame = true;
+      _reachedEnd = true;
       _playhead = _duration;
     });
-    _queuePreview(_duration);
   }
 
   void _onPlayerPosition(Duration position) {
@@ -601,6 +615,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _awaitingStartPosition = false;
       _startSeekIssued = false;
       _playIssued = false;
+      _reachedEnd = false;
       _holdLastVideoFrame = false;
       _playhead = clamped;
     });
