@@ -90,10 +90,11 @@ jobs:
           packages: 'platforms;android-36 build-tools;36.0.0 ndk;26.3.11579264'
       - run: flutter pub get
       - run: flutter test
-      - run: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+      # Only arm64-v8a is published: it covers real phones, while x86_64 is
+      # only needed by emulators and would add a second APK to every download.
+      - run: flutter build apk --release --split-per-abi --target-platform android-arm64
+      - run: cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk VideoCompressor-android-arm64-v8a.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VideoCompressor-android
-          path: |
-            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-            build/app/outputs/flutter-apk/app-x86_64-release.apk
+          name: VideoCompressor-android-arm64-v8a
+          path: VideoCompressor-android-arm64-v8a.apk

@@ -23,6 +23,29 @@
 
 Файл не обязательно искать в проводнике: его можно **перетащить мышкой из любой папки прямо в окно** — он сразу станет выбранным (с пометкой, что он из другой папки), останется нажать «Сжать».
 
+## Как собрать сборку под свою платформу через GitHub Actions (без установки Flutter)
+
+В репозитории есть ручной workflow, который собирает Windows, Linux, macOS и Android прямо на серверах GitHub. Запускать его нужно вручную — обычные `git push` сборку не запускают.
+
+1. Открой репозиторий на GitHub: `https://github.com/DaylightDragon/LocalVideoCompressor`.
+2. Нажми вкладку **Actions** (в верхнем меню репозитория). Если GitHub просит включить Actions — нажми **I understand my workflows, go ahead and enable them**.
+3. В списке слева выбери workflow **build-desktop**.
+4. Справа нажми кнопку **Run workflow**, в поле **Branch** выбери `master` и ещё раз нажми зелёную **Run workflow**.
+5. Обнови страницу через несколько секунд — появится новый запуск. Дождись, пока рядом с ним загорится зелёная галочка (обычно 10–20 минут; можно зайти внутрь запуска и следить за шагами).
+6. Прокрути страницу запуска вниз до блока **Artifacts** и скачай нужный архив:
+   - **VideoCompressor-windows-x64** — Windows x64: распакуй zip и запусти `videocompressor.exe` (для сжатия и YouTube нужны FFmpeg/ffprobe и `yt-dlp` в `PATH` или в `config.json`; полностью портативную сборку с `yt-dlp.exe` внутри делает `tools\build_windows.ps1` локально);
+   - **VideoCompressor-linux-x64** — Linux x64: распакуй zip и запусти `./videocompressor` из распакованной папки (нужны системные FFmpeg/ffprobe и libmpv; зависимости перечислены ниже). Полный портативный архив с `yt-dlp` и `README_USER` делает `./tools/build_linux.sh` локально;
+   - **VideoCompressor-macos** — macOS: распакуй zip с `VideoCompressor.app` (при первом запуске может понадобиться разрешить приложение в «Системных настройках → Конфиденциальность и безопасность»);
+   - **VideoCompressor-android-arm64-v8a** — Android: внутри zip один файл `VideoCompressor-android-arm64-v8a.apk`; распакуй и установи на телефон (разреши установку из неизвестных источников). ARMv7 (`armeabi-v7a`) не собирается, потому что в проекте нет нативных библиотек FFmpeg/libmpv под 32-битный ARM; x86_64 нужен только эмулятору и собирается локально командой `flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64`.
+
+Все артефакты GitHub отдаёт в zip-архивах. Если удобнее запускать из терминала, с установленным [GitHub CLI](https://cli.github.com/) можно сделать так:
+
+```bash
+gh workflow run build.yml --ref master
+gh run watch
+gh run download -n VideoCompressor-linux-x64
+```
+
 ## Быстрый старт (Windows)
 
 Проект лежит в `D:\Stuff\Development\Tools\LocalVideoCompressor`.
@@ -336,9 +359,11 @@ Runtime-зависимости на целевой машине: FFmpeg/ffprobe 
   - Загрузки YouTube не требуют доступа к файлам (папка приложения); доступ нужен только полноценному браузеру файлов.
 - Редактор/воспроизведение: тот же `VideoEditor` со стековым мобильным layout и компактным таймлайном. На эмуляторах Android GPU-поверхность media_kit падает с `EGL_BAD_ATTRIBUTE`, поэтому `AndroidNative.isEmulator` переключает живой предпросмотр на периодические кадры FFmpeg (~180 мс, ширина до 720 px), пока mpv играет звук и ведёт таймлайн; на реальных устройствах используется штатный GPU-путь media_kit. Конец воспроизведения замораживает последний кадр без спиннера синхронизации; сворачивание/пауза жизненного цикла останавливает воспроизведение.
 - Сборка (нужны Android SDK platform 36, build-tools 36, Java 17/21):
+  В GitHub Actions artifact **VideoCompressor-android-arm64-v8a** содержит только arm64-v8a APK (один файл внутри zip); x86_64-APK для эмулятора собирается локально командой ниже.
   ```bash
   flutter pub get
-  flutter build apk --debug            # или: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+  flutter build apk --debug            # или: flutter build apk --release --split-per-abi --target-platform android-arm64
+  # для эмулятора x86_64: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
   ```
   Предупреждения плагинов про NDK 27.0.12077973 безвредны с установленным NDK 26.3.11579264 (либо укажите 27 в `ndkVersion`). Проверено на эмуляторе Android 16 x86_64; сборка arm64 и реальные устройства вживую пока не запускались. APK большой из-за youtubedl-android (Python) + media_kit (libmpv) + FFmpeg; для релиза лучше `--split-per-abi`.
 

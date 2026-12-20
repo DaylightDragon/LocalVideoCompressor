@@ -27,6 +27,29 @@ You do not have to look for the file in Explorer either: you can **drag it from 
 
 They are just for Windows, uploaded manually. You can build it for Linux/macOS from sources. Future releases might at some point automate release publishing and add other platforms, but for now this is how it is.  
 
+## How to build for your platform with GitHub Actions (no local Flutter install)
+
+The repository has a manual workflow that builds Windows, Linux, macOS and Android on GitHub's servers. It is manual on purpose: ordinary `git push` does not start a build.
+
+1. Open the repository on GitHub: `https://github.com/DaylightDragon/LocalVideoCompressor`.
+2. Click the **Actions** tab in the top menu. If GitHub asks to enable Actions, click **I understand my workflows, go ahead and enable them**.
+3. In the left sidebar select the **build-desktop** workflow.
+4. On the right click **Run workflow**, choose branch `master`, then click the green **Run workflow** button again.
+5. Refresh the page after a few seconds — a new run appears. Wait until it gets a green check mark (usually 10–20 minutes; open the run to watch individual steps).
+6. Scroll down to the **Artifacts** section on the run page and download the archive for your platform:
+   - **VideoCompressor-windows-x64** — Windows x64: unzip and run `videocompressor.exe` (compression and YouTube need FFmpeg/ffprobe and `yt-dlp` in `PATH` or in `config.json`; the fully portable build with `yt-dlp.exe` inside is produced locally by `tools\build_windows.ps1`);
+   - **VideoCompressor-linux-x64** — Linux x64: unzip and run `./videocompressor` from the extracted folder (needs system FFmpeg/ffprobe and libmpv; dependencies are listed below). The full portable archive with `yt-dlp` and `README_USER` is produced locally by `./tools/build_linux.sh`;
+   - **VideoCompressor-macos** — macOS: unzip `VideoCompressor.app` (on first launch you may need to allow it in System Settings → Privacy & Security);
+   - **VideoCompressor-android-arm64-v8a** — Android: the zip contains a single `VideoCompressor-android-arm64-v8a.apk`; unzip and install it on your phone (allow installs from unknown sources). ARMv7 (`armeabi-v7a`) is not built because the project has no native FFmpeg/libmpv libraries for 32-bit ARM; x86_64 is only needed by emulators and can be built locally with `flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64`.
+
+GitHub always serves artifacts as zip archives. If you prefer the terminal and have the [GitHub CLI](https://cli.github.com/) installed:
+
+```bash
+gh workflow run build.yml --ref master
+gh run watch
+gh run download -n VideoCompressor-linux-x64
+```
+
 ## Quick start (Windows)
 
 The project lives at `D:\Stuff\Development\Tools\LocalVideoCompressor`.
@@ -363,9 +386,11 @@ including libx264/AAC that VideoCompressor needs).
   - YouTube downloads need no storage permission (app-private folder); only the full file browser is gated.
 - Editor/playback: the same `VideoEditor` with stacked mobile layout and compact timeline controls. On Android emulators media_kit's GPU surface fails with `EGL_BAD_ATTRIBUTE`, so `AndroidNative.isEmulator` switches the live preview to periodic FFmpeg frames (~180 ms requests, capped 720 px wide) while mpv still plays audio and drives the timeline; real devices use media_kit's default GPU path. Natural end keeps the last frame without the sync spinner; app lifecycle pause stops playback.
 - Build (requires Android SDK platform 36, build-tools 36, Java 17/21):
+  The **VideoCompressor-android-arm64-v8a** GitHub Actions artifact contains only the arm64-v8a APK (one file inside the zip); the x86_64 APK for the emulator is built locally with the command below.
   ```bash
   flutter pub get
-  flutter build apk --debug            # or: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+  flutter build apk --debug            # or: flutter build apk --release --split-per-abi --target-platform android-arm64
+  # for the x86_64 emulator: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
   ```
   Plugin warnings about NDK 27.0.12077973 are harmless with NDK 26.3.11579264 (or set `ndkVersion` if 27 is installed). Tested on the Android 16 x86_64 emulator; arm64-v8a/real devices have not been run live yet. APK size is large because of youtubedl-android (Python) + media_kit (libmpv) + FFmpeg; prefer `--split-per-abi` for release.
 
