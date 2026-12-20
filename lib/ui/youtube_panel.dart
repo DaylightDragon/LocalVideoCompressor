@@ -28,14 +28,20 @@ class YouTubePanel extends StatefulWidget {
 
 class _YouTubePanelState extends State<YouTubePanel> {
   late final TextEditingController _urlController;
+  late final TextEditingController _rangeStartController;
+  late final TextEditingController _rangeEndController;
   final FocusNode _urlFocus = FocusNode(debugLabel: 'youtube-url');
   bool _libraryMode = false;
+  late int _lastRangeResetToken;
   AppController get c => widget.controller;
 
   @override
   void initState() {
     super.initState();
     _urlController = TextEditingController(text: c.youtubeInput);
+    _rangeStartController = TextEditingController(text: c.youtubeRangeStartText);
+    _rangeEndController = TextEditingController(text: c.youtubeRangeEndText);
+    _lastRangeResetToken = c.youtubeRangeResetToken;
     c.addListener(_onControllerChanged);
   }
 
@@ -43,6 +49,8 @@ class _YouTubePanelState extends State<YouTubePanel> {
   void dispose() {
     c.removeListener(_onControllerChanged);
     _urlController.dispose();
+    _rangeStartController.dispose();
+    _rangeEndController.dispose();
     _urlFocus.dispose();
     super.dispose();
   }
@@ -55,6 +63,13 @@ class _YouTubePanelState extends State<YouTubePanel> {
         text: input,
         selection: TextSelection.collapsed(offset: input.length),
       );
+    }
+    if (c.youtubeRangeResetToken != _lastRangeResetToken) {
+      _lastRangeResetToken = c.youtubeRangeResetToken;
+      final start = c.youtubeRangeStartText;
+      if (_rangeStartController.text != start) _rangeStartController.text = start;
+      final end = c.youtubeRangeEndText;
+      if (_rangeEndController.text != end) _rangeEndController.text = end;
     }
   }
 
@@ -127,6 +142,10 @@ class _YouTubePanelState extends State<YouTubePanel> {
                 if (!_libraryMode) ...[
                   const SizedBox(height: 10),
                   _buildInputRow(),
+                  if (c.youtubeInfo != null) ...[
+                    const SizedBox(height: 6),
+                    _buildRangeRow(),
+                  ],
                 ],
               ],
             ),
@@ -279,6 +298,88 @@ class _YouTubePanelState extends State<YouTubePanel> {
           fontSize: 12.0,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           onPressed: inputEnabled ? _submit : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRangeRow() {
+    final enabled = c.ytDlpAvailable && !c.youtubeLoading && !c.youtubeDownloading;
+    final error = c.youtubeRangeError;
+    InputDecoration decoration(String hint) => InputDecoration(
+          isDense: true,
+          hintText: hint,
+          hintStyle: const TextStyle(fontSize: 11.2, color: ClipColors.faint, fontWeight: FontWeight.w500),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+          filled: true,
+          fillColor: Colors.white,
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(3),
+            borderSide: const BorderSide(color: ClipColors.border),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(3),
+            borderSide: const BorderSide(color: ClipColors.accent, width: 1.4),
+          ),
+          disabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(3),
+            borderSide: const BorderSide(color: ClipColors.divider),
+          ),
+        );
+    void onChanged(String _) {
+      c.setYouTubeRangeInputs(_rangeStartController.text, _rangeEndController.text);
+    }
+
+    return Row(
+      children: [
+        const Icon(Icons.timer_outlined, size: 15, color: ClipColors.muted),
+        const SizedBox(width: 6),
+        Text(
+          S.youtubeRangeLabel,
+          style: const TextStyle(
+            fontSize: 11.0,
+            fontWeight: FontWeight.w700,
+            color: ClipColors.textSecondary,
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          width: 112,
+          child: TextField(
+            controller: _rangeStartController,
+            enabled: enabled,
+            style: const TextStyle(fontSize: 11.6, fontWeight: FontWeight.w600, color: ClipColors.text),
+            decoration: decoration(S.youtubeRangeStartHint),
+            onChanged: onChanged,
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 6),
+          child: Text('–', style: TextStyle(fontSize: 12, color: ClipColors.muted, fontWeight: FontWeight.w600)),
+        ),
+        SizedBox(
+          width: 112,
+          child: TextField(
+            controller: _rangeEndController,
+            enabled: enabled,
+            style: const TextStyle(fontSize: 11.6, fontWeight: FontWeight.w600, color: ClipColors.text),
+            decoration: decoration(S.youtubeRangeEndHint),
+            onChanged: onChanged,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            error ?? S.youtubeRangeHint,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 10.2,
+              fontWeight: FontWeight.w500,
+              color: error != null ? ClipColors.danger : ClipColors.muted,
+              height: 1.25,
+            ),
+          ),
         ),
       ],
     );
@@ -531,7 +632,7 @@ class _YouTubePanelState extends State<YouTubePanel> {
     final sourceLine = [
       '${info.sourceWidth}×${info.sourceHeight} @ ${formatFps(info.sourceFps)} fps',
       if (codecs.isNotEmpty) codecs,
-      if (info.estimatedBytes != null) '≈ ${formatBytes(info.estimatedBytes!)}',
+      if (info.effectiveEstimatedBytes != null) '≈ ${formatBytes(info.effectiveEstimatedBytes!)}',
     ].join(' · ');
     final qualityParts = <String>[
       ...info.availableVideoQualities,
@@ -656,7 +757,7 @@ class _YouTubePanelState extends State<YouTubePanel> {
                 height: 1.27,
               ),
             ),
-            if (info.estimatedBytes != null && info.estimatedBytes! <= c.limitBytes) ...[
+            if (info.effectiveEstimatedBytes != null && info.effectiveEstimatedBytes! <= c.limitBytes) ...[
               const SizedBox(height: 2),
               Text(
                 S.youtubePredictedFits,
@@ -754,12 +855,18 @@ class _YouTubePanelState extends State<YouTubePanel> {
                       spacing: 5,
                       runSpacing: 4,
                       children: [
-                        _badge(formatDuration(info.durationSeconds)),
+                        _badge(formatDuration(info.effectiveDurationSeconds)),
+                        if (info.hasRange)
+                          _badge(
+                            formatYouTubeRangeLabel(info.range!),
+                            color: ClipColors.accentDark,
+                            background: ClipColors.accentSoft,
+                          ),
                         _badge('${info.sourceWidth}×${info.sourceHeight}'),
                         _badge('${formatFps(info.sourceFps)} fps'),
-                        if (info.estimatedBytes != null)
+                        if (info.effectiveEstimatedBytes != null)
                           _badge(
-                            '≈ ${formatBytes(info.estimatedBytes!)}',
+                            '≈ ${formatBytes(info.effectiveEstimatedBytes!)}',
                             color: ClipColors.accentDark,
                             background: ClipColors.accentSoft,
                           ),
@@ -952,7 +1059,10 @@ class _YouTubePanelState extends State<YouTubePanel> {
                 height: 38,
                 fontSize: 12.6,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
-                onPressed: c.ytDlpAvailable && c.ffmpegAvailable && !c.youtubeLoading
+                onPressed: c.ytDlpAvailable &&
+                        c.ffmpegAvailable &&
+                        !c.youtubeLoading &&
+                        c.youtubeRangeError == null
                     ? () => unawaited(c.downloadYouTube())
                     : null,
               ),
@@ -1020,7 +1130,9 @@ class _YouTubePanelState extends State<YouTubePanel> {
                 fontSize: 10.8,
                 iconSize: 13,
                 horizontalPadding: 8,
-                onPressed: () => unawaited(c.downloadYouTube()),
+                onPressed: c.youtubeRangeError == null
+                    ? () => unawaited(c.downloadYouTube())
+                    : null,
               ),
               SecondaryButton(
                 label: S.youtubeCancel,
@@ -1114,6 +1226,7 @@ class _YouTubePanelState extends State<YouTubePanel> {
     final metaParts = <String>[
       if (item.audioLabel.isNotEmpty) item.audioLabel,
       if (item.durationSeconds > 0) formatDuration(item.durationSeconds),
+      if (item.hasRange) S.youtubeLibraryRange(formatYouTubeRangeLabel(item.range!)),
       formatBytes(item.sizeBytes),
       if (item.width > 0 && item.height > 0) '${item.width}×${item.height}',
       if (item.uploader.isNotEmpty) item.uploader,

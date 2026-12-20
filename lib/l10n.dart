@@ -311,6 +311,26 @@ class AppStrings {
       );
   String get youtubeCheckButton => _t('Проверить', 'Check');
   String get youtubePasteButton => _t('Вставить', 'Paste');
+  String get youtubeRangeLabel => _t('Участок:', 'Range:');
+  String get youtubeRangeStartHint => _t('начало', 'start');
+  String get youtubeRangeEndHint => _t('конец', 'end');
+  String get youtubeRangeHint => _t(
+        'Пусто — всё видео. Время: Ч:ММ:СС или секунды, можно с дробной частью (например 1:23.5).',
+        'Empty = whole video. Time: H:MM:SS or seconds, fractions allowed (e.g. 1:23.5).',
+      );
+  String get youtubeRangeInvalidTime => _t(
+        'Неверное время: укажите Ч:ММ:СС или секунды (можно с дробной частью).',
+        'Invalid time: use H:MM:SS or seconds (fractions allowed).',
+      );
+  String get youtubeRangeEndBeforeStart => _t(
+        'Конец участка должен быть больше начала.',
+        'Range end must be after its start.',
+      );
+  String get youtubeRangeOutOfBounds => _t(
+        'Участок выходит за длительность видео.',
+        'The range is outside the video duration.',
+      );
+  String youtubeLibraryRange(String range) => _t('фрагмент $range', 'clip $range');
   String get youtubeClipboardEmpty => _t(
         'В буфере обмена нет текста.',
         'There is no text in the clipboard.',

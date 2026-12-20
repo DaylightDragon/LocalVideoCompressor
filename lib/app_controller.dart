@@ -86,6 +86,18 @@ class AppController extends ChangeNotifier {
   YouTubeInfo? youtubeInfo;
   List<YouTubeLibraryItem> youtubeLibrary = const [];
 
+  /// Session-only download range inputs (never persisted). Empty fields mean
+  /// download the whole video; new metadata inspection clears them.
+  String youtubeRangeStartText = '';
+  String youtubeRangeEndText = '';
+  String? youtubeRangeError;
+  int youtubeRangeResetToken = 0;
+
+  /// Remembers the edit that existed before an automatic trim was applied when
+  /// a cached full/wider YouTube source is reused for a requested range, so
+  /// clearing the range restores the user's own edit instead of keeping it.
+  final Map<String, VideoEdit?> _youtubeRangeTrimOriginal = {};
+
   /// Local source-quality ceiling override from the YouTube panel. `null`
   /// follows the main Ceiling setting (and changing it here never changes the
   /// main setting).
@@ -288,6 +300,90 @@ class AppController extends ChangeNotifier {
     youtubeLibrary = _ytDlpService?.listLibrary(paths.configDir) ?? const <YouTubeLibraryItem>[];
   }
 
+  /// Updates the session-only range fields and re-applies them to the current
+  /// video metadata (prediction, cached-download lookup, download button).
+  void setYouTubeRangeInputs(String startText, String endText) {
+    if (youtubeLoading || youtubeDownloading) return;
+    if (youtubeRangeStartText == startText && youtubeRangeEndText == endText) return;
+    youtubeRangeStartText = startText;
+    youtubeRangeEndText = endText;
+    _applyYouTubeRange();
+  }
+
+  void _applyYouTubeRange() {
+    final info = youtubeInfo;
+    if (info == null) {
+      youtubeRangeError = null;
+      notifyListeners();
+      return;
+    }
+    final resolved = resolveYouTubeRange(
+      durationSeconds: info.durationSeconds,
+      startText: youtubeRangeStartText,
+      endText: youtubeRangeEndText,
+    );
+    if (!resolved.isValid) {
+      youtubeRangeError = switch (resolved.error) {
+        YouTubeRangeError.invalidTime => S.youtubeRangeInvalidTime,
+        YouTubeRangeError.order => S.youtubeRangeEndBeforeStart,
+        YouTubeRangeError.bounds => S.youtubeRangeOutOfBounds,
+        YouTubeRangeError.none => null,
+      };
+      notifyListeners();
+      return;
+    }
+    youtubeRangeError = null;
+    final updated = info.withRange(resolved.range);
+    if (updated.rangeStart != info.rangeStart || updated.rangeEnd != info.rangeEnd) {
+      final previousDownloaded = youtubeDownloadedPath;
+      youtubeInfo = updated;
+      youtubeDownloadError = null;
+      final item = _ytDlpService!.findCompatibleDownload(paths.configDir, updated);
+      youtubeDownloadedPath = item?.filePath;
+      if (item != null) {
+        final kbps = item.audioKbps ?? updated.audioKbps;
+        if (kbps != null && kbps > 0) {
+          _youtubeAudioHints[p.normalize(item.filePath)] = kbps;
+        }
+        final selectedThis = selectedPath != null &&
+            p.equals(p.normalize(selectedPath!), p.normalize(item.filePath));
+        if (selectedThis) {
+          if (updated.hasRange) {
+            _applyYouTubeRangeTrim(updated, item);
+          } else {
+            _clearYouTubeRangeTrim(item.filePath);
+          }
+        }
+      } else if (previousDownloaded != null &&
+          selectedPath != null &&
+          p.equals(p.normalize(selectedPath!), p.normalize(previousDownloaded))) {
+        _clearYouTubeRangeTrim(selectedPath!);
+        unawaited(_selectPathInternal(null));
+      }
+      refreshYouTubeLibrary();
+      final range = updated.range;
+      log.info(
+        'youtube range: ${range == null ? 'full' : '${formatYouTubeRangeLabel(range)} (${range.duration.toStringAsFixed(3)}s)'} '
+        'cached=${item?.filePath ?? 'none'}',
+      );
+    }
+    notifyListeners();
+  }
+
+  /// Looks up a downloaded file compatible with [info] (same video id,
+  /// containing the requested range, quality not worse) and records its audio
+  /// bitrate hint. Returns the matching library item, if any.
+  YouTubeLibraryItem? _findCompatibleYouTubeDownload(YouTubeInfo info) {
+    final item = _ytDlpService!.findCompatibleDownload(paths.configDir, info);
+    if (item != null) {
+      final kbps = item.audioKbps ?? info.audioKbps;
+      if (kbps != null && kbps > 0) {
+        _youtubeAudioHints[p.normalize(item.filePath)] = kbps;
+      }
+    }
+    return item;
+  }
+
   Future<void> openYouTubeLibraryFolder() async {
     try {
       final dir = _ytDlpService!.libraryPath(paths.configDir);
@@ -324,20 +420,13 @@ class AppController extends ChangeNotifier {
     youtubeInfo = updated;
     youtubeError = null;
     youtubeDownloadError = null;
-    final cached = _ytDlpService!.findDownloadedFile(
-      paths.configDir,
-      updated.id,
-      signature: updated.signature,
-    );
+    final cachedItem = _findCompatibleYouTubeDownload(updated);
+    final cached = cachedItem?.filePath;
     youtubeDownloadedPath = cached;
     if (cached != null) {
-      _ytDlpService!.rememberInfo(paths.configDir, updated, cached);
-      if ((updated.audioKbps ?? 0) > 0) {
-        _youtubeAudioHints[p.normalize(cached)] = updated.audioKbps!;
-      }
       refreshYouTubeLibrary();
       notifyListeners();
-      await selectFile(cached, ready: true);
+      await selectYouTubeDownload();
     } else {
       if (wasSelected) await _selectPathInternal(null);
       refreshYouTubeLibrary();
@@ -362,18 +451,8 @@ class AppController extends ChangeNotifier {
     youtubeInfo = updated;
     youtubeError = null;
     youtubeDownloadError = null;
-    final cached = _ytDlpService!.findDownloadedFile(
-      paths.configDir,
-      updated.id,
-      signature: updated.signature,
-    );
+    final cached = _findCompatibleYouTubeDownload(updated)?.filePath;
     youtubeDownloadedPath = cached;
-    if (cached != null) {
-      _ytDlpService!.rememberInfo(paths.configDir, updated, cached);
-      if ((updated.audioKbps ?? 0) > 0) {
-        _youtubeAudioHints[p.normalize(cached)] = updated.audioKbps!;
-      }
-    }
     refreshYouTubeLibrary();
     log.info(
       'youtube source follows main ceiling: ${config.maxHeight} -> '
@@ -397,20 +476,13 @@ class AppController extends ChangeNotifier {
     youtubeInfo = updated;
     youtubeError = null;
     youtubeDownloadError = null;
-    final cached = _ytDlpService!.findDownloadedFile(
-      paths.configDir,
-      updated.id,
-      signature: updated.signature,
-    );
+    final cachedItem = _findCompatibleYouTubeDownload(updated);
+    final cached = cachedItem?.filePath;
     youtubeDownloadedPath = cached;
     if (cached != null) {
-      _ytDlpService!.rememberInfo(paths.configDir, updated, cached);
-      if ((updated.audioKbps ?? 0) > 0) {
-        _youtubeAudioHints[p.normalize(cached)] = updated.audioKbps!;
-      }
       refreshYouTubeLibrary();
       notifyListeners();
-      await selectFile(cached, ready: true);
+      await selectYouTubeDownload();
     } else {
       if (wasSelected) {
         await _selectPathInternal(null);
@@ -433,6 +505,11 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (phase == AppPhase.result) _leaveResultStateForSelection();
+    _clearYouTubeRangeTrim(item.filePath);
+    youtubeRangeStartText = '';
+    youtubeRangeEndText = '';
+    youtubeRangeError = null;
+    youtubeRangeResetToken++;
     youtubeInput = item.id.isNotEmpty ? canonicalYouTubeUrl(item.id) : item.filePath;
     youtubeLoading = false;
     youtubeStatus = null;
@@ -463,6 +540,7 @@ class AppController extends ChangeNotifier {
   Future<void> deleteYouTubeLibraryItem(YouTubeLibraryItem item) async {
     if (isBusy) return;
     final target = p.normalize(item.filePath);
+    _youtubeRangeTrimOriginal.remove(_editKey(target));
     final wasSelected = selectedPath != null &&
         p.equals(p.normalize(selectedPath!), target);
     if (wasSelected) {
@@ -482,7 +560,7 @@ class AppController extends ChangeNotifier {
 
   CompressionPlan? get youtubePredictedPlan {
     final info = youtubeInfo;
-    if (info == null || info.durationSeconds <= 0.05 || !info.hasVideo) return null;
+    if (info == null || info.effectiveDurationSeconds <= 0.05 || !info.hasVideo) return null;
     try {
       return CompressionPlanner.create(
         info.toPredictedMedia(),
@@ -534,6 +612,12 @@ class AppController extends ChangeNotifier {
       youtubeDownloading = false;
       youtubeDownloadMerging = false;
     }
+    // A new inspection always starts as the full video with empty time fields
+    // (range inputs are session-only and never remembered across links).
+    youtubeRangeStartText = '';
+    youtubeRangeEndText = '';
+    youtubeRangeError = null;
+    youtubeRangeResetToken++;
     youtubeInput = videoId == null ? text : canonicalYouTubeUrl(videoId);
     youtubeInfo = null;
     youtubeDownloadedPath = null;
@@ -581,16 +665,13 @@ class AppController extends ChangeNotifier {
         await _selectPathInternal(null);
       }
       if (gen != _youtubeInspectGeneration) return;
-      final cached = _ytDlpService!.findDownloadedFile(
-        paths.configDir,
-        info.id,
-        signature: info.signature,
-      );
+      final cachedItem = _ytDlpService!.findCompatibleDownload(paths.configDir, info);
+      final cached = cachedItem?.filePath;
       youtubeDownloadedPath = cached;
       if (cached != null) {
-        _ytDlpService!.rememberInfo(paths.configDir, info, cached);
-        if ((info.audioKbps ?? 0) > 0) {
-          _youtubeAudioHints[p.normalize(cached)] = info.audioKbps!;
+        final kbps = cachedItem!.audioKbps ?? info.audioKbps;
+        if (kbps != null && kbps > 0) {
+          _youtubeAudioHints[p.normalize(cached)] = kbps;
         }
       }
       refreshYouTubeLibrary();
@@ -625,14 +706,67 @@ class AppController extends ChangeNotifier {
     if (phase == AppPhase.result) {
       _leaveResultStateForSelection();
     }
+    final info = youtubeInfo;
+    final matchingItem = info == null
+        ? null
+        : _ytDlpService?.findCompatibleDownload(paths.configDir, info);
     // Make sure an existing download is treated as ready even if the user
     // selects it from the YouTube tab instead of the file browser.
     await selectFile(path, ready: true);
+    if (info != null && matchingItem != null && info.hasRange) {
+      _applyYouTubeRangeTrim(info, matchingItem);
+    } else {
+      _clearYouTubeRangeTrim(path);
+    }
+  }
+
+  void _clearYouTubeRangeTrim(String path) {
+    final key = _editKey(path);
+    if (!_youtubeRangeTrimOriginal.containsKey(key)) return;
+    final original = _youtubeRangeTrimOriginal.remove(key);
+    if (_edits.containsKey(key) || (original != null && !original.isDefault)) {
+      setEdit(path, original ?? VideoEdit.empty);
+    }
+  }
+
+  /// When a cached file containing the requested range is reused (for example
+  /// a whole-video download or a wider segment), trim the selected source to
+  /// the requested part so compression covers exactly that range.
+  void _applyYouTubeRangeTrim(YouTubeInfo info, YouTubeLibraryItem item) {
+    if (!info.hasRange) return;
+    final path = selectedPath;
+    final media = selectedMedia;
+    if (path == null || media == null || media.durationSeconds <= 0.05) return;
+    final candidateStart = item.rangeStart ?? 0.0;
+    final fileDuration = media.durationSeconds;
+    final relStart = (info.rangeStart! - candidateStart).clamp(0.0, fileDuration).toDouble();
+    final relEnd = (info.rangeEnd! - candidateStart).clamp(0.0, fileDuration).toDouble();
+    final needsTrim = relEnd - relStart >= 0.05 && (relStart > 0.05 || (fileDuration - relEnd) > 0.05);
+    if (!needsTrim) {
+      _clearYouTubeRangeTrim(path);
+      return;
+    }
+    final key = _editKey(path);
+    final original = _youtubeRangeTrimOriginal.putIfAbsent(key, () => editFor(path));
+    final existing = original ?? VideoEdit.empty;
+    setEdit(
+      path,
+      existing.copyWith(
+        trimStart: relStart <= 0.005 ? 0 : relStart,
+        trimEnd: relEnd >= fileDuration - 0.05 ? null : relEnd,
+      ),
+    );
+    log.info(
+      'youtube cached source trimmed to requested range: '
+      '${formatYouTubeRangeLabel(YouTubeRange(start: info.rangeStart!, end: info.rangeEnd!))} '
+      '-> file ${relStart.toStringAsFixed(3)}-${relEnd.toStringAsFixed(3)}s',
+    );
   }
 
   Future<void> downloadYouTube() async {
     final info = youtubeInfo;
     if (info == null || youtubeLoading || youtubeDownloading || isBusy) return;
+    if (youtubeRangeError != null) return;
     if (!ytDlpAvailable) {
       youtubeError = S.ytDlpNotFoundError;
       notifyListeners();
@@ -643,23 +777,16 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    // Same link + same parameters (quality and audio track) is never fetched
-    // twice: reuse the existing download and just select it.
-    final existing = _ytDlpService!.findDownloadedFile(
-      paths.configDir,
-      info.id,
-      signature: info.signature,
-    );
+    // Same video id + compatible quality/audio covering the requested range
+    // is never fetched twice: reuse the existing download and just select it.
+    final existingItem = _findCompatibleYouTubeDownload(info);
+    final existing = existingItem?.filePath;
     if (existing != null) {
       youtubeDownloadedPath = existing;
       youtubeDownloadError = null;
-      _ytDlpService!.rememberInfo(paths.configDir, info, existing);
-      if ((info.audioKbps ?? 0) > 0) {
-        _youtubeAudioHints[p.normalize(existing)] = info.audioKbps!;
-      }
       refreshYouTubeLibrary();
       notifyListeners();
-      await selectFile(existing, ready: true);
+      await selectYouTubeDownload();
       return;
     }
     final gen = ++_youtubeDownloadGeneration;
@@ -670,7 +797,7 @@ class AppController extends ChangeNotifier {
     youtubeDownloadMerging = false;
     youtubeDownloadFraction = 0;
     youtubeDownloadedBytes = 0;
-    youtubeDownloadTotalBytes = info.estimatedBytes ?? 0;
+    youtubeDownloadTotalBytes = info.effectiveEstimatedBytes ?? 0;
     youtubeDownloadSpeed = '';
     youtubeDownloadEta = '';
     final task = YouTubeDownloadTask();

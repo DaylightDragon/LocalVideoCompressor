@@ -1,9 +1,75 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:clip8/ffmpeg.dart';
 import 'package:clip8/models.dart';
 import 'package:clip8/youtube.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+YouTubeInfo _videoInfo({
+  String id = 'nULDCRuoCx0',
+  double durationSeconds = 100,
+  int width = 2560,
+  int height = 928,
+  double fps = 24,
+  String sourceSelector = '400+251-2',
+  String videoFormatId = '400',
+  String audioFormatId = '251-2',
+  String audioLabel = 'English original (default)',
+  int audioKbps = 131,
+}) {
+  return YouTubeInfo(
+    id: id,
+    title: 'Title',
+    uploader: 'Uploader',
+    durationSeconds: durationSeconds,
+    webpageUrl: 'https://www.youtube.com/watch?v=$id',
+    thumbnailUrl: '',
+    sourceWidth: width,
+    sourceHeight: height,
+    sourceFps: fps,
+    sourceFormatId: sourceSelector,
+    sourceFormatLabel: '',
+    sourceVideoFormatId: videoFormatId,
+    sourceAudioFormatId: audioFormatId,
+    sourceSelector: sourceSelector,
+    sourceExt: 'mkv',
+    sourceVcodec: 'av01',
+    sourceAcodec: 'opus',
+    sourceAudioLanguage: audioLabel,
+    selectedAudioLabel: audioLabel,
+    selectedAudioIsDefault: audioLabel.toLowerCase().contains('default'),
+    estimatedBytes: 1000000,
+    audioKbps: audioKbps,
+    heightCap: 1080,
+    isLive: false,
+    ageLimit: 0,
+    formats: const [],
+    audioTracks: const [
+      YouTubeAudioTrack(
+        id: '251-2',
+        languageCode: 'en',
+        label: 'English original (default)',
+        acodec: 'opus',
+        abr: 130.7,
+        approxBytes: 7989601,
+        isDefault: true,
+      ),
+      YouTubeAudioTrack(
+        id: '251-1',
+        languageCode: 'tr',
+        label: 'Turkish',
+        acodec: 'opus',
+        abr: 130.7,
+        approxBytes: 7985934,
+        isDefault: false,
+      ),
+    ],
+    availableVideoQualities: const ['1440p', '1080p'],
+    maxAudioKbps: 131,
+  );
+}
 
 void main() {
   const id = 'nULDCRuoCx0';
@@ -340,6 +406,193 @@ void main() {
       expect(service.findDownloadedFile(dir, id, signature: '400+251-1'), isNull);
       expect(service.findDownloadedFile(dir, id, signature: '400+251-2'), englishFile.path);
       expect(service.listLibrary(dir), hasLength(1));
+    } finally {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
+  });
+
+  test('parses and resolves YouTube range fields with fractional seconds and float-safe bounds', () {
+    expect(parseYouTubeTime(''), isNull);
+    expect(parseYouTubeTime('5'), 5);
+    expect(parseYouTubeTime('1.1'), closeTo(1.1, 1e-9));
+    expect(parseYouTubeTime('1,5'), 1.5);
+    expect(parseYouTubeTime('1:05'), 65);
+    expect(parseYouTubeTime('1:02:03.5'), 3723.5);
+    expect(() => parseYouTubeTime('abc'), throwsFormatException);
+    expect(() => parseYouTubeTime('1:75'), throwsFormatException);
+    expect(() => parseYouTubeTime('-1'), throwsFormatException);
+    expect(() => parseYouTubeTime('1:2:3:4'), throwsFormatException);
+
+    final empty = resolveYouTubeRange(durationSeconds: 100);
+    expect(empty.isValid, isTrue);
+    expect(empty.range, isNull);
+    final full = resolveYouTubeRange(durationSeconds: 100);
+    expect(full.range, isNull);
+
+    final r = resolveYouTubeRange(durationSeconds: 100, startText: '1.1', endText: '5');
+    expect(r.isValid, isTrue);
+    expect(r.range!.start, 1.1);
+    expect(r.range!.end, 5);
+    expect(r.range!.duration, closeTo(3.9, 1e-9));
+
+    const self = YouTubeRange(start: 1.1, end: 5);
+    expect(self.contains(self), isTrue);
+    expect(self.encoded, '1.100-5.000');
+    expect(self.fileTag, '[1.1-5s]');
+    expect(YouTubeRange(start: 1.1 - 1e-9, end: 5 + 1e-9).contains(self), isTrue);
+    expect(const YouTubeRange(start: 1.0, end: 5.0).contains(self), isTrue);
+    expect(const YouTubeRange(start: 1.2, end: 5.0).contains(self), isFalse);
+    expect(const YouTubeRange(start: 1.0, end: 4.9).contains(self), isFalse);
+
+    expect(resolveYouTubeRange(durationSeconds: 100, startText: '0', endText: '100').range, isNull);
+    expect(resolveYouTubeRange(durationSeconds: 100, startText: '0', endText: '10').range!.start, 0);
+    expect(resolveYouTubeRange(durationSeconds: 100, startText: '5', endText: '5').error,
+        YouTubeRangeError.order);
+    expect(resolveYouTubeRange(durationSeconds: 100, startText: '5', endText: '200').error,
+        YouTubeRangeError.bounds);
+    expect(resolveYouTubeRange(durationSeconds: 100, startText: 'nope').error,
+        YouTubeRangeError.invalidTime);
+    expect(youTubeSectionTime(3723.5), '1:02:03.500');
+    expect(formatYouTubeTime(65.25), '1:05.25');
+    expect(formatYouTubeRangeLabel(self), '0:01.1–0:05');
+  });
+
+  test('YouTubeInfo applies a range to duration, forecast and per-track selection', () {
+    final base = _videoInfo();
+    expect(base.hasRange, isFalse);
+    final ranged = base.withRange(const YouTubeRange(start: 1.1, end: 5));
+    expect(ranged.hasRange, isTrue);
+    expect(ranged.effectiveDurationSeconds, closeTo(3.9, 1e-9));
+    expect(ranged.effectiveEstimatedBytes, 39000);
+    final predicted = ranged.toPredictedMedia();
+    expect(predicted.durationSeconds, closeTo(3.9, 1e-9));
+    expect(predicted.fileSizeBytes, 39000);
+
+    final turkish = ranged.withAudioTrack(base.audioTracks.last);
+    expect(turkish.rangeStart, 1.1);
+    expect(turkish.rangeEnd, 5);
+    expect(turkish.selectedAudioLabel, 'Turkish');
+
+    final cleared = ranged.withRange(null);
+    expect(cleared.hasRange, isFalse);
+    expect(cleared.effectiveDurationSeconds, 100);
+    expect(cleared.effectiveEstimatedBytes, 1000000);
+  });
+
+  test('ranged downloads persist range metadata and reuse containing compatible quality', () async {
+    final dir = await Directory.systemTemp.createTemp('vc_yt_range_');
+    try {
+      final service = YtDlpService();
+      final library = service.libraryDir(dir)..createSync(recursive: true);
+      final base = _videoInfo();
+      final ranged = base.withRange(const YouTubeRange(start: 1.1, end: 5));
+      final rangedFile = File(p.join(library.path, 'Title [$id] [1.1-5s].mkv'))
+        ..writeAsBytesSync(List<int>.filled(64, 1));
+      service.rememberInfo(dir, ranged, rangedFile.path);
+
+      final metaDir = Directory(p.join(service.cacheRoot(dir), '.meta'));
+      final manifests = metaDir.listSync().whereType<File>().toList();
+      expect(manifests, hasLength(1));
+      final manifestJson = jsonDecode(manifests.first.readAsStringSync()) as Map<String, dynamic>;
+      expect(manifestJson['rangeStart'], 1.1);
+      expect(manifestJson['rangeEnd'], 5);
+      expect(manifestJson['sourceDurationSeconds'], 100);
+
+      final items = service.listLibrary(dir);
+      expect(items, hasLength(1));
+      expect(items.first.hasRange, isTrue);
+      expect(items.first.rangeStart, 1.1);
+      expect(items.first.rangeEnd, 5);
+      expect(items.first.durationSeconds, closeTo(3.9, 1e-9));
+      expect(items.first.sourceDurationSeconds, 100);
+      expect(items.first.range!.fileTag, '[1.1-5s]');
+
+      // Same range, sub-range (including float-near equal bounds), same id.
+      expect(service.findCompatibleDownload(dir, ranged)?.filePath, rangedFile.path);
+      expect(
+        service.findCompatibleDownload(
+          dir,
+          base.withRange(const YouTubeRange(start: 2, end: 4)),
+        )?.filePath,
+        rangedFile.path,
+      );
+      expect(
+        service.findCompatibleDownload(
+          dir,
+          base.withRange(const YouTubeRange(start: 1.1 - 1e-9, end: 5 + 1e-9)),
+        )?.filePath,
+        rangedFile.path,
+      );
+
+      // A range not contained in the cached clip needs a new download.
+      expect(
+        service.findCompatibleDownload(dir, base.withRange(const YouTubeRange(start: 2, end: 6))),
+        isNull,
+      );
+      expect(service.findCompatibleDownload(dir, base), isNull);
+
+      // Lower/equal requested quality with the same audio language reuses it.
+      final lower = _videoInfo(
+        width: 1920,
+        height: 696,
+        sourceSelector: '399+251-3',
+        videoFormatId: '399',
+        audioFormatId: '251-3',
+        audioKbps: 96,
+      ).withRange(const YouTubeRange(start: 2, end: 4));
+      expect(service.findCompatibleDownload(dir, lower)?.filePath, rangedFile.path);
+
+      // Higher video or another audio language does not reuse it.
+      final higher = _videoInfo(
+        width: 3840,
+        height: 1392,
+        sourceSelector: '401+251-2',
+        videoFormatId: '401',
+      ).withRange(const YouTubeRange(start: 2, end: 4));
+      expect(service.findCompatibleDownload(dir, higher), isNull);
+      final otherAudio = _videoInfo(
+        sourceSelector: '400+251-1',
+        audioFormatId: '251-1',
+        audioLabel: 'Turkish',
+      ).withRange(const YouTubeRange(start: 2, end: 4));
+      expect(service.findCompatibleDownload(dir, otherAudio), isNull);
+
+      // A second range of the same video/quality gets its own manifest and file.
+      final second = base.withRange(const YouTubeRange(start: 6, end: 8));
+      final secondFile = File(p.join(library.path, 'Title [$id] [6-8s].mkv'))
+        ..writeAsBytesSync(List<int>.filled(48, 2));
+      service.rememberInfo(dir, second, secondFile.path);
+      expect(metaDir.listSync().whereType<File>(), hasLength(2));
+      expect(service.listLibrary(dir), hasLength(2));
+      expect(
+        service.findCompatibleDownload(dir, base.withRange(const YouTubeRange(start: 7, end: 8)))?.filePath,
+        secondFile.path,
+      );
+
+      // Full-video download: no range fields in the manifest, covers segments.
+      final dir2 = await Directory.systemTemp.createTemp('vc_yt_full_');
+      try {
+        final lib2 = service.libraryDir(dir2)..createSync(recursive: true);
+        final fullFile = File(p.join(lib2.path, 'Title [$id].mkv'))
+          ..writeAsBytesSync(List<int>.filled(500, 3));
+        service.rememberInfo(dir2, base, fullFile.path);
+        final fullManifest = Directory(p.join(service.cacheRoot(dir2), '.meta'))
+            .listSync()
+            .whereType<File>()
+            .single;
+        final fullJson = jsonDecode(fullManifest.readAsStringSync()) as Map<String, dynamic>;
+        expect(fullJson.containsKey('rangeStart'), isFalse);
+        expect(fullJson.containsKey('rangeEnd'), isFalse);
+        final fullItem = service.listLibrary(dir2).single;
+        expect(fullItem.hasRange, isFalse);
+        expect(
+          service.findCompatibleDownload(dir2, base.withRange(const YouTubeRange(start: 3, end: 4)))?.filePath,
+          fullFile.path,
+        );
+        expect(service.findCompatibleDownload(dir2, base)?.filePath, fullFile.path);
+      } finally {
+        if (await dir2.exists()) await dir2.delete(recursive: true);
+      }
     } finally {
       if (await dir.exists()) await dir.delete(recursive: true);
     }

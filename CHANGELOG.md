@@ -5,6 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.0] - 2026-12-20
+
+### Added
+- **YouTube partial downloads:** the Link tab has simple session-only
+  **Range** fields (`start` / `end`) accepting `H:MM:SS`, `MM:SS`, seconds and
+  fractional seconds (`1:23.5`). Empty fields (the default on every new link
+  check and on restart; nothing is written to config) download the whole
+  video. A filled range uses yt-dlp `--download-sections "*start-end"` with
+  `--force-keyframes-at-cuts`. The clip filename gets a `[1.1-5s]` suffix and
+  its manifest stores `rangeStart`, `rangeEnd` and `sourceDurationSeconds`
+  (full downloads keep no timecode fields). Duration, size estimate and the
+  compression forecast use the clip length.
+- **Range/quality-aware cache lookup:** `findCompatibleDownload` matches by
+  extracted video ID (all URL forms normalize to the same id) and reuses any
+  cached full video or wider segment whose stored range contains the requested
+  range (float-safe epsilon 1e-6, so 1.1–5 contains itself) and whose video
+  quality/audio language/audio bitrate are at least as good as requested.
+  Other ranges of the same quality get separate manifests/files. When a
+  cached file is larger than requested, an automatic trim (remembered as auto
+  and restored/cleared when the range changes) restricts compression to the
+  requested part.
+
 ## [1.7.3] - 2026-12-20
 
 ### Changed

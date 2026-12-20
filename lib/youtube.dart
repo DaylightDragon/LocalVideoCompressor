@@ -95,6 +95,172 @@ String youTubeFormatSelector(int outputMaxHeight) {
   return 'bestvideo[height<=$cap]+bestaudio/best[height<=$cap]/bestvideo+bestaudio/best';
 }
 
+/// Tolerance for comparing requested/cached segment bounds in seconds.
+/// Keeps e.g. 1.1–5 equal to itself despite floating-point representation.
+const double kYouTubeRangeEpsilon = 1e-6;
+
+/// A requested or stored time range of the original video, in seconds.
+class YouTubeRange {
+  const YouTubeRange({required this.start, required this.end});
+
+  final double start;
+  final double end;
+
+  double get duration => end - start;
+
+  bool contains(YouTubeRange other, {double epsilon = kYouTubeRangeEpsilon}) =>
+      start <= other.start + epsilon && end + epsilon >= other.end;
+
+  /// Stable identity used in manifest keys/hashes.
+  String get encoded => '${start.toStringAsFixed(3)}-${end.toStringAsFixed(3)}';
+
+  /// Safe for Windows file names (no colons).
+  String get fileTag {
+    String trim(double value) {
+      var text = value.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
+      if (text.endsWith('.')) text = text.substring(0, text.length - 1);
+      return text.isEmpty ? '0' : text;
+    }
+
+    return '[${trim(start)}-${trim(end)}s]';
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is YouTubeRange &&
+      (start - other.start).abs() <= kYouTubeRangeEpsilon &&
+      (end - other.end).abs() <= kYouTubeRangeEpsilon;
+
+  @override
+  int get hashCode => Object.hash((start * 1000).round(), (end * 1000).round());
+}
+
+enum YouTubeRangeError { none, invalidTime, order, bounds }
+
+class YouTubeRangeResolution {
+  const YouTubeRangeResolution(this.range, this.error);
+  final YouTubeRange? range;
+  final YouTubeRangeError error;
+  bool get isValid => error == YouTubeRangeError.none;
+}
+
+double _roundYouTubeTime(double seconds) => (seconds * 1000).round() / 1000.0;
+
+/// Parses `HH:MM:SS(.fff)`, `MM:SS(.fff)` or seconds (`SS(.fff)`); returns
+/// null for empty text and throws [FormatException] for malformed input.
+double? parseYouTubeTime(String raw) {
+  final text = raw.trim().replaceAll(',', '.');
+  if (text.isEmpty) return null;
+  if (!RegExp(r'^[0-9]+(\.[0-9]+)?$|^[0-9]+(:[0-9]+){1,2}(\.[0-9]+)?$').hasMatch(text)) {
+    throw const FormatException('invalid time');
+  }
+  final parts = text.split(':');
+  double total = 0;
+  if (parts.length == 1) {
+    total = double.parse(parts[0]);
+  } else if (parts.length == 2) {
+    final minutes = int.parse(parts[0]);
+    final seconds = double.parse(parts[1]);
+    if (minutes >= 60 || seconds >= 60) throw const FormatException('invalid time');
+    total = minutes * 60 + seconds;
+  } else if (parts.length == 3) {
+    final hours = int.parse(parts[0]);
+    final minutes = int.parse(parts[1]);
+    final seconds = double.parse(parts[2]);
+    if (minutes >= 60 || seconds >= 60) throw const FormatException('invalid time');
+    total = hours * 3600 + minutes * 60 + seconds;
+  } else {
+    throw const FormatException('invalid time');
+  }
+  if (!total.isFinite || total < 0) throw const FormatException('invalid time');
+  return total;
+}
+
+/// Resolves the two range fields against the video duration. Empty fields mean
+/// the whole video; a full-video range is normalized to null.
+YouTubeRangeResolution resolveYouTubeRange({
+  required double durationSeconds,
+  String startText = '',
+  String endText = '',
+}) {
+  double? startParsed;
+  double? endParsed;
+  try {
+    startParsed = parseYouTubeTime(startText);
+    endParsed = parseYouTubeTime(endText);
+  } on FormatException {
+    return const YouTubeRangeResolution(null, YouTubeRangeError.invalidTime);
+  }
+  if (startParsed == null && endParsed == null) {
+    return const YouTubeRangeResolution(null, YouTubeRangeError.none);
+  }
+  if (!durationSeconds.isFinite || durationSeconds <= 0) {
+    return const YouTubeRangeResolution(null, YouTubeRangeError.bounds);
+  }
+  final start = _roundYouTubeTime(startParsed ?? 0.0);
+  var end = endParsed == null ? durationSeconds : _roundYouTubeTime(endParsed);
+  if (start < 0 ||
+      end < 0 ||
+      start >= durationSeconds - kYouTubeRangeEpsilon ||
+      end > durationSeconds + kYouTubeRangeEpsilon) {
+    return const YouTubeRangeResolution(null, YouTubeRangeError.bounds);
+  }
+  if (end > durationSeconds) end = durationSeconds;
+  if (end <= start + kYouTubeRangeEpsilon) {
+    return const YouTubeRangeResolution(null, YouTubeRangeError.order);
+  }
+  if (start <= kYouTubeRangeEpsilon && end >= durationSeconds - kYouTubeRangeEpsilon) {
+    return const YouTubeRangeResolution(null, YouTubeRangeError.none);
+  }
+  return YouTubeRangeResolution(YouTubeRange(start: start, end: end), YouTubeRangeError.none);
+}
+
+/// Human-readable time for UI/library labels (fractional seconds trimmed).
+String formatYouTubeTime(double seconds) {
+  final totalMs = (seconds.clamp(0.0, double.infinity) * 1000).round();
+  final hours = totalMs ~/ 3600000;
+  final minutes = (totalMs ~/ 60000) % 60;
+  final secs = (totalMs ~/ 1000) % 60;
+  final millis = totalMs % 1000;
+  final buffer = StringBuffer();
+  if (hours > 0) {
+    buffer.write('$hours:');
+    buffer.write(minutes.toString().padLeft(2, '0'));
+  } else {
+    buffer.write(minutes);
+  }
+  buffer.write(':');
+  buffer.write(secs.toString().padLeft(2, '0'));
+  if (millis > 0) {
+    var frac = millis.toString().padLeft(3, '0');
+    frac = frac.replaceFirst(RegExp(r'0+$'), '');
+    if (frac.isNotEmpty) buffer.write('.$frac');
+  }
+  return buffer.toString();
+}
+
+String formatYouTubeRangeLabel(YouTubeRange range) =>
+    '${formatYouTubeTime(range.start)}–${formatYouTubeTime(range.end)}';
+
+/// Timestamp format accepted by yt-dlp `--download-sections` time ranges.
+String youTubeSectionTime(double seconds) {
+  final totalMs = (seconds.clamp(0.0, double.infinity) * 1000).round();
+  final hours = totalMs ~/ 3600000;
+  final minutes = (totalMs ~/ 60000) % 60;
+  final secs = (totalMs ~/ 1000) % 60;
+  final millis = totalMs % 1000;
+  return '$hours:${minutes.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}'
+      '${millis > 0 ? '.${millis.toString().padLeft(3, '0')}' : ''}';
+}
+
+int youTubeCodecRank(String codec) {
+  final c = codec.trim().toLowerCase();
+  if (c.startsWith('av01') || c.startsWith('av1')) return 3;
+  if (c.startsWith('vp09') || c.startsWith('vp9')) return 2;
+  if (c.startsWith('avc1') || c.startsWith('h264')) return 1;
+  return 0;
+}
+
 class YouTubeFormat {
   const YouTubeFormat({
     required this.formatId,
@@ -295,6 +461,8 @@ class YouTubeInfo {
     required this.audioTracks,
     required this.availableVideoQualities,
     required this.maxAudioKbps,
+    this.rangeStart,
+    this.rangeEnd,
   });
 
   final String id;
@@ -329,6 +497,29 @@ class YouTubeInfo {
   final List<String> availableVideoQualities;
   final int? maxAudioKbps;
 
+  /// Requested download segment in original-video seconds; both null = whole
+  /// video. Always within 0..[durationSeconds].
+  final double? rangeStart;
+  final double? rangeEnd;
+
+  bool get hasRange => rangeStart != null && rangeEnd != null;
+
+  YouTubeRange? get range =>
+      hasRange ? YouTubeRange(start: rangeStart!, end: rangeEnd!) : null;
+
+  /// Duration of the source that will actually be downloaded/compressed.
+  double get effectiveDurationSeconds => hasRange ? (rangeEnd! - rangeStart!) : durationSeconds;
+
+  /// Size estimate for the requested range (scaled from the whole-video
+  /// estimate); falls back to the whole estimate when duration is unknown.
+  int? get effectiveEstimatedBytes {
+    final full = estimatedBytes;
+    if (full == null || full <= 0) return full;
+    if (!hasRange || durationSeconds <= 0) return full;
+    final fraction = (effectiveDurationSeconds / durationSeconds).clamp(0.0, 1.0);
+    return (full * fraction).round();
+  }
+
   bool get hasVideo => sourceWidth > 0 && sourceHeight > 0;
   bool get hasAudio => sourceAcodec.isNotEmpty && sourceAcodec != 'none';
   bool get hasEstimatedSize => (estimatedBytes ?? 0) > 0;
@@ -336,6 +527,13 @@ class YouTubeInfo {
   /// Cache identity for "same link + same parameters": exact format ids
   /// (video quality + audio language/bitrate) pick the same streams.
   String get signature => sourceSelector.isNotEmpty ? sourceSelector : sourceFormatId;
+
+  YouTubeInfo withRange(YouTubeRange? next) {
+    final nextStart = next?.start;
+    final nextEnd = next?.end;
+    if (nextStart == rangeStart && nextEnd == rangeEnd) return this;
+    return _copyInfo(nextRangeStart: nextStart, nextRangeEnd: nextEnd, replaceRange: true);
+  }
 
   YouTubeInfo withAudioTrack(YouTubeAudioTrack track) {
     final videoIdPart = sourceVideoFormatId.isNotEmpty
@@ -392,6 +590,8 @@ class YouTubeInfo {
       audioTracks: audioTracks,
       availableVideoQualities: availableVideoQualities,
       maxAudioKbps: maxAudioKbps,
+      rangeStart: rangeStart,
+      rangeEnd: rangeEnd,
     );
   }
 
@@ -490,6 +690,9 @@ class YouTubeInfo {
     String? sourceExt,
     String? sourceVcodec,
     int? estimatedBytes,
+    double? nextRangeStart,
+    double? nextRangeEnd,
+    bool replaceRange = false,
   }) {
     return YouTubeInfo(
       id: id,
@@ -521,16 +724,18 @@ class YouTubeInfo {
       audioTracks: audioTracks,
       availableVideoQualities: availableVideoQualities,
       maxAudioKbps: maxAudioKbps,
+      rangeStart: replaceRange ? nextRangeStart : rangeStart,
+      rangeEnd: replaceRange ? nextRangeEnd : rangeEnd,
     );
   }
 
   /// MediaInfo approximation used to preview the compression plan before the
-  /// source is downloaded.
+  /// source is downloaded (respects the requested range).
   MediaInfo toPredictedMedia({int? fileSizeBytes}) {
     return MediaInfo(
       path: 'https://www.youtube.com/watch?v=$id',
-      fileSizeBytes: fileSizeBytes ?? estimatedBytes ?? 0,
-      durationSeconds: durationSeconds,
+      fileSizeBytes: fileSizeBytes ?? effectiveEstimatedBytes ?? 0,
+      durationSeconds: effectiveDurationSeconds,
       width: sourceWidth,
       height: sourceHeight,
       fps: sourceFps,
@@ -776,6 +981,9 @@ class YouTubeLibraryItem {
     required this.audioTracks,
     required this.availableVideoQualities,
     required this.manifestPath,
+    this.rangeStart,
+    this.rangeEnd,
+    this.sourceDurationSeconds,
   });
 
   final String id;
@@ -807,6 +1015,20 @@ class YouTubeLibraryItem {
   /// Manifest file that backs this entry (empty for loose files).
   final String manifestPath;
 
+  /// Downloaded clip range in original-video seconds; null for a full-video
+  /// download (old or new). [sourceDurationSeconds] is the full original
+  /// video duration when known.
+  final double? rangeStart;
+  final double? rangeEnd;
+  final double? sourceDurationSeconds;
+
+  bool get hasRange =>
+      rangeStart != null &&
+      rangeEnd != null &&
+      (rangeStart! > kYouTubeRangeEpsilon || rangeEnd! < (sourceDurationSeconds ?? durationSeconds) - kYouTubeRangeEpsilon);
+
+  YouTubeRange? get range => hasRange ? YouTubeRange(start: rangeStart!, end: rangeEnd!) : null;
+
   String get signature => sourceSelector.isNotEmpty
       ? sourceSelector
       : (sourceFormatId.isNotEmpty ? sourceFormatId : id);
@@ -837,6 +1059,11 @@ class YouTubeLibraryItem {
         'availableVideoQualities': availableVideoQualities,
         'filePath': filePath,
         'downloadedAt': downloadedAt,
+        if (rangeStart != null && rangeEnd != null) ...{
+          'rangeStart': rangeStart,
+          'rangeEnd': rangeEnd,
+          'sourceDurationSeconds': sourceDurationSeconds ?? durationSeconds,
+        },
       };
 
   static YouTubeLibraryItem? fromManifestMap(
@@ -885,6 +1112,12 @@ class YouTubeLibraryItem {
     final width = _asInt(json['width']) ?? 0;
     final height = _asInt(json['height']) ?? 0;
     final fps = _asDouble(json['fps']) ?? 0;
+    final rawRangeStart = _asDouble(json['rangeStart']);
+    final rawRangeEnd = _asDouble(json['rangeEnd']);
+    final hasStoredRange = rawRangeStart != null &&
+        rawRangeEnd != null &&
+        rawRangeEnd > rawRangeStart + kYouTubeRangeEpsilon;
+    final sourceDurationRaw = _asDouble(json['sourceDurationSeconds']);
     return YouTubeLibraryItem(
       id: id,
       title: (title == null || title.isEmpty) ? (id.isEmpty ? p.basenameWithoutExtension(filePath) : id) : title,
@@ -913,6 +1146,9 @@ class YouTubeLibraryItem {
       audioTracks: audioTracks,
       availableVideoQualities: qualities,
       manifestPath: manifestPath,
+      rangeStart: hasStoredRange ? rawRangeStart : null,
+      rangeEnd: hasStoredRange ? rawRangeEnd : null,
+      sourceDurationSeconds: hasStoredRange ? (sourceDurationRaw ?? durationRaw) : null,
     );
   }
 
@@ -930,7 +1166,7 @@ class YouTubeLibraryItem {
       filePath: p.normalize(p.absolute(filePath)),
       sizeBytes: sizeBytes,
       modified: modified,
-      durationSeconds: info.durationSeconds,
+      durationSeconds: info.effectiveDurationSeconds,
       width: info.sourceWidth,
       height: info.sourceHeight,
       fps: info.sourceFps,
@@ -948,10 +1184,13 @@ class YouTubeLibraryItem {
           ? info.selectedAudioLabel
           : info.sourceAudioLanguage,
       audioIsDefault: info.selectedAudioIsDefault,
-      estimatedBytes: info.estimatedBytes,
+      estimatedBytes: info.effectiveEstimatedBytes,
       audioTracks: info.audioTracks,
       availableVideoQualities: info.availableVideoQualities,
       manifestPath: manifestPath,
+      rangeStart: info.hasRange ? info.rangeStart : null,
+      rangeEnd: info.hasRange ? info.rangeEnd : null,
+      sourceDurationSeconds: info.hasRange ? info.durationSeconds : null,
     );
   }
 
@@ -991,6 +1230,69 @@ class YouTubeLibraryItem {
       maxAudioKbps: audioKbps,
     );
   }
+}
+
+/// Whether [item]'s stored clip covers the whole requested range. Missing
+/// range fields mean a whole-video download (legacy manifests included).
+bool youTubeItemCoversRange(YouTubeLibraryItem item, YouTubeInfo requested) {
+  const eps = kYouTubeRangeEpsilon;
+  final reqStart = requested.rangeStart ?? 0.0;
+  final reqEnd = requested.rangeEnd ?? requested.durationSeconds;
+  if (item.rangeStart == null || item.rangeEnd == null) {
+    if (!requested.hasRange) return true;
+    final srcDuration = item.sourceDurationSeconds ?? item.durationSeconds;
+    if (srcDuration > 0 && reqEnd > srcDuration + eps) return false;
+    return reqStart >= -eps;
+  }
+  final candidateStart = item.rangeStart!;
+  final candidateEnd = item.rangeEnd!;
+  if (candidateEnd <= candidateStart + eps) return false;
+  return candidateStart <= reqStart + eps && candidateEnd + eps >= reqEnd;
+}
+
+/// Whether [item]'s video/audio quality is at least as good as [requested].
+bool youTubeItemQualityAtLeast(YouTubeLibraryItem item, YouTubeInfo requested) {
+  // Exact same yt-dlp selector (video + audio streams) is identical quality.
+  if (item.sourceSelector.isNotEmpty && item.sourceSelector == requested.signature) {
+    return true;
+  }
+  if (requested.hasVideo) {
+    if (item.width <= 0 || item.height <= 0) return false;
+    if (item.width < requested.sourceWidth || item.height < requested.sourceHeight) return false;
+    final reqFps = requested.sourceFps > 0 ? requested.sourceFps : 0.0;
+    final itemFps = item.fps > 0 ? item.fps : 0.0;
+    if (reqFps > 0 && itemFps > 0 && itemFps + 0.01 < reqFps) return false;
+    final sameDimensions = item.width == requested.sourceWidth &&
+        item.height == requested.sourceHeight &&
+        (reqFps <= 0 || itemFps <= 0 || (itemFps - reqFps).abs() <= 0.01);
+    if (sameDimensions) {
+      final itemRank = youTubeCodecRank(item.sourceVcodec);
+      final reqRank = youTubeCodecRank(requested.sourceVcodec);
+      if (reqRank > 0 && itemRank > 0 && itemRank < reqRank) return false;
+    }
+  }
+  final reqAudioId = requested.sourceAudioFormatId;
+  final sameAudioId = reqAudioId.isNotEmpty && item.sourceAudioFormatId == reqAudioId;
+  if (!sameAudioId) {
+    final reqLabel = (requested.selectedAudioLabel.isNotEmpty
+            ? requested.selectedAudioLabel
+            : requested.sourceAudioLanguage)
+        .trim()
+        .toLowerCase();
+    final itemLabel = item.audioLabel.trim().toLowerCase();
+    if (reqLabel.isNotEmpty && itemLabel.isNotEmpty && reqLabel != itemLabel) return false;
+    if (reqLabel.isEmpty != itemLabel.isEmpty) return false;
+  }
+  final reqKbps = requested.audioKbps;
+  final itemKbps = item.audioKbps;
+  if (!sameAudioId &&
+      reqKbps != null &&
+      reqKbps > 0 &&
+      itemKbps != null &&
+      itemKbps < reqKbps) {
+    return false;
+  }
+  return true;
 }
 
 int? _asInt(dynamic value) {
@@ -1251,11 +1553,18 @@ class YtDlpService {
   Directory workDirFor(Directory configDir, String videoId) =>
       Directory(p.join(cacheRoot(configDir), '.work', _sanitizeSegment(videoId)));
 
-  String _manifestKey(String id, String signature) =>
-      '${_sanitizeSegment(id, maxLength: 40)}__${_sanitizeSegment(signature, maxLength: 60)}_${_shortHash(signature)}';
+  String _manifestKey(String id, String signature, {YouTubeRange? range}) {
+    final base = range == null ? signature : '$signature@${range.encoded}';
+    return '${_sanitizeSegment(id, maxLength: 40)}__${_sanitizeSegment(base, maxLength: 60)}_${_shortHash(base)}';
+  }
 
-  File _manifestFileFor(Directory configDir, String id, String signature) =>
-      File(p.join(_metaDir(configDir).path, '${_manifestKey(id, signature)}.json'));
+  File _manifestFileFor(
+    Directory configDir,
+    String id,
+    String signature, {
+    YouTubeRange? range,
+  }) =>
+      File(p.join(_metaDir(configDir).path, '${_manifestKey(id, signature, range: range)}.json'));
 
   YouTubeLibraryItem? _readManifest(File file) {
     try {
@@ -1280,7 +1589,12 @@ class YtDlpService {
       final stat = file.statSync();
       if (stat.type != FileSystemEntityType.file || stat.size <= 0) return;
       _metaDir(configDir).createSync(recursive: true);
-      final manifest = _manifestFileFor(configDir, info.id, info.signature);
+      final manifest = _manifestFileFor(
+        configDir,
+        info.id,
+        info.signature,
+        range: info.range,
+      );
       final item = YouTubeLibraryItem.fromInfo(
         info: info,
         filePath: abs,
@@ -1362,6 +1676,66 @@ class YtDlpService {
       } catch (_) {}
     }
     return null;
+  }
+
+  YouTubeLibraryItem? _readLegacyManifest(File manifest, String videoId) {
+    if (!manifest.existsSync()) return null;
+    try {
+      final decoded = jsonDecode(manifest.readAsStringSync());
+      if (decoded is! Map) return null;
+      final item = YouTubeLibraryItem.fromManifestMap(
+        Map<String, dynamic>.from(decoded),
+        manifestPath: manifest.path,
+      );
+      if (item == null || item.id != videoId) return null;
+      return item;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Finds an already downloaded file of [info.id] whose stored quality is no
+  /// worse than requested and whose range fully contains the requested range
+  /// (a full-video download covers any segment; old manifests without range
+  /// fields are treated as full video). This works across different URL forms
+  /// of the same video because only the extracted 11-character id is used.
+  YouTubeLibraryItem? findCompatibleDownload(Directory configDir, YouTubeInfo info) {
+    final matches = <YouTubeLibraryItem>[];
+    final seenPaths = <String>{};
+
+    void consider(YouTubeLibraryItem? item) {
+      if (item == null || item.id != info.id) return;
+      final key = p.normalize(item.filePath).toLowerCase();
+      if (!seenPaths.add(key)) return;
+      if (!youTubeItemCoversRange(item, info)) return;
+      if (!youTubeItemQualityAtLeast(item, info)) return;
+      matches.add(item);
+    }
+
+    final meta = _metaDir(configDir);
+    if (meta.existsSync()) {
+      try {
+        for (final entity in meta.listSync().whereType<File>()) {
+          if (!entity.path.toLowerCase().endsWith('.json')) continue;
+          consider(_readManifest(entity));
+        }
+      } catch (_) {}
+    }
+
+    consider(_readLegacyManifest(
+      File(p.join(cacheRoot(configDir), info.id, 'download.json')),
+      info.id,
+    ));
+
+    if (matches.isEmpty) return null;
+    // Prefer the smallest suitable file (e.g. a previously cut segment over
+    // the whole movie), then the newest download.
+    matches.sort((a, b) {
+      final bySize = a.sizeBytes.compareTo(b.sizeBytes);
+      if (bySize != 0) return bySize;
+      return b.modified.compareTo(a.modified);
+    });
+    return matches.first;
   }
 
   /// Lists every downloaded video (new flat library folder, enriched
@@ -1537,12 +1911,16 @@ class YtDlpService {
     required YouTubeDownloadTask task,
     required void Function(YouTubeDownloadProgress) onProgress,
   }) async {
-    // Same link + same parameters already downloaded: reuse, never fetch twice.
-    final existing = findDownloadedFile(configDir, info.id, signature: info.signature);
+    // Same link (normalized to its video id) + compatible quality containing
+    // the requested range already downloaded: reuse, never fetch twice.
+    final existing = findCompatibleDownload(configDir, info);
     if (existing != null) {
-      _log?.info('yt-dlp download skipped (already cached for ${info.signature}): $existing');
-      rememberInfo(configDir, info, existing);
-      return existing;
+      _log?.info(
+        'yt-dlp download skipped (compatible cached file for ${info.signature}'
+        '${info.hasRange ? ' range=${info.rangeStart!.toStringAsFixed(3)}-${info.rangeEnd!.toStringAsFixed(3)}' : ''}): '
+        '${existing.filePath}',
+      );
+      return existing.filePath;
     }
 
     final executable = YtDlpLocator.resolve(config);
@@ -1559,14 +1937,22 @@ class YtDlpService {
     for (var i = 0; i < strategies.length; i++) {
       if (task.cancelled) throw Clip8Exception(S.youtubeDownloadCancelled);
       final strategy = strategies[i];
+      final rangeLabel = info.hasRange
+          ? ' range=${youTubeSectionTime(info.rangeStart!)}-${youTubeSectionTime(info.rangeEnd!)}'
+          : '';
       _log?.info(
         'yt-dlp download attempt ${i + 1}/${strategies.length} (${strategy.label}): '
-        '${info.id} format=$formatArg signature=${info.signature}',
+        '${info.id} format=$formatArg signature=${info.signature}$rangeLabel',
       );
       final args = <String>[
         ..._commonArgs(config),
         '--newline',
         '--continue',
+        if (info.hasRange) ...[
+          '--download-sections',
+          '*${youTubeSectionTime(info.rangeStart!)}-${youTubeSectionTime(info.rangeEnd!)}',
+          '--force-keyframes-at-cuts',
+        ],
         '--progress',
         '--progress-template',
         'download:VC_PROGRESS|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|'
@@ -1589,7 +1975,7 @@ class YtDlpService {
         executable: executable,
         args: args,
         task: task,
-        estimatedBytes: info.estimatedBytes,
+        estimatedBytes: info.effectiveEstimatedBytes,
         onProgress: onProgress,
       );
       if (task.cancelled) {
@@ -1611,11 +1997,17 @@ class YtDlpService {
                 info.selectedAudioLabel.isNotEmpty
             ? ' (${sanitizeFileName(info.selectedAudioLabel, fallback: 'audio', maxLength: 28)})'
             : '';
+        final rangeSuffix = info.hasRange
+            ? ' ${YouTubeRange(start: info.rangeStart!, end: info.rangeEnd!).fileTag}'
+            : '';
         final lib = libraryDir(configDir)..createSync(recursive: true);
-        var finalPath = p.normalize(p.join(lib.path, '$safeTitle [${info.id}]$audioSuffix$ext'));
+        var finalPath = p.normalize(
+          p.join(lib.path, '$safeTitle [${info.id}]$audioSuffix$rangeSuffix$ext'),
+        );
         if (p.normalize(finalPath) != normalized && File(finalPath).existsSync()) {
           // A different quality/signature already owns that name; keep both.
-          final base = '$safeTitle [${info.id}]$audioSuffix [${info.sourceWidth}x${info.sourceHeight}]';
+          final base =
+              '$safeTitle [${info.id}]$audioSuffix$rangeSuffix [${info.sourceWidth}x${info.sourceHeight}]';
           finalPath = p.normalize(p.join(lib.path, '$base$ext'));
           var n = 2;
           while (File(finalPath).existsSync()) {
