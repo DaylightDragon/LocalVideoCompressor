@@ -1178,6 +1178,10 @@ class _AudioDropdown extends StatelessWidget {
       case AudioQualityMode.source:
         return S.audioSourceOption;
       case AudioQualityMode.bitrate:
+        final plan = c.selectedPlan;
+        if (plan != null && plan.audioCappedBySource) {
+          return '${c.config.audioKbps} → ${plan.audioKbps} ${S.kbpsUnit}';
+        }
         return '${c.config.audioKbps} ${S.kbpsUnit}';
     }
   }
@@ -1205,6 +1209,7 @@ class _AudioDropdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = controller;
+    final sourceKbps = c.selectedMedia?.sourceAudioKbps ?? 0;
     return _MenuDropdown<int>(
       icon: Icons.graphic_eq_rounded,
       label: S.audioLabel,
@@ -1215,7 +1220,12 @@ class _AudioDropdown extends StatelessWidget {
       options: [
         _DropdownOption<int>(kAudioOptionAuto, S.audioAutoOption),
         for (final kbps in c.audioBitrateOptions)
-          _DropdownOption<int>(kbps, '$kbps ${S.kbpsUnit}'),
+          _DropdownOption<int>(
+            kbps,
+            sourceKbps > 0 && kbps > sourceKbps
+                ? S.audioOptionAboveSource('$kbps ${S.kbpsUnit}', sourceKbps)
+                : '$kbps ${S.kbpsUnit}',
+          ),
         _DropdownOption<int>(kAudioOptionSource, S.audioSourceOption),
       ],
       onSelected: (value) {
@@ -1383,9 +1393,12 @@ class _DetailsStrip extends StatelessWidget {
       line2 = loading ? S.readingFileDetails : S.detailsUnknown;
       line2Color = ClipColors.muted;
     } else if (c.selectedFitsLimit) {
+      final sourceAudio = media.hasAudio && media.sourceAudioKbps > 0
+          ? '  ·  ${S.audioSourceQualityLabel(media.sourceAudioKbps)}'
+          : '';
       line2 = '${formatBytes(file.sizeBytes)} ≤ ${formatTargetLabel(c.targetMB)}  ·  '
           '${formatDuration(media.durationSeconds)}  ·  ${media.width}×${media.height} @ ${formatFps(media.fps)} fps  ·  '
-          '${S.noCompressionNeededSuffix}';
+          '${S.noCompressionNeededSuffix}$sourceAudio';
     } else {
       final resolution = plan.resize
           ? '${media.width}×${media.height} → ${plan.outputWidth}×${plan.outputHeight}'
@@ -1494,30 +1507,31 @@ class _DetailsStrip extends StatelessWidget {
                     ],
                   ],
                 ),
-                const SizedBox(height: 2),
-                Tooltip(
-                  message: line2,
-                  waitDuration: const Duration(milliseconds: 600),
-                  child: Text(
-                    line2,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.7,
-                      color: line2Color,
-                      fontWeight: FontWeight.w500,
-                      height: 1.27,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(height: 4),
+                if (c.phase == AppPhase.idle &&
+                    error == null &&
+                    media != null &&
+                    plan != null &&
+                    !c.selectedFitsLimit &&
+                    !c.selectedIsWriting)
+                  _PlanFacts(file: file, media: media, plan: plan)
+                else
+                  Tooltip(
+                    message: line2,
+                    waitDuration: const Duration(milliseconds: 600),
+                    child: Text(
+                      line2,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.7,
+                        color: line2Color,
+                        fontWeight: FontWeight.w500,
+                        height: 1.27,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
-                ),
-                if (c.phase == AppPhase.idle &&
-                    !c.selectedFitsLimit &&
-                    plan != null &&
-                    plan.hasAudio) ...[
-                  const SizedBox(height: 4),
-                  _BitrateSplitBar(plan: plan),
-                ],
               ],
             ),
           ),
@@ -1525,6 +1539,109 @@ class _DetailsStrip extends StatelessWidget {
           pill,
         ],
       ),
+    );
+  }
+}
+
+/// Spacious plan summary: labelled facts in a wrapping row, then the
+/// video/audio budget bar and an explanation when audio is capped by the
+/// source bitrate.
+class _PlanFacts extends StatelessWidget {
+  const _PlanFacts({required this.file, required this.media, required this.plan});
+
+  final VideoFile file;
+  final MediaInfo media;
+  final CompressionPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolution = plan.resize
+        ? '${media.width}×${media.height} → ${plan.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps'
+        : '${plan.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps';
+    final String audio;
+    if (!plan.hasAudio) {
+      audio = S.audioNoTrackFact;
+    } else if (plan.audioSourceKbps > 0) {
+      audio = plan.audioKbps == plan.audioSourceKbps
+          ? S.audioFactSameAsSource(plan.audioKbps)
+          : S.audioFactWithSource(plan.audioKbps, plan.audioSourceKbps);
+    } else {
+      audio = '${plan.audioKbps} ${S.kbpsUnit}';
+    }
+    Widget fact(String label, String value) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 9.0,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.75,
+                color: ClipColors.muted,
+                height: 1.0,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 12.0,
+                fontWeight: FontWeight.w600,
+                color: ClipColors.text,
+                height: 1.15,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 24,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.start,
+          children: [
+            fact(S.planFactSize, '${formatBytes(file.sizeBytes)} → ≈ ${formatMegabytes(plan.budgetBytes)}'),
+            fact(S.planFactDuration, formatDuration(media.durationSeconds)),
+            fact(S.planFactResolution, resolution),
+            fact(S.planFactVideo, '~${plan.videoKbps} ${S.kbpsUnit}'),
+            fact(S.planFactAudio, audio),
+          ],
+        ),
+        if (plan.hasAudio) ...[
+          const SizedBox(height: 9),
+          _BitrateSplitBar(plan: plan),
+        ],
+        if (plan.audioCappedBySource) ...[
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              const Icon(Icons.info_outline_rounded, size: 13, color: ClipColors.muted),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  S.audioCappedBySource(
+                    plan.audioRequestedKbps,
+                    plan.audioSourceKbps,
+                    plan.audioKbps,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.6,
+                    color: ClipColors.textSecondary,
+                    fontWeight: FontWeight.w500,
+                    height: 1.25,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1549,25 +1666,28 @@ class _BitrateSplitBar extends StatelessWidget {
           decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(1)),
         );
     const legendStyle = TextStyle(
-      fontSize: 10.3,
+      fontSize: 10.6,
       color: ClipColors.muted,
       fontWeight: FontWeight.w600,
       fontFeatures: [FontFeature.tabularFigures()],
     );
+    final tooltip = S.bitrateSplitTooltip(
+      '${plan.videoKbps} ${S.kbpsUnit}',
+      '${plan.audioKbps} ${S.kbpsUnit}',
+      videoPct,
+      audioPct,
+    );
     return Tooltip(
-      message: S.bitrateSplitTooltip(
-        '${plan.videoKbps} ${S.kbpsUnit}',
-        '${plan.audioKbps} ${S.kbpsUnit}',
-        videoPct,
-        audioPct,
-      ),
+      message: plan.audioSourceKbps > 0
+          ? '$tooltip\n${S.audioSourceBitrate(plan.audioSourceKbps)}'
+          : tooltip,
       waitDuration: const Duration(milliseconds: 450),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 150,
-            height: 7,
+            width: 180,
+            height: 8,
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: ClipColors.field,

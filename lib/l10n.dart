@@ -479,10 +479,20 @@ class AppStrings {
   String get audioTooltip => _t(
         'Качество звука. «Авто» — баланс: на длинных и тесных роликах битрейт звука снижается автоматически (до 48–96 кбит/с). '
             'Фиксированные значения (64–256 кбит/с) резервируют выбранный битрейт под звук и уменьшают битрейт видео. '
-            '«Как в оригинале» — min(битрейт звука исходника, 320 кбит/с).',
+            '«Как в оригинале» — min(битрейт звука исходника, 320 кбит/с). '
+            'Значения выше битрейта исходника ограничиваются исходником: в расчёте и плане используется фактический битрейт.',
         'Audio quality. "Auto" balances: on long or tight clips the audio bitrate is reduced automatically (down to 48–96 kbps). '
             'Fixed values (64–256 kbps) reserve the chosen bitrate for audio and reduce the video bitrate. '
-            '"Same as source" = min(source audio bitrate, 320 kbps).',
+            '"Same as source" = min(source audio bitrate, 320 kbps). '
+            'Values above the source bitrate are capped to the source: the plan uses the effective bitrate.',
+      );
+  String audioCappedBySource(int requested, int source, int effective) => _t(
+        'В оригинале звук $source кбит/с — выше не будет: запрошено $requested, в расчёт взято $effective кбит/с.',
+        'Source audio is $source kbps — no higher than the source: requested $requested, using $effective kbps in the plan.',
+      );
+  String audioOptionAboveSource(String selectedLabel, int sourceKbps) => _t(
+        '$selectedLabel (ориг. $sourceKbps кбит/с)',
+        '$selectedLabel (source $sourceKbps kbps)',
       );
   String audioSourceBitrate(int kbps) => _t(
         'Битрейт звука в исходнике: $kbps кбит/с.',
@@ -503,6 +513,22 @@ class AppStrings {
   String audioBudgetWarning(int audioPct) => _t(
         'Звук забирает $audioPct% битрейта — видео может заметно потерять в качестве.',
         'Audio takes $audioPct% of the bitrate — video quality may drop noticeably.',
+      );
+  String get planFactSize => _t('РАЗМЕР', 'SIZE');
+  String get planFactDuration => _t('ДЛИТЕЛЬНОСТЬ', 'DURATION');
+  String get planFactResolution => _t('РАЗРЕШЕНИЕ', 'RESOLUTION');
+  String get planFactVideo => _t('ВИДЕО', 'VIDEO');
+  String get planFactAudio => _t('ЗВУК', 'AUDIO');
+  String get audioNoTrackFact => _t('нет дорожки', 'no track');
+  String audioSourceQualityLabel(int kbps) =>
+      _t('звук $kbps кбит/с', 'audio $kbps kbps');
+  String audioFactWithSource(int effective, int source) => _t(
+        '$effective из $source кбит/с (оригинал)',
+        '$effective of $source kbps (source)',
+      );
+  String audioFactSameAsSource(int kbps) => _t(
+        '$kbps кбит/с (= оригинал)',
+        '$kbps kbps (= source)',
       );
 
   // ---- Clip8 page: file details / status -----------------------------------

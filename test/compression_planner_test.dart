@@ -360,6 +360,62 @@ void main() {
     expect(silent.audioKbps, 0);
   });
 
+  test('audio above the source bitrate is capped to the source and flagged', () {
+    final longClip = media(duration: 608.08, width: 1280, height: 464, fps: 24, sourceAudioKbps: 128);
+    final capped = CompressionPlanner.create(
+      longClip,
+      20,
+      preferredAudioKbps: 256,
+      audioMode: AudioQualityMode.bitrate,
+    );
+    expect(capped.audioRequestedKbps, 256);
+    expect(capped.audioKbps, 128);
+    expect(capped.audioSourceKbps, 128);
+    expect(capped.audioCappedBySource, isTrue);
+    // The capped plan must not reserve more budget for audio than a direct
+    // 128 kbps choice, and must not fail the way an uncapped 256 kbps would.
+    final direct = CompressionPlanner.create(
+      longClip,
+      20,
+      preferredAudioKbps: 128,
+      audioMode: AudioQualityMode.bitrate,
+    );
+    expect(capped.videoKbps, direct.videoKbps);
+    expect(capped.audioKbps, direct.audioKbps);
+    expect(direct.audioCappedBySource, isFalse);
+
+    final belowSource = CompressionPlanner.create(
+      longClip,
+      20,
+      preferredAudioKbps: 96,
+      audioMode: AudioQualityMode.bitrate,
+    );
+    expect(belowSource.audioKbps, 96);
+    expect(belowSource.audioCappedBySource, isFalse);
+
+    // Auto also does not exceed the source: a short clip would normally get
+    // 96 kbps, but a 64 kbps source caps it to 64.
+    final autoCapped = CompressionPlanner.create(
+      media(duration: 60, sourceAudioKbps: 64),
+      20,
+      preferredAudioKbps: 96,
+    );
+    expect(autoCapped.audioRequestedKbps, 96);
+    expect(autoCapped.audioKbps, 64);
+    expect(autoCapped.audioCappedBySource, isTrue);
+
+    // Same-as-source mode is capped at 320 by design and not flagged as an
+    // unexpected reduction.
+    final lossless = CompressionPlanner.create(
+      media(duration: 600, sourceAudioKbps: 1411),
+      100,
+      audioMode: AudioQualityMode.source,
+    );
+    expect(lossless.audioKbps, 320);
+    expect(lossless.audioRequestedKbps, 320);
+    expect(lossless.audioCappedBySource, isFalse);
+  });
+
   test('fixed audio that leaves no room for video is rejected with a clear error', () {
     final longClip = media(duration: 608.08, width: 1280, height: 464, fps: 24);
     expect(

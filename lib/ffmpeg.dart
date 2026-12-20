@@ -253,23 +253,34 @@ class CompressionPlanner {
     final totalKbps = budget * 8.0 / media.durationSeconds / 1000.0;
 
     var audioKbps = 0;
+    var audioRequestedKbps = 0;
     if (media.hasAudio) {
       switch (audioMode) {
         case AudioQualityMode.auto:
-          audioKbps = preferredAudioKbps.clamp(32, 320);
-          if (totalKbps < 450) audioKbps = math.min(audioKbps, 64);
-          if (totalKbps < 260) audioKbps = math.min(audioKbps, 48);
-          if (totalKbps - audioKbps < 96) {
-            audioKbps = math.max(24, math.min(audioKbps, (totalKbps * 0.22).floor()));
+          audioRequestedKbps = preferredAudioKbps.clamp(32, 320);
+          if (totalKbps < 450) audioRequestedKbps = math.min(audioRequestedKbps, 64);
+          if (totalKbps < 260) audioRequestedKbps = math.min(audioRequestedKbps, 48);
+          if (totalKbps - audioRequestedKbps < 96) {
+            audioRequestedKbps = math.max(24, math.min(audioRequestedKbps, (totalKbps * 0.22).floor()));
           }
         case AudioQualityMode.bitrate:
-          audioKbps = preferredAudioKbps.clamp(32, 320);
+          audioRequestedKbps = preferredAudioKbps.clamp(32, 320);
         case AudioQualityMode.source:
           // "Same as source": preserve the source audio bitrate, capped at
           // the AAC ceiling; fall back to 192 kbps when ffprobe did not
           // report a bitrate.
           final source = media.sourceAudioKbps > 0 ? media.sourceAudioKbps : 192;
-          audioKbps = source.clamp(24, kMaxAudioSourceKbps);
+          audioRequestedKbps = source.clamp(24, kMaxAudioSourceKbps);
+      }
+      audioKbps = audioRequestedKbps;
+      // Never target a higher bitrate than the source track itself. Targeting
+      // more than the original wastes budget (and can even fail the size
+      // check) without delivering better audio than the source. The plan keeps
+      // both values so the UI can explain the cap.
+      final sourceKbps = media.sourceAudioKbps;
+      if (sourceKbps > 0) {
+        final sourceCap = math.min(kMaxAudioSourceKbps, math.max(24, sourceKbps));
+        if (audioKbps > sourceCap) audioKbps = sourceCap;
       }
       if (audioMode != AudioQualityMode.auto && totalKbps - audioKbps < 20) {
         throw Clip8Exception(
@@ -343,6 +354,8 @@ class CompressionPlanner {
       capFps: capFps,
       videoKbps: videoKbps,
       audioKbps: audioKbps,
+      audioRequestedKbps: audioRequestedKbps,
+      audioSourceKbps: media.sourceAudioKbps,
       hasAudio: media.hasAudio,
       bitsPerPixel: actualBpp,
     );

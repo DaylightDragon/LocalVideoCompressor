@@ -12,7 +12,15 @@ and the project uses [Semantic Versioning](https://semver.org/):
   fixed `64 / 96 / 128 / 160 / 192 / 256 kbps` and `Same as source`
   (`min(source audio bitrate, 320 kbps)`). Persisted as `audioMode`
   (`auto` / `bitrate` / `source`) and `audioKbps` in `config.json`.
+- Spacious plan summary: size, duration, resolution, video and audio are
+  separate labelled blocks that wrap when needed; the **AUDIO** block always
+  shows the source bitrate (e.g. `48 of 128 kbps (source)`) and the split bar
+  tooltip repeats it.
 - Source audio bitrate detection via ffprobe (`sourceAudioKbps`).
+- Fixed audio presets and Auto are capped to the source audio bitrate in all
+  calculations: dropdown entries above the source are marked `(source X kbps)`,
+  the control shows `256 → 128 kbps`, and a note under the plan explains the
+  effective bitrate; the capped effective bitrate is used in the budget.
 - Video/audio bitrate split bar under the selected file's plan with a warning
   when audio takes 33% or more of the total bitrate budget.
 - Clear error when a fixed audio bitrate leaves no room for video under the

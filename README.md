@@ -94,7 +94,7 @@ Example `config.json` (clean install):
 - `targetMB` — limit in decimal megabytes, **20** by default (the limit on a regular Discord server without boosts). In the UI: `8 / 10 / 12 / 20 / 25 / 50 / 100 MB` and **"Custom size…"** (any value from 0.5 to 2000 MB in 0.1 steps; saved in the config).
 - `maxHeight` — **resolution ceiling** of the result: caps the frame **height** for any aspect ratio. In the UI: "Ceiling: 4K / 1440p / 1080p / 720p / 480p / 360p", default `1080`; the choice is remembered between launches. VideoCompressor **never upscales**: if the source is smaller, it stays as it is. Proportions are preserved: with a 720p ceiling a 16:9 1920×1080 clip becomes 1280×720, 4:3 1440×1080 → 960×720, square 1080×1080 → 720×720, vertical 1080×1920 → 404×720, ultrawide 21:9 2560×1080 → 1706×720. Width and height are always even (a `yuv420p` requirement); if rounding the pixel width cannot represent the exact ratio, FFmpeg sets SAR so the display aspect ratio stays the source's. A non-standard value (e.g. `900`) sets a tier with height 900: 16:9 1920×1080 → 1600×900, 4:3 1440×1080 → 1200×900.
 - `preset` — x264 preset (`medium` by default; `slow` etc. can be set in the config).
-- `audioKbps` — preferred/fixed audio bitrate (96 by default). In `auto` mode it can be reduced on long or tight clips (down to 48–96 kbps); in `bitrate` mode exactly this bitrate is reserved for audio (a clear error is shown if no room is left for video).
+- `audioKbps` — preferred/fixed audio bitrate (96 by default). In `auto` mode it can be reduced on long or tight clips (down to 48–96 kbps); in `bitrate` mode exactly this bitrate is reserved for audio (a clear error is shown if no room is left for video). Values above the source audio bitrate are capped to the source, and the effective bitrate is used in the plan.
 - `audioMode` — how the audio bitrate is chosen: `auto` (default, adaptive balance), `bitrate` (fixed `audioKbps`) or `source` ("Same as source": `min(source audio bitrate, 320 kbps)`). Exposed in the UI as the **Audio** dropdown.
 - `hotkey` — global hotkey, `Alt+Numpad7` by default. The easiest way to change it is right in VideoCompressor (click the hotkey chip in the header), but `config.json` works too. Supports `Ctrl/Alt/Shift/Win` modifiers and letters, digits, Numpad, F1–F12, Space, Enter, arrows, Home/End/PageUp/PageDown/Insert/Delete, etc. If the string is invalid or the key is taken, VideoCompressor shows a warning and stays available from the tray.
 - `maxListedFiles` — internal limit for auto-selecting the newest export on startup / hotkey (40 by default). The built-in browser shows all files in the current folder; this value does not affect it.
@@ -140,7 +140,13 @@ The settings bar has an **Audio** dropdown:
 - **64 / 96 / 128 / 160 / 192 / 256 kbps** — fixed bitrate: audio gets the chosen share of the budget and the rest goes to video. If no room is left for video under the selected limit, a clear error suggests raising the limit or lowering the audio bitrate.
 - **Same as source** — `min(source audio bitrate, 320 kbps)` (the source bitrate comes from ffprobe; 192 kbps is used when it is unknown). For a 128 kbps source this is 128 kbps.
 
-Under the plan line a **bitrate split bar** is shown (blue = video share, amber = audio share) with percentages and a kbps tooltip. When audio takes 33% or more of the budget, a warning icon appears: video quality may drop noticeably. The choice is saved in `config.json` (`audioMode`, `audioKbps`).
+**Source cap:** choosing a bitrate above the source does not waste budget or try to produce audio better than the original. For example, with a 128 kbps source:
+- dropdown entries above the source are marked `128 kbps (source 128 kbps)`;
+- the settings control shows `256 → 128 kbps`, and the plan and budget bar use **128 kbps** (exactly the same as selecting 128);
+- a note under the plan explains: "Source audio is 128 kbps — no higher than the source: requested 256, using 128 kbps in the plan."
+This also applies to **Auto**: with a 64 kbps source, Auto never raises audio above 64. If the source bitrate is unknown (ffprobe did not report it), the fixed choice is used as is.
+
+Under the plan line a **bitrate split bar** is shown (blue = video share, amber = audio share) with percentages and a kbps tooltip. When audio takes 33% or more of the budget, a warning icon appears: video quality may drop noticeably. The source audio bitrate is always visible in the **AUDIO** block, e.g. "48 of 128 kbps (source)". The plan summary is split into separate labelled blocks (size, duration, resolution, video, audio) that wrap to the next row when width is tight. The choice is saved in `config.json` (`audioMode`, `audioKbps`).
 
 Measurement on `THE_STARS_ARE_FALLING….mp4` (10:08, 1280×464@24, 76.6 MB source: video ~876 kbps, AAC audio 128 kbps; 2-pass `medium`, 992×360; VMAF against the source scaled to 992×360; SI-SDR against the source track resampled to 48 kHz):
 
@@ -233,7 +239,7 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 ```powershell
 flutter pub get
 flutter analyze
-flutter test                 # 49 unit tests: planner, scanner, config/migration, formatting, localization, hotkeys
+flutter test                 # 50 unit tests: planner, scanner, config/migration, formatting, localization, hotkeys
 flutter run -d windows       # debugging
 ```
 

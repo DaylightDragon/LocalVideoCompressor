@@ -314,6 +314,8 @@ class CompressionPlan {
     required this.capFps,
     required this.videoKbps,
     required this.audioKbps,
+    required this.audioRequestedKbps,
+    required this.audioSourceKbps,
     required this.hasAudio,
     required this.bitsPerPixel,
   });
@@ -332,9 +334,24 @@ class CompressionPlan {
   final bool resize;
   final bool capFps;
   final int videoKbps;
+
+  /// Actual audio bitrate used in the plan (after all caps).
   final int audioKbps;
+
+  /// Audio bitrate requested by the selected mode before it was capped to the
+  /// source audio bitrate.
+  final int audioRequestedKbps;
+
+  /// Source audio bitrate in kbps (0 when unknown).
+  final int audioSourceKbps;
+
   final bool hasAudio;
   final double bitsPerPixel;
+
+  /// True when the requested audio bitrate was higher than the source audio
+  /// bitrate and was lowered to the source value for the calculation.
+  bool get audioCappedBySource =>
+      hasAudio && audioSourceKbps > 0 && audioKbps < audioRequestedKbps;
 
   int get totalKbps => videoKbps + audioKbps;
 
