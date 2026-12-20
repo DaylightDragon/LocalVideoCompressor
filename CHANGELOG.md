@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.7.2] - 2026-12-20
+
+### Fixed
+- Dismissing the result screen (clicking empty space in the browser, the
+  settings bar or the details strip, or pressing "Next file") no longer
+  clears the selection, re-scans the folder or jumps to its newest file in the
+  last opened folder. The currently selected file, open folder and list/grid
+  scroll position stay exactly as they were; `resetToIdleAndRefresh` now only
+  clears result-screen state and restarts the idle monitor.
+
 ## [1.7.1] - 2026-12-20
 
 ### Fixed

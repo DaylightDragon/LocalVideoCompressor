@@ -1976,13 +1976,14 @@ class AppController extends ChangeNotifier {
   }
 
   // ---- Navigation / window integration ------------------------------------
-  /// Returns from the result screen to the file picker and jumps back to the
-  /// last opened folder with the newest video highlighted. Used by "Ещё файл" and
-  /// by clicking anywhere in the browser/settings area while the result is on.
+  /// Returns from the result screen to the file picker while keeping the
+  /// selected file, the current folder and the browser scroll position.
+  /// Used by "Ещё файл", clicking the details strip and clicking anywhere in
+  /// the browser/settings area while the result is on.
   void resetToIdleAndRefresh() {
     if (isBusy) return;
     final fromResult = phase == AppPhase.result;
-    if (fromResult) log.info('result dismissed → back to file picker');
+    if (fromResult) log.info('result dismissed → back to file picker (selection kept)');
     phase = AppPhase.idle;
     _cancelToken = null;
     activeInputPath = null;
@@ -2001,17 +2002,8 @@ class AppController extends ChangeNotifier {
     resultSaved = false;
     savingResult = false;
     resultSaveError = null;
-    selectedPath = null;
-    selectedFile = null;
-    selectedMedia = null;
-    selectedPlan = null;
-    detailsError = null;
-    detailsLoading = false;
-    _detailsGeneration++;
-    _resetIdleMonitor();
-    browserNavigateToken++;
+    _restartIdleMonitor();
     notifyListeners();
-    unawaited(refreshFiles(selectNewest: true));
   }
 
   /// Global hotkey / tray icon / second launch: bring the window up and, when
