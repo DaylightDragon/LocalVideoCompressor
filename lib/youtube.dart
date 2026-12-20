@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'ffmpeg.dart';
+import 'formatting.dart';
 import 'l10n.dart';
 import 'logger.dart';
 import 'models.dart';
@@ -1949,9 +1950,13 @@ class YtDlpService {
         '--newline',
         '--continue',
         if (info.hasRange) ...[
+          // yt-dlp uses FFmpegFD for section downloads. Do NOT add
+          // --force-keyframes-at-cuts: it disables ffmpeg's `-c copy` and
+          // re-encodes the whole section (slow CPU-heavy pass, bloated file
+          // in another codec); stream-copy cutting at keyframes is fast and
+          // keeps the original source streams.
           '--download-sections',
           '*${youTubeSectionTime(info.rangeStart!)}-${youTubeSectionTime(info.rangeEnd!)}',
-          '--force-keyframes-at-cuts',
         ],
         '--progress',
         '--progress-template',
@@ -1977,6 +1982,7 @@ class YtDlpService {
         task: task,
         estimatedBytes: info.effectiveEstimatedBytes,
         onProgress: onProgress,
+        watchDir: info.hasRange ? workDir : null,
       );
       if (task.cancelled) {
         throw Clip8Exception(S.youtubeDownloadCancelled);
@@ -2065,6 +2071,7 @@ class YtDlpService {
     required YouTubeDownloadTask task,
     required int? estimatedBytes,
     required void Function(YouTubeDownloadProgress) onProgress,
+    Directory? watchDir,
   }) async {
     Process process;
     try {
@@ -2101,6 +2108,67 @@ class YtDlpService {
         ? estimatedBytes.toDouble()
         : 0.0;
     var announcedMerging = false;
+    final rangeTotalEstimate = (estimatedBytes != null && estimatedBytes > 0)
+        ? estimatedBytes.toDouble()
+        : 0.0;
+    var watchLastBytes = 0;
+    DateTime? watchLastTime;
+    final watchTimer = watchDir == null
+        ? null
+        : Timer.periodic(const Duration(milliseconds: 350), (_) {
+            // yt-dlp uses FFmpegFD for --download-sections and emits no
+            // incremental progress lines; poll the growing output file so
+            // ranged downloads don't sit at 0% until completion.
+            var bytes = 0;
+            try {
+              for (final entity in watchDir.listSync(recursive: true).whereType<File>()) {
+                final lower = p.basename(entity.path).toLowerCase();
+                if (lower.endsWith('.ytdl') ||
+                    lower.endsWith('.json') ||
+                    lower.endsWith('.temp') ||
+                    lower.endsWith('.tmp')) {
+                  continue;
+                }
+                try {
+                  bytes += entity.lengthSync();
+                } catch (_) {}
+              }
+            } catch (_) {}
+            final now = DateTime.now();
+            double? speed;
+            if (watchLastTime != null && bytes >= watchLastBytes) {
+              final seconds = now.difference(watchLastTime!).inMilliseconds / 1000.0;
+              if (seconds >= 0.15) {
+                speed = (bytes - watchLastBytes) / seconds;
+              }
+            }
+            watchLastBytes = bytes;
+            watchLastTime = now;
+            final total = rangeTotalEstimate > 0
+                ? rangeTotalEstimate
+                : bytes.toDouble();
+            final effectiveTotal = total < bytes ? bytes.toDouble() : total;
+            final fraction = effectiveTotal <= 0
+                ? 0.0
+                : (bytes / effectiveTotal).clamp(0.0, 1.0).toDouble();
+            var speedText = '';
+            var etaText = '';
+            if (speed != null && speed > 0) {
+              speedText = '${formatBytes(speed.round())}/s';
+              final remaining = effectiveTotal - bytes;
+              if (remaining > 0) {
+                etaText = formatDuration(remaining / speed);
+              }
+            }
+            onProgress(YouTubeDownloadProgress(
+              fraction: fraction >= 0.999 && effectiveTotal > 0 ? 0.99 : fraction,
+              downloadedBytes: bytes,
+              totalBytes: effectiveTotal.round(),
+              speedText: speedText,
+              etaText: etaText,
+              stage: 'downloading',
+            ));
+          });
 
     lineController.stream.listen((line) {
       final progressIndex = line.indexOf('VC_PROGRESS|');
@@ -2156,6 +2224,7 @@ class YtDlpService {
     } catch (_) {
       exitCode = -1;
     } finally {
+      watchTimer?.cancel();
       await lineController.close();
     }
     return _DownloadOutcome(exitCode, finalPath, errorBuffer.toString());

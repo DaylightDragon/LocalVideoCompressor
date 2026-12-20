@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.1] - 2026-12-20
+
+### Fixed
+- YouTube ranged downloads no longer pass `--force-keyframes-at-cuts`.
+  With that flag yt-dlp's FFmpegFD downloader dropped `-c copy` and
+  re-encoded the whole section with ffmpeg defaults (CPU-heavy, slow, and a
+  bloated H.264/Vorbis file instead of the original AV1/Opus streams). Section
+  downloads now stream-copy at keyframes.
+- Ranged download progress: yt-dlp's FFmpegFD emits no incremental
+  `--progress-template` lines, so the UI sat at 0% until completion. The
+  downloader now polls the growing output file every 350 ms and reports
+  downloaded bytes, percent, speed and ETA from it. The `-ss`/`-t` seek is
+  passed to ffmpeg before the input, so only the requested section is fetched.
+
 ## [1.8.0] - 2026-12-20
 
 ### Added
