@@ -1236,6 +1236,15 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Persists the browser sort choice for one directory (session-independent).
+  Future<void> setFolderSort(String? folder, FolderSort sort) async {
+    final key = folderSortKey(folder);
+    final encoded = sort.encoded;
+    if (config.folderSorts[key] == encoded) return;
+    config.folderSorts[key] = encoded;
+    await _saveConfig();
+  }
+
   Future<void> removeFavoriteFolder(String folder) async {
     if (phase != AppPhase.idle) return;
     final before = config.favoriteFolders.length;

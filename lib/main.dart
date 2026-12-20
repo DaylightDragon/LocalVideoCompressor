@@ -66,10 +66,12 @@ Future<void> main(List<String> args) async {
     titleBarStyle: TitleBarStyle.hidden,
     windowButtonVisibility: false,
   );
-  await windowManager.waitUntilReadyToShow(options, () async {
-    await windowManager.show();
-    await windowManager.focus();
-  });
+  await windowManager.waitUntilReadyToShow(options, () {});
+  // Remove the native outline/resize frame so no dark border surrounds the
+  // Flutter view; resizing is handled by DragToResizeArea on all edges.
+  await windowManager.setAsFrameless();
+  await windowManager.show();
+  await windowManager.focus();
 
   var exiting = false;
   var hiddenInTray = false;

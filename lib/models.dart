@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
@@ -76,10 +77,71 @@ enum AudioQualityMode {
   source,
 }
 
+/// Sort columns of the embedded file browser list.
+enum BrowserSortColumn { name, size, modified }
+
+/// Persisted sort order for one directory. Default applies to every directory
+/// (and to the Windows drives view) until the user clicks a column header:
+/// modified date, newest first.
+class FolderSort {
+  const FolderSort(this.column, this.descending);
+
+  const FolderSort.defaults()
+      : column = BrowserSortColumn.modified,
+        descending = true;
+
+  final BrowserSortColumn column;
+  final bool descending;
+
+  String get encoded => '${column.name}:${descending ? 'desc' : 'asc'}';
+
+  /// Clicking the active column flips the direction; clicking a new column
+  /// starts with the natural default (A→Z for names, newest/largest first for
+  /// dates and sizes).
+  FolderSort toggled(BrowserSortColumn next) {
+    if (next == column) return FolderSort(column, !descending);
+    return FolderSort(next, next != BrowserSortColumn.name);
+  }
+
+  static FolderSort? tryParse(String? raw) {
+    if (raw == null) return null;
+    final parts = raw.split(':');
+    if (parts.length != 2) return null;
+    BrowserSortColumn? parsedColumn;
+    for (final value in BrowserSortColumn.values) {
+      if (value.name == parts[0]) {
+        parsedColumn = value;
+        break;
+      }
+    }
+    if (parsedColumn == null) return null;
+    if (parts[1] == 'desc') return FolderSort(parsedColumn, true);
+    if (parts[1] == 'asc') return FolderSort(parsedColumn, false);
+    return null;
+  }
+}
+
+/// Canonical key for per-directory browser sort settings. `null`/empty path
+/// is the Windows "Computer" (drives) view.
+const String kComputerSortKey = '@computer';
+
+String folderSortKey(String? folder) {
+  if (folder == null || folder.trim().isEmpty || folder == kComputerSortKey) {
+    return kComputerSortKey;
+  }
+  try {
+    final normalized = p.normalize(p.absolute(folder));
+    return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  } catch (_) {
+    return Platform.isWindows ? folder.toLowerCase() : folder;
+  }
+}
+
 class AppConfig {
   AppConfig({
     required this.outputFolder,
     List<String>? favoriteFolders,
+    Map<String, String>? folderSorts,
     this.lastOpenedFolder = '',
     this.targetMB = kDefaultTargetMB,
     this.hotkey = kDefaultHotkey,
@@ -93,7 +155,8 @@ class AppConfig {
     this.youtubeCookiesFile = '',
     this.maxListedFiles = 40,
     this.maxHeight = kDefaultMaxHeight,
-  }) : favoriteFolders = favoriteFolders ?? [];
+  })  : favoriteFolders = favoriteFolders ?? [],
+        folderSorts = folderSorts ?? {};
 
   /// Folder where compressed copies are written. Originals are never touched.
   String outputFolder;
@@ -101,6 +164,10 @@ class AppConfig {
   /// User-curated list of favourite folders shown at the top of the browser
   /// sidebar. Empty on a fresh install; order is preserved.
   List<String> favoriteFolders;
+
+  /// Per-directory browser sort settings persisted across launches. Keys are
+  /// canonical paths from [folderSortKey]; values are [FolderSort.encoded].
+  Map<String, String> folderSorts;
 
   /// Last folder successfully opened in the browser. Empty on first launch,
   /// in which case the fallback chain (Videos → home → root/first drive) is
@@ -146,6 +213,7 @@ class AppConfig {
   Map<String, dynamic> toJson() => {
         'outputFolder': outputFolder,
         'favoriteFolders': favoriteFolders,
+        'folderSorts': Map<String, String>.from(folderSorts),
         'lastOpenedFolder': lastOpenedFolder,
         'targetMB': targetMB,
         'hotkey': hotkey,
@@ -190,6 +258,17 @@ class AppConfig {
       }
     }
 
+    final folderSorts = <String, String>{};
+    final rawSorts = json['folderSorts'];
+    if (rawSorts is Map) {
+      rawSorts.forEach((key, value) {
+        if (key is String && value is String) {
+          final parsed = FolderSort.tryParse(value);
+          if (parsed != null) folderSorts[folderSortKey(key)] = parsed.encoded;
+        }
+      });
+    }
+
     var lastOpened = asString(json['lastOpenedFolder'], '');
     // Backward compatibility with the old single "sourceFolder" schema
     // (Clip8 / early VideoCompressor): it becomes the last opened folder so
@@ -203,6 +282,7 @@ class AppConfig {
     return AppConfig(
       outputFolder: asString(json['outputFolder'], defaultOutput),
       favoriteFolders: favorites,
+      folderSorts: folderSorts,
       lastOpenedFolder: lastOpened,
       targetMB: asDouble(json['targetMB'], kDefaultTargetMB),
       hotkey: asString(json['hotkey'], kDefaultHotkey),
@@ -262,6 +342,14 @@ class AppConfig {
       if (!duplicate) cleaned.add(value);
     }
     favoriteFolders = cleaned;
+
+    final cleanedSorts = <String, String>{};
+    folderSorts.forEach((key, value) {
+      final parsed = FolderSort.tryParse(value);
+      if (parsed == null) return;
+      cleanedSorts[folderSortKey(key)] = parsed.encoded;
+    });
+    folderSorts = cleanedSorts;
   }
 }
 

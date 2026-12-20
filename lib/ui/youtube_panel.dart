@@ -117,13 +117,15 @@ class _YouTubePanelState extends State<YouTubePanel> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 9),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(),
+                const SizedBox(height: 10),
+                _buildTabs(),
                 if (!_libraryMode) ...[
-                  const SizedBox(height: 7),
+                  const SizedBox(height: 10),
                   _buildInputRow(),
                 ],
               ],
@@ -148,17 +150,17 @@ class _YouTubePanelState extends State<YouTubePanel> {
     return Row(
       children: [
         Container(
-          width: 27,
-          height: 27,
+          width: 30,
+          height: 30,
           decoration: BoxDecoration(
-            color: const Color(0xFFFFEBEE),
+            color: Colors.white,
             borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: const Color(0xFFF1B8BE)),
+            border: Border.all(color: ClipColors.border),
           ),
           alignment: Alignment.center,
-          child: const Icon(Icons.smart_display_rounded, size: 16.5, color: Color(0xFFD32F2F)),
+          child: const Icon(Icons.smart_display_rounded, size: 17, color: Color(0xFFD32F2F)),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 9),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -187,20 +189,8 @@ class _YouTubePanelState extends State<YouTubePanel> {
             ],
           ),
         ),
-        const SizedBox(width: 8),
-        _SubTabButton(
-          label: S.youtubeTabLink,
-          active: !_libraryMode,
-          onTap: _showLink,
-        ),
-        const SizedBox(width: 4),
-        _SubTabButton(
-          label: S.youtubeTabLibraryCount(c.youtubeLibrary.length),
-          active: _libraryMode,
-          onTap: _showLibrary,
-        ),
         if (!_libraryMode && c.youtubeInfo != null) ...[
-          const SizedBox(width: 6),
+          const SizedBox(width: 8),
           IconAction(
             icon: Icons.open_in_new_rounded,
             tooltip: S.youtubeOpenPageButton,
@@ -209,6 +199,30 @@ class _YouTubePanelState extends State<YouTubePanel> {
             onPressed: () => unawaited(c.openYouTubePage()),
           ),
         ],
+      ],
+    );
+  }
+
+  Widget _buildTabs() {
+    return Row(
+      children: [
+        Expanded(
+          child: _SubTabButton(
+            label: S.youtubeTabLink,
+            icon: Icons.link_rounded,
+            active: !_libraryMode,
+            onTap: _showLink,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _SubTabButton(
+            label: S.youtubeTabLibraryCount(c.youtubeLibrary.length),
+            icon: Icons.download_rounded,
+            active: _libraryMode,
+            onTap: _showLibrary,
+          ),
+        ),
       ],
     );
   }
@@ -1216,18 +1230,25 @@ class _YouTubePanelState extends State<YouTubePanel> {
 }
 
 class _SubTabButton extends StatelessWidget {
-  const _SubTabButton({required this.label, required this.active, required this.onTap});
+  const _SubTabButton({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
 
   final String label;
+  final IconData icon;
   final bool active;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final foreground = active ? ClipColors.accentDark : ClipColors.textSecondary;
     return Material(
       color: active ? ClipColors.accentSoft : Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(4),
         side: BorderSide(color: active ? ClipColors.accentBorder : ClipColors.border),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1235,16 +1256,27 @@ class _SubTabButton extends StatelessWidget {
         onTap: onTap,
         hoverColor: active ? ClipColors.accentSoft : const Color(0xFFF3F5F8),
         child: Container(
-          height: 27,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 10.6,
-              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-              color: active ? ClipColors.accentDark : ClipColors.textSecondary,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15.5, color: foreground),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.2,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: foreground,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

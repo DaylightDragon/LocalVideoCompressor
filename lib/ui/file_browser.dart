@@ -340,9 +340,44 @@ class FileBrowserState extends State<FileBrowser> {
     return null;
   }
 
+  FolderSort get _sort =>
+      FolderSort.tryParse(c.config.folderSorts[folderSortKey(_currentDir)]) ??
+      const FolderSort.defaults();
+
+  void _changeSort(BrowserSortColumn column) {
+    final next = _sort.toggled(column);
+    unawaited(c.setFolderSort(_currentDir, next));
+    setState(() {});
+    _focusNode.requestFocus();
+  }
+
+  int _compareEntries(_BrowserEntry a, _BrowserEntry b, FolderSort sort) {
+    int primary;
+    switch (sort.column) {
+      case BrowserSortColumn.name:
+        primary = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        if (primary == 0) primary = a.name.compareTo(b.name);
+        return sort.descending ? -primary : primary;
+      case BrowserSortColumn.size:
+        primary = a.sizeBytes.compareTo(b.sizeBytes);
+      case BrowserSortColumn.modified:
+        primary = (a.modified?.millisecondsSinceEpoch ?? 0)
+            .compareTo(b.modified?.millisecondsSinceEpoch ?? 0);
+    }
+    if (primary == 0) {
+      final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      primary = byName != 0 ? byName : a.name.compareTo(b.name);
+    }
+    return sort.descending ? -primary : primary;
+  }
+
   List<_BrowserEntry> get _visibleEntries {
-    if (!_onlyVideos) return _entries;
-    return _entries.where((entry) => entry.isFolderLike || entry.isVideo).toList(growable: false);
+    final entries = _onlyVideos
+        ? _entries.where((entry) => entry.isFolderLike || entry.isVideo).toList()
+        : List<_BrowserEntry>.of(_entries);
+    final sort = _sort;
+    entries.sort((a, b) => _compareEntries(a, b, sort));
+    return entries;
   }
 
   bool get _isDrivesView => Platform.isWindows && _currentDir == null;
@@ -497,7 +532,18 @@ class FileBrowserState extends State<FileBrowser> {
       if (generation != _loadGeneration) break;
       final name = p.basename(entity.path);
       if (entity is Directory) {
-        folders.add(_BrowserEntry(name: name, path: entity.path, kind: _EntryKind.folder));
+        DateTime? modified;
+        try {
+          modified = (await entity.stat()).modified;
+        } catch (_) {
+          // Folder disappeared or is inaccessible: still list it.
+        }
+        folders.add(_BrowserEntry(
+          name: name,
+          path: entity.path,
+          kind: _EntryKind.folder,
+          modified: modified,
+        ));
       } else if (entity is File) {
         try {
           final stat = await entity.stat();
@@ -520,13 +566,6 @@ class FileBrowserState extends State<FileBrowser> {
       }
     }
 
-    folders.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    files.sort((a, b) {
-      final byTime = (b.modified ?? DateTime.fromMillisecondsSinceEpoch(0))
-          .compareTo(a.modified ?? DateTime.fromMillisecondsSinceEpoch(0));
-      if (byTime != 0) return byTime;
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
     return [...folders, ...files];
   }
 
@@ -1322,10 +1361,11 @@ class FileBrowserState extends State<FileBrowser> {
   }
 
   Widget _buildList(List<_BrowserEntry> visible) {
+    final sort = _sort;
     return Column(
       children: [
         Container(
-          height: 26,
+          height: 28,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: const BoxDecoration(
             color: Color(0xFFFAFBFC),
@@ -1334,9 +1374,34 @@ class FileBrowserState extends State<FileBrowser> {
           child: Row(
             children: [
               const SizedBox(width: _listThumbWidth + _listGap),
-              Expanded(child: _ListHeaderLabel(S.browserColName)),
-              SizedBox(width: _listSizeColumn, child: _ListHeaderLabel(S.browserColSize, alignRight: true)),
-              SizedBox(width: _listDateColumn, child: _ListHeaderLabel(S.browserColModified, alignRight: true)),
+              Expanded(
+                child: _ListHeaderLabel(
+                  S.browserColName,
+                  active: sort.column == BrowserSortColumn.name,
+                  descending: sort.descending,
+                  onTap: () => _changeSort(BrowserSortColumn.name),
+                ),
+              ),
+              SizedBox(
+                width: _listSizeColumn,
+                child: _ListHeaderLabel(
+                  S.browserColSize,
+                  alignRight: true,
+                  active: sort.column == BrowserSortColumn.size,
+                  descending: sort.descending,
+                  onTap: () => _changeSort(BrowserSortColumn.size),
+                ),
+              ),
+              SizedBox(
+                width: _listDateColumn,
+                child: _ListHeaderLabel(
+                  S.browserColModified,
+                  alignRight: true,
+                  active: sort.column == BrowserSortColumn.modified,
+                  descending: sort.descending,
+                  onTap: () => _changeSort(BrowserSortColumn.modified),
+                ),
+              ),
             ],
           ),
         ),
@@ -1505,7 +1570,9 @@ class FileBrowserState extends State<FileBrowser> {
     final meta = entry.isDrive
         ? S.browserMetaDrive
         : entry.isFolderLike
-            ? S.browserMetaFolder
+            ? (entry.modified == null
+                ? S.browserMetaFolder
+                : '${S.browserMetaFolder} · ${_shortDate(entry.modified)}')
             : '$sizeText · ${_shortDate(entry.modified)}';
 
     return Material(
@@ -1693,22 +1760,58 @@ class _ExternalSelectionBar extends StatelessWidget {
 }
 
 class _ListHeaderLabel extends StatelessWidget {
-  const _ListHeaderLabel(this.text, {this.alignRight = false});
+  const _ListHeaderLabel(
+    this.text, {
+    this.alignRight = false,
+    this.active = false,
+    this.descending = true,
+    this.onTap,
+  });
+
   final String text;
   final bool alignRight;
+  final bool active;
+  final bool descending;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      textAlign: alignRight ? TextAlign.right : TextAlign.left,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        fontSize: 9.4,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0.8,
-        color: ClipColors.muted,
+    final color = active ? ClipColors.accentDark : ClipColors.muted;
+    return MouseRegion(
+      cursor: onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          height: 28,
+          child: Row(
+            mainAxisAlignment: alignRight ? MainAxisAlignment.end : MainAxisAlignment.start,
+            children: [
+              Flexible(
+                child: Text(
+                  text,
+                  textAlign: alignRight ? TextAlign.right : TextAlign.left,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.4,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: color,
+                  ),
+                ),
+              ),
+              if (active) ...[
+                const SizedBox(width: 2),
+                Icon(
+                  descending ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                  size: 11,
+                  color: color,
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

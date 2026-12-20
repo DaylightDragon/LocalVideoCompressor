@@ -420,9 +420,14 @@ class _VideoCompressorPageState extends State<Clip8Page> {
             backgroundColor: ClipColors.bgTop,
             body: DragToResizeArea(
               enableResizeEdges: const [
+                ResizeEdge.left,
                 ResizeEdge.topLeft,
                 ResizeEdge.top,
                 ResizeEdge.topRight,
+                ResizeEdge.right,
+                ResizeEdge.bottomRight,
+                ResizeEdge.bottom,
+                ResizeEdge.bottomLeft,
               ],
               resizeEdgeSize: 4,
               child: AnimatedBuilder(
@@ -580,8 +585,8 @@ class _Header extends StatelessWidget {
 
     return DragToMoveArea(
       child: Container(
-        height: 62,
-        padding: const EdgeInsets.only(left: 16, right: 8, top: 3, bottom: 3),
+        height: 64,
+        padding: const EdgeInsets.only(left: 16),
         decoration: const BoxDecoration(
           color: ClipColors.headerStart,
           border: Border(bottom: BorderSide(color: Color(0xFF2B3244))),
@@ -632,7 +637,7 @@ class _Header extends StatelessWidget {
               children: [
                 _WindowControls(controller: c),
                 Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: 10, bottom: 4),
                   child: Tooltip(
                     message: tooltip,
                     waitDuration: const Duration(milliseconds: 400),
@@ -798,9 +803,9 @@ class _WindowButtonState extends State<_WindowButton> {
   @override
   Widget build(BuildContext context) {
     final background = _hovered
-        ? (widget.close ? const Color(0xFFD94343) : Colors.white.withValues(alpha: 0.10))
+        ? (widget.close ? const Color(0xFFC42B1C) : Colors.white.withValues(alpha: 0.10))
         : Colors.transparent;
-    final foreground = _hovered && widget.close ? Colors.white : const Color(0xFFC8D2E4);
+    final foreground = _hovered && widget.close ? Colors.white : const Color(0xFFD6DEEB);
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 500),
@@ -819,16 +824,13 @@ class _WindowButtonState extends State<_WindowButton> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
             child: Container(
-              width: 28,
-              height: 22,
+              width: 44,
+              height: 30,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(3),
-              ),
+              decoration: BoxDecoration(color: background),
               child: Icon(
                 widget.icon,
-                size: widget.close ? 14.5 : 13.5,
+                size: widget.close ? 16.5 : 14.5,
                 color: foreground,
               ),
             ),

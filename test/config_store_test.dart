@@ -82,6 +82,40 @@ void main() {
     expect(cfg.lastOpenedFolder, b);
   });
 
+  test('per-directory browser sort persists, defaults to modified descending and filters invalid entries', () {
+    const defaults = FolderSort.defaults();
+    expect(defaults.column, BrowserSortColumn.modified);
+    expect(defaults.descending, isTrue);
+    expect(defaults.toggled(BrowserSortColumn.modified).descending, isFalse);
+    expect(defaults.toggled(BrowserSortColumn.name).column, BrowserSortColumn.name);
+    expect(defaults.toggled(BrowserSortColumn.name).descending, isFalse);
+    expect(defaults.toggled(BrowserSortColumn.size).descending, isTrue);
+    expect(FolderSort.tryParse('name:asc')?.column, BrowserSortColumn.name);
+    expect(FolderSort.tryParse('size:desc')?.encoded, 'size:desc');
+    expect(FolderSort.tryParse('bogus:desc'), isNull);
+    expect(FolderSort.tryParse('name:sideways'), isNull);
+
+    final folder = p.join(temp.path, 'Renders');
+    final key = folderSortKey(folder);
+    final cfg = AppConfig(
+      outputFolder: temp.path,
+      folderSorts: {
+        '$folder${p.separator}': 'name:asc',
+        kComputerSortKey: 'size:desc',
+        'broken': 'nope',
+      },
+    )..normalize();
+    expect(cfg.folderSorts[key], 'name:asc');
+    expect(cfg.folderSorts[kComputerSortKey], 'size:desc');
+    expect(cfg.folderSorts.containsKey('broken'), isFalse);
+
+    final decoded = AppConfig.fromJson(
+      jsonDecode(jsonEncode(cfg.toJson())) as Map<String, dynamic>,
+      defaultOutput: temp.path,
+    );
+    expect(decoded.folderSorts, cfg.folderSorts);
+  });
+
   test('ConfigStore creates, saves, reloads and backs up broken JSON', () {
     final dir = Directory(p.join(temp.path, 'cfg'))..createSync();
     final paths = AppPaths.inDir(dir);
@@ -157,6 +191,7 @@ void main() {
     expect(cfg.ytDlpPath, 'yt-dlp');
     expect(cfg.youtubeCookiesFile, '');
     expect(cfg.favoriteFolders, isEmpty);
+    expect(cfg.folderSorts, isEmpty);
     expect(cfg.lastOpenedFolder, isEmpty);
     expect(defaultOutputFolder(), contains('VideoCompressor'));
     expect(defaultOutputFolder(), endsWith('outbox'));

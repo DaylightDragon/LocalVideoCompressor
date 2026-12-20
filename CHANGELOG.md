@@ -5,6 +5,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.7.0] - 2026-12-20
+
+### Added
+- **File browser sorting:** click the "Name", "Size" or "Modified" column
+  header to sort; clicking the active column flips ascending/descending and an
+  arrow shows the active column/direction. The choice is stored per directory
+  in `config.json` (`folderSorts`) and survives restarts. Default for every
+  directory and the drives view is modified date, newest first. Folders now
+  get their modification date from `Directory.stat()` and are sorted together
+  with files (their date is shown in the list and tiles); sorting also applies
+  in tiles view.
+
+### Changed
+- **Window frame:** removed the native dark outline (which left an 8 px dark
+  border around the Flutter view because of `TitleBarStyle.hidden`) via
+  `setAsFrameless()`; resizing now works from all edges/corners through
+  `DragToResizeArea`. Caption buttons are flush with the top-right corner
+  (44×30 hit areas, bigger icons, square red close hover) so the close button
+  is easy to find and click up to the corner.
+- **Editor labels:** timeline zoom-fit button renamed from "Вписать" to
+  "Весь таймлайн" ("Full timeline"); reset-all-edits button now reads
+  "Сбросить правки всех файлов (N)" ("Reset edits in all files (N)") to make
+  clear it affects every file with edits.
+- **YouTube tab:** the pink/red icon background was replaced with a neutral
+  white tile with a hairline border; the "Link" / "Downloaded (N)" sub-tabs
+  moved out of the header into a full-width row with icons and larger 36 px
+  buttons.
+
 ## [1.6.0] - 2026-12-20
 
 ### Added

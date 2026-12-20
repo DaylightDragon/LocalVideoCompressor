@@ -903,8 +903,10 @@ class AppStrings {
   String get editBackToCompress => _t('К сжатию', 'Back to compress');
   String get editModeTitle => _t('Редактирование', 'Editing');
   String get editResetFile => _t('Сбросить правку файла', 'Reset file edits');
-  String editResetAllCount(int count) => _t('Сбросить все правки ($count)', 'Reset all edits ($count)');
-  String get editResetAllButton => _t('Сбросить все правки', 'Reset all edits');
+  String editResetAllCount(int count) =>
+      _t('Сбросить правки всех файлов ($count)', 'Reset edits in all files ($count)');
+  String get editResetAllButton =>
+      _t('Сбросить правки всех файлов', 'Reset edits in all files');
   String get editEditsSessionHint => _t(
         'Правки действуют до закрытия программы и не меняют оригинал.',
         'Edits last until the app is closed and never change the original.',
@@ -945,7 +947,7 @@ class AppStrings {
       _t('Воспроизведение синхронизировано', 'Playback in sync');
   String get editZoomOut => _t('Отдалить таймлайн', 'Zoom timeline out');
   String get editZoomIn => _t('Приблизить таймлайн', 'Zoom timeline in');
-  String get editZoomFit => _t('Вписать', 'Fit');
+  String get editZoomFit => _t('Весь таймлайн', 'Full timeline');
   String get editSyncingFrame => _t('Синхронизация кадра…', 'Syncing frame…');
   String get editFrameSynced =>
       _t('Кадр совпадает с плейхедом', 'Frame matches the playhead');
