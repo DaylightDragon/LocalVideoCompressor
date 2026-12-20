@@ -255,7 +255,7 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 - One Flutter codebase for Windows, Linux, macOS and Android (Android-friendly structure). Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord/browser), `ffi` (Win32 file lock check), `media_kit` / `media_kit_video` / `media_kit_libs_video` (libmpv streaming playback with audio and hardware decoding in the editor), `desktop_drop` (local fork forwarding dragged files and text/URLs), and yt-dlp for YouTube/Shorts metadata and downloads.
 - **Windows build is built and tested** on this machine (see above).
-- **Linux/macOS:** sources and native runners exist (`linux/`, `macos/`), and a manual CI workflow `.github/workflows/build.yml` (`workflow_dispatch` only, not triggered by pushes) builds artifacts for Windows, Linux and macOS. They have not been run on this machine.
+- **Linux/macOS:** sources and native runners exist (`linux/`, `macos/`), and a manual CI workflow `.github/workflows/build.yml` (`workflow_dispatch` only, not triggered by pushes) builds artifacts for Windows, Linux, macOS and Android. They have not been run on this machine.
   - Linux dependencies:
     - Ubuntu/Debian build: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev`;
     - Fedora build: `clang cmake ninja-build pkgconf-pkg-config curl gtk3-devel xz-devel libepoxy-devel mpv-devel libayatana-appindicator-gtk3-devel keybinder3-devel`

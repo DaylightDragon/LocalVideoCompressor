@@ -252,7 +252,7 @@
 
 - Один код на Flutter для Windows, Linux, macOS и Android. Платформенные зависимости: `window_manager` (окно/трей), `tray_manager` (иконка в трее), `hotkey_manager` (глобальная клавиша), `file_selector` (диалоги), `pasteboard` (файловый буфер), `url_launcher` (Discord/браузер), `ffi` (Win32-проверка блокировки файла), `media_kit` / `media_kit_video` / `media_kit_libs_video` (потоковое воспроизведение через libmpv со звуком и аппаратным декодированием в редакторе), `desktop_drop` (локальный форк, передающий перетащенные файлы и текст/URL), а также yt-dlp для метаданных и скачивания YouTube/Shorts.
 - **Windows-сборка собрана и проверена** на этой машине (см. выше).
-- **Linux/macOS:** исходники и нативные раннеры созданы (`linux/`, `macos/`), добавлен ручной CI-workflow `.github/workflows/build.yml` (только `workflow_dispatch`, без запуска по `push`) для сборки артефактов под Windows, Linux и macOS. На этой машине их запуск не проверялся.
+- **Linux/macOS:** исходники и нативные раннеры созданы (`linux/`, `macos/`), добавлен ручной CI-workflow `.github/workflows/build.yml` (только `workflow_dispatch`, без запуска по `push`) для сборки артефактов под Windows, Linux, macOS и Android. На этой машине их запуск не проверялся.
   - Linux-зависимости:
     - Сборка в Ubuntu/Debian: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev`;
     - Сборка в Fedora: `clang cmake ninja-build pkgconf-pkg-config curl gtk3-devel xz-devel libepoxy-devel mpv-devel libayatana-appindicator-gtk3-devel keybinder3-devel`

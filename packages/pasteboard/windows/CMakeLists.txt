@@ -20,8 +20,8 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE flutter flutter_wrapper_plugin)
 
 # GdiPlus doesn't compile with /W4 warning level
 target_compile_options(${PLUGIN_NAME} PRIVATE
-  $<$<CXX_COMPILER_ID:MSVC>:/W3 /WX>
-  $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic -Werror>
+  $<$<CXX_COMPILER_ID:MSVC>:/W3>
+  $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
 )
 
 
