@@ -130,6 +130,7 @@ void main() {
       en.hotkeyAssignFailed('Ctrl+X', 'Alt+Numpad7'),
       en.hotkeyNotRegistered('Alt+Numpad7'),
       en.hotkeyConfigNotRecognized('Alt+Numpad7'),
+      en.hotkeyWaylandUnavailable('Alt+Numpad7'),
       en.settingsNotSaved('disk full'),
       en.fileDisappeared('a.mp4'),
       en.fileNoLongerExists('a.mp4'),

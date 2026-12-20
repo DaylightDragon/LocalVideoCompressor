@@ -1,7 +1,7 @@
 name: clip8
 description: "VideoCompressor — локальное сжатие видео до лимита Discord по горячей клавише."
 publish_to: 'none'
-version: 1.9.2+32
+version: 1.9.3+33
 environment:
   sdk: ^3.8.1
 

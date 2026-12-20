@@ -28,4 +28,18 @@ void main() {
     expect(isValidHotkeySpec('Numpad7'), isFalse);
     expect(isValidHotkeySpec(''), isFalse);
   });
+
+  test('detects Wayland vs X11 sessions', () {
+    expect(detectWaylandSession(const {'XDG_SESSION_TYPE': 'wayland'}), isTrue);
+    expect(detectWaylandSession(const {'XDG_SESSION_TYPE': 'WAYLAND'}), isTrue);
+    expect(detectWaylandSession(const {'XDG_SESSION_TYPE': 'x11'}), isFalse);
+    expect(detectWaylandSession(const {'WAYLAND_DISPLAY': 'wayland-0'}), isTrue);
+    expect(detectWaylandSession(const {'WAYLAND_DISPLAY': ''}), isFalse);
+    expect(detectWaylandSession(const {}), isFalse);
+    // XDG_SESSION_TYPE is authoritative even if XWayland sets WAYLAND_DISPLAY.
+    expect(
+      detectWaylandSession(const {'XDG_SESSION_TYPE': 'x11', 'WAYLAND_DISPLAY': 'wayland-0'}),
+      isFalse,
+    );
+  });
 }

@@ -1080,7 +1080,9 @@ class AppController extends ChangeNotifier {
     final parts = <String>[];
     if (!Platform.isAndroid) {
       if (!hotkeyRegistered) {
-        parts.add(S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
+        parts.add(isWaylandSession
+            ? S.hotkeyWaylandUnavailable(formatHotkey(activeHotkeySpec))
+            : S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
       } else if (hotkeyFallbackUsed) {
         parts.add(S.hotkeyConfigNotRecognized(formatHotkey(activeHotkeySpec)));
       }

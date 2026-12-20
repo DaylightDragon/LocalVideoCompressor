@@ -14,9 +14,27 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// Background autostart flags mirror lib/desktop/autostart_service.dart. When
+// present, the native window stays hidden until Dart requests it via
+// window_manager (login startup never flashes a window).
+static gboolean is_background_launch(char** arguments) {
+  if (arguments == nullptr) {
+    return FALSE;
+  }
+  for (int i = 0; arguments[i] != nullptr; i++) {
+    if (g_strcmp0(arguments[i], "--autostart") == 0 ||
+        g_strcmp0(arguments[i], "--hidden") == 0 ||
+        g_strcmp0(arguments[i], "--minimized") == 0) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  gboolean start_hidden = is_background_launch(self->dart_entrypoint_arguments);
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -48,7 +66,9 @@ static void my_application_activate(GApplication* application) {
   }
 
   gtk_window_set_default_size(window, 1040, 780);
-  gtk_widget_show(GTK_WIDGET(window));
+  if (!start_hidden) {
+    gtk_widget_show(GTK_WIDGET(window));
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);

@@ -51,13 +51,21 @@ Future<void> main(List<String> args) async {
 
   final paths = AppPaths.resolve();
   final log = Clip8Log(paths.logFile);
-  log.info('--- VideoCompressor startup (${Platform.operatingSystem} ${Platform.version.split(' ').first}, locale=${systemLocale.toLanguageTag()}, ui=${S.languageCode}) ---');
+  final sessionType = (Platform.environment['XDG_SESSION_TYPE'] ?? '').trim();
+  final sessionPart = sessionType.isEmpty ? '' : ', session=$sessionType';
+  log.info('--- VideoCompressor startup (${Platform.operatingSystem} ${Platform.version.split(' ').first}, locale=${systemLocale.toLanguageTag()}, ui=${S.languageCode}$sessionPart) ---');
 
-  // Single instance: a second launch asks the running VideoCompressor to show itself.
+  final launchHidden = isBackgroundLaunchArgs(args);
+
+  // Single instance: a second manual launch asks the running VideoCompressor
+  // to show itself; an autostart launch keeps an already running instance
+  // hidden instead of popping its window up.
   final single = SingleInstanceService();
-  final isFirst = await single.start();
+  final isFirst = await single.start(command: launchHidden ? 'noop' : 'show');
   if (!isFirst) {
-    log.info('second instance detected; asked the existing instance to show');
+    log.info(launchHidden
+        ? 'second background launch detected; existing instance left unchanged'
+        : 'second instance detected; asked the existing instance to show');
     exit(0);
   }
 
@@ -71,7 +79,7 @@ Future<void> main(List<String> args) async {
     center: true,
     title: S.windowTitle,
     backgroundColor: const Color(0xFF141720),
-    skipTaskbar: false,
+    skipTaskbar: launchHidden,
     titleBarStyle: TitleBarStyle.hidden,
     windowButtonVisibility: false,
   );
@@ -79,11 +87,25 @@ Future<void> main(List<String> args) async {
   // Remove the native outline/resize frame so no dark border surrounds the
   // Flutter view; resizing is handled by DragToResizeArea on all edges.
   await windowManager.setAsFrameless();
-  await windowManager.show();
-  await windowManager.focus();
+  var hiddenInTray = launchHidden;
+  if (launchHidden) {
+    // Login autostart: stay in the tray without flashing the window. The
+    // native runners also skip their initial auto-show on --autostart/--hidden.
+    // Show it later from the tray, the global hotkey (X11), or by launching
+    // the app again (single-instance activation).
+    log.info('background startup: window left hidden until requested');
+    try {
+      await windowManager.hide();
+      await windowManager.setSkipTaskbar(true);
+    } catch (error) {
+      log.error('background startup: hiding window failed', error);
+    }
+  } else {
+    await windowManager.show();
+    await windowManager.focus();
+  }
 
   var exiting = false;
-  var hiddenInTray = false;
 
   Future<void> showMainWindow() async {
     hiddenInTray = false;

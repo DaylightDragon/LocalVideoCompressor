@@ -149,6 +149,15 @@ class AppStrings {
         'Hotkey from config.json was not recognized — using $spec.',
       );
 
+  String hotkeyWaylandUnavailable(String spec) => _t(
+        'Глобальная горячая клавиша $spec недоступна в сеансе Wayland. '
+            'Откройте VideoCompressor из трея или запустите приложение ещё раз; '
+            'для клавиши можно назначить системный ярлык на запуск VideoCompressor.',
+        'Global hotkey $spec is unavailable in a Wayland session. '
+            'Open VideoCompressor from the tray or launch the app again; '
+            'you can bind a system shortcut that launches VideoCompressor.',
+      );
+
   String settingsNotSaved(Object error) =>
       _t('Настройки не сохранены: $error', 'Settings were not saved: $error');
 

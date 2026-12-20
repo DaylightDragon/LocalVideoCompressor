@@ -64,7 +64,13 @@ This Linux bundle is built with `tools/build_linux.sh` on a Linux host.
 - YouTube/Shorts needs `yt-dlp` (bundled) and optionally Node.js/Deno/Bun for
   challenge-protected videos; FFmpeg is required for compression and for
   downloading streams.
-- Autostart uses `~/.config/autostart/videocompressor.desktop`.
+- Autostart uses `~/.config/autostart/videocompressor.desktop` and starts the app
+  hidden in the tray (`Exec="<app>" --autostart`). The XDG entry works in
+  Wayland and X11 sessions. To show a hidden window use the tray icon, launch
+  the app again, or the global hotkey in X11 sessions. The internal global
+  hotkey uses keybinder (X11 only); in a Wayland session the app reports it as
+  unavailable — bind a system shortcut that launches VideoCompressor instead
+  (the single-instance activation shows the running window).
 
 ## Folder contents
 

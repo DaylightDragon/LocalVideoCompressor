@@ -5,6 +5,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.3] - 2026-12-21
+
+### Changed
+- Autostart now launches in the background (hidden to tray) instead of
+  popping the window up at login on Windows, Linux and macOS. The startup
+  shortcut (Windows), LaunchAgent plist (macOS) and XDG autostart `.desktop`
+  entry (Linux) pass `--autostart`; `--hidden` / `--minimized` work too for
+  manual testing. Existing autostart entries from older versions are upgraded
+  once to add the flag.
+- Background startup keeps the single-instance listener active: a second
+  `--autostart` launch leaves the existing instance untouched, while a normal
+  app launch still activates/shows the hidden window. This also acts as the
+  Wayland fallback when the tray/global hotkey are unavailable.
+- Wayland/X11 detection: Linux startup logs `XDG_SESSION_TYPE`. The internal
+  global hotkey uses keybinder (X11 only), so in a Wayland session the app no
+  longer falsely reports it as registered — it shows a notice with the tray /
+  relaunch / system-shortcut fallback instead. X11 sessions keep the normal
+  global hotkey; the XDG autostart entry itself is desktop-independent and
+  works under Wayland and X11.
+- Autostart entry builders (`buildLinuxAutostartEntry`, `buildMacAutostartPlist`,
+  `isBackgroundLaunchArgs`) extracted and covered by tests; new localized
+  `hotkeyWaylandUnavailable` string.
+
 ## [1.9.2] - 2026-12-21
 
 ### Added

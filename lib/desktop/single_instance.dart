@@ -20,7 +20,11 @@ class SingleInstanceService {
 
   /// Returns true if this process is the first instance. Returns false after
   /// successfully notifying an already running instance.
-  Future<bool> start() async {
+  ///
+  /// [command] is sent to the existing instance when this launch is not the
+  /// first one. Manual launches use `show`; a background autostart launch uses
+  /// `noop` so it never pops the already running window up.
+  Future<bool> start({String command = 'show'}) async {
     for (final port in _ports) {
       try {
         final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, port, shared: false);
@@ -28,7 +32,7 @@ class SingleInstanceService {
         server.listen(_handleSocket, onError: (_) {});
         return true;
       } on SocketException {
-        if (await _sendToExisting(port)) {
+        if (await _sendToExisting(port, command)) {
           return false;
         }
       }
@@ -63,11 +67,11 @@ class SingleInstanceService {
     }
   }
 
-  Future<bool> _sendToExisting(int port) async {
+  Future<bool> _sendToExisting(int port, String command) async {
     Socket? socket;
     try {
       socket = await Socket.connect(InternetAddress.loopbackIPv4, port, timeout: const Duration(milliseconds: 450));
-      socket.add(utf8.encode('show\n'));
+      socket.add(utf8.encode('$command\n'));
       await socket.flush();
       // Close gracefully: destroy() right after flush can send RST on Windows
       // and drop the tiny command before the other instance reads it.

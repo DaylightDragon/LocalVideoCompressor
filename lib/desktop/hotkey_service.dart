@@ -1,7 +1,23 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 
 import '../models.dart';
+
+/// Detects a Wayland session from environment variables. XDG_SESSION_TYPE is
+/// authoritative when set; WAYLAND_DISPLAY is the fallback.
+bool detectWaylandSession(Map<String, String> environment) {
+  final type = environment['XDG_SESSION_TYPE']?.trim().toLowerCase();
+  if (type == 'wayland') return true;
+  if (type == 'x11') return false;
+  return environment['WAYLAND_DISPLAY']?.trim().isNotEmpty ?? false;
+}
+
+/// Current Linux session runs on Wayland (keybinder global hotkeys are
+/// X11-only, so the app reports hotkeys as unavailable instead of pretending
+/// they work; tray/relaunch still show the window).
+bool get isWaylandSession => Platform.isLinux && detectWaylandSession(Platform.environment);
 
 /// Parsed global hotkey binding.
 class HotkeyBinding {
@@ -133,6 +149,10 @@ const Map<String, PhysicalKeyboardKey> _keys = {
 
 class HotkeyService {
   Future<bool> register(String spec, VoidCallback onPressed) async {
+    // hotkey_manager_linux uses keybinder (XGrabKey, X11 only). Under Wayland
+    // the plugin still returns true even though no global key is delivered;
+    // report unavailable so the UI shows the tray/relaunch fallback notice.
+    if (isWaylandSession) return false;
     final binding = HotkeyBinding.tryParse(spec) ?? HotkeyBinding.tryParse(kDefaultHotkey);
     if (binding == null) return false;
     await unregister();
