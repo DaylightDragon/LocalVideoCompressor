@@ -130,8 +130,8 @@ The main part of the window is a custom file manager, not just a list of recent 
 
 The **Edit** button next to Compress opens a separate edit mode for the selected file; "Back to compress" (or Esc) returns. Edits live only in memory for the current app session, are stored per file (including files picked via drag & drop or the system dialog) and never modify the original. You can reset the current file's edit or all edits at once from the editor and from the main screen ("Reset all edits (N)").
 
-- **Timeline and export segment:** asynchronous source thumbnails, zoom in/out (buttons and Fit), horizontal scrolling. Click or drag on the ruler to move the independent playhead; drag the segment edges or use "Start here" / "End here" to set the start/end at the playhead. Play starts silent frame playback (audio preview is not implemented yet).
-- **Frame and sync status:** the preview above the timeline shows the frame at the playhead. While the requested frame is being extracted, the previous frame is dimmed with a "Syncing frame…" spinner; once the frame matches the playhead exactly, a green check appears. This makes it clear when a stopped preview is really the frame at the timeline position.
+- **Timeline and export segment:** asynchronous source thumbnails, zoom in/out (buttons, Fit, and the mouse wheel anchored at the cursor; Shift+wheel or the scrollbar pans, trackpad pinch works too), horizontal scrolling. Click or drag on the ruler to move the independent playhead (this pauses live playback); drag the segment edges or use "Start here" / "End here" to set the start/end at the playhead. Play starts real streaming playback with sound through libmpv (`media_kit`) with hardware decoding; the playhead follows the player's clock, and a zoomed-in timeline auto-follows it. Timeline thumbnails and paused frames still come from FFmpeg.
+- **Frame and sync status:** the preview above the timeline shows the frame at the playhead. While the requested frame is being extracted, the previous frame is dimmed with a "Syncing frame…" spinner; once the frame matches the playhead (tolerance 0.06 s), a green check appears. During streaming playback the tolerance is wider (0.45 s, since the player clock drives the timeline), and the indicator only switches to "Starting playback…" / "Buffering…" / "Syncing playback…" when the player is actually not ready or out of sync.
 - **Crop:** a rectangle with handles is drawn over the full frame; drag it to move, drag corners to resize. Aspect presets: "Original", "Free", 16:9, 9:16, 4:3, 1:1, 21:9. Moving the playhead or zooming the timeline does not move the crop. Crop pixels are rounded to even dimensions (yuv420p requirement).
 - **Effect on compression:** selected segment duration drives the bitrate budget (a short segment gets bitrate for its own size instead of producing a file far smaller than the limit), and crop dimensions drive resolution tiers and aspect ratio; FFmpeg gets `-ss`/`-t`, `crop=w:h:x:y` and `scale`. The strict "never over the limit" guarantee and retries stay in place. A file with edits is always re-encoded, even if the original already fits the limit. The plan summary shows segment duration (`10:00 (of 10:08)`) and cropped resolution.
 
@@ -232,7 +232,7 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Cross-platform
 
-- One Flutter codebase for Windows, Linux and macOS. Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord), `ffi` (Win32 file lock check).
+- One Flutter codebase for Windows, Linux and macOS (Android-friendly structure). Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord), `ffi` (Win32 file lock check), `media_kit` / `media_kit_video` / `media_kit_libs_video` (libmpv streaming playback with audio and hardware decoding in the editor).
 - **Windows build is built and tested** on this machine (see above).
 - **Linux/macOS:** sources and native runners exist (`linux/`, `macos/`), and a CI workflow `.github/workflows/build.yml` builds for all three OSes. They have not been run on this machine.
   - Linux dependencies: `clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (keybinder for `hotkey_manager`, appindicator for the tray).
@@ -244,10 +244,10 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Versioning
 
-- Current version: **1.1.0** — stored in `VERSION`, `pubspec.yaml` (`1.1.0+7`) and `lib/version.dart`, and shown in the window footer.
-- Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`).
-- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.1.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.1.1`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4` and `v1.1.0`.
+- Current version: **1.2.0** — stored in `VERSION`, `pubspec.yaml` (`1.2.0+8`) and `lib/version.dart`, and shown in the window footer.
+- Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
+- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.2.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.2.1`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0` and `v1.2.0`.
 
 ## Building and development
 
@@ -292,7 +292,7 @@ lib/
   models.dart / formatting.dart / cancellation.dart / logger.dart
   desktop/                  hotkey, clipboard, tray, autostart, system actions, single instance
   ui/file_browser.dart      built-in browser: navigation, list/tile views, previews, file selection
-  ui/video_editor.dart      edit mode: frame timeline, preview, crop, playhead and playback
+  ui/video_editor.dart      edit mode: timeline, preview, crop; streaming libmpv playback via media_kit (audio, HW decode)
   ui/widgets.dart           palette and sharp flat components (buttons, progress, status pills)
   ui/clip8_page.dart        screen, action panel, custom size and hotkey dialogs (internal file name kept)
 packages/                   local plugin forks

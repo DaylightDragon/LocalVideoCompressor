@@ -6,6 +6,8 @@ list(APPEND FLUTTER_PLUGIN_LIST
   desktop_drop
   file_selector_linux
   hotkey_manager_linux
+  media_kit_libs_linux
+  media_kit_video
   pasteboard
   screen_retriever_linux
   tray_manager

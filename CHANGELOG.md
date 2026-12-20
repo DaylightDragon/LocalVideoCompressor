@@ -5,6 +5,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.2.0] - 2026-12-20
+
+### Added
+- Mouse wheel zoom on the edit timeline, anchored under the cursor
+  (trackpad pinch supported; Shift+wheel and horizontal wheel/scrollbar pan).
+  A zoomed-in timeline auto-follows the playhead during playback.
+- Real streaming playback with sound in edit mode via libmpv (`media_kit`):
+  hardware-accelerated decoding, player-clock-driven playhead, pause/seek
+  resume from the playhead, and scrubbing on the timeline pauses playback
+  and restores the exact FFmpeg frame preview.
+- Higher sync tolerance during live playback (0.45 s) vs paused frame sync
+  (0.06 s), with distinct "Starting playback…", "Buffering…" and
+  "Syncing playback…" messages instead of a permanent "Syncing frame…".
+- Future Android/network-source groundwork: the playback engine is abstracted
+  through `media_kit` (supports Android and remote URLs).
+
+### Changed
+- Silent frame-by-frame playback (one FFmpeg process per frame) was replaced
+  by streaming playback; FFmpeg is now used only for paused preview frames
+  and timeline thumbnails.
+- Windows distribution now bundles `libmpv-2.dll` and ANGLE DLLs
+  (release zip is ~32 MB).
+
 ## [1.1.0] - 2026-12-20
 
 ### Added

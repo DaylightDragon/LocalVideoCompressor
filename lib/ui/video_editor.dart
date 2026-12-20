@@ -1,14 +1,25 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
 
 import '../app_controller.dart';
 import '../l10n.dart';
 import '../models.dart';
 import 'widgets.dart';
+
+/// A frame shown while paused is considered in sync when it matches the
+/// playhead this closely.
+const double _pausedSyncThreshold = 0.06;
+
+/// During streaming playback the audio clock is the source of truth and the
+/// UI timeline is updated from the player's position events, so allow a
+/// noticeably larger tolerance before showing the "syncing" state.
+const double _playingSyncThreshold = 0.45;
 
 const List<String> kCropAspectPresets = [
   'original',
@@ -74,11 +85,22 @@ class VideoEditor extends StatefulWidget {
   State<VideoEditor> createState() => _VideoEditorState();
 }
 
-class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStateMixin {
+class _VideoEditorState extends State<VideoEditor> {
   late VideoEdit _edit;
-  late final Ticker _ticker;
-  Duration _lastTick = Duration.zero;
+  late final Player _player;
+  late final VideoController _videoController;
+  final List<StreamSubscription<dynamic>> _playerSubs = [];
+
   bool _playing = false;
+  bool _playerPlaying = false;
+  bool _buffering = false;
+  bool _playbackStarting = false;
+  bool _awaitingStartPosition = false;
+  bool _mediaOpened = false;
+  Future<void>? _openFuture;
+  double _playStartTarget = 0;
+  double _playerPosition = 0;
+  Timer? _startTimeout;
   double _playhead = 0;
 
   Uint8List? _previewBytes;
@@ -101,21 +123,77 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
     _edit = widget.controller.editFor(widget.path) ?? VideoEdit.empty;
     final range = _edit.trimRange(_duration);
     _playhead = range.$1.clamp(0.0, _duration).toDouble();
-    _ticker = createTicker(_onTick);
+    _player = Player();
+    final output = _playerOutputSize();
+    _videoController = VideoController(
+      _player,
+      configuration: VideoControllerConfiguration(
+        hwdec: 'auto',
+        width: output.$1,
+        height: output.$2,
+      ),
+    );
+    _playerSubs.add(_player.stream.position.listen(_onPlayerPosition));
+    _playerSubs.add(_player.stream.playing.listen(_onPlayerPlaying));
+    _playerSubs.add(_player.stream.buffering.listen(_onPlayerBuffering));
+    _playerSubs.add(_player.stream.completed.listen(_onPlayerCompleted));
+    _playerSubs.add(_player.stream.error.listen(_onPlayerError));
     unawaited(_fetchPreview(_playhead));
+  }
+
+  (int, int) _playerOutputSize() {
+    var w = widget.media.width > 0 ? widget.media.width : 1280;
+    var h = widget.media.height > 0 ? widget.media.height : 720;
+    const maxWidth = 960;
+    if (w > maxWidth) {
+      h = (h * maxWidth / w).round();
+      w = maxWidth;
+    }
+    if (w.isOdd) w -= 1;
+    if (h.isOdd) h -= 1;
+    return (math.max(2, w), math.max(2, h));
   }
 
   @override
   void dispose() {
-    _ticker.dispose();
+    _startTimeout?.cancel();
+    for (final sub in _playerSubs) {
+      unawaited(sub.cancel());
+    }
+    unawaited(_player.dispose());
     super.dispose();
   }
 
-  bool get _previewSynced =>
+  /// Frame extraction near the very end of the file can return nothing, so
+  /// ask for the last decodable moment instead.
+  double _frameTime(double time) => time.clamp(0.0, math.max(0.0, _duration - 0.04)).toDouble();
+
+  bool get _pausedFrameSynced =>
       _previewBytes != null &&
       !_previewLoading &&
       _pendingPreviewTime == null &&
-      (_displayedFrameTime - _playhead).abs() < 0.06;
+      (_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold;
+
+  bool get _playingSynced =>
+      _playing &&
+      _playerPlaying &&
+      !_buffering &&
+      !_playbackStarting &&
+      (_playerPosition - _playhead).abs() <= _playingSyncThreshold;
+
+  bool get _previewSynced => _playing ? _playingSynced : _pausedFrameSynced;
+
+  String get _syncOverlayText {
+    if (!_playing) return S.editSyncingFrame;
+    if (_playbackStarting || !_playerPlaying) return S.editPlaybackLoading;
+    if (_buffering) return S.editPlaybackBuffering;
+    return S.editSyncingPlayback;
+  }
+
+  String get _syncTooltip {
+    if (_previewSynced) return _playing ? S.editPlaybackSynced : S.editFrameSynced;
+    return _syncOverlayText;
+  }
 
   Future<void> _fetchPreview(double time) async {
     _previewLoading = true;
@@ -145,7 +223,7 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
   }
 
   void _queuePreview(double time) {
-    final target = time.clamp(0.0, _duration).toDouble();
+    final target = _frameTime(time);
     if (_previewLoading) {
       _pendingPreviewTime = target;
       return;
@@ -155,57 +233,186 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
     unawaited(_fetchPreview(target));
   }
 
+  // ---- Streaming playback (libmpv via media_kit: audio + hardware decode) --
+
+  Future<void> _ensureMediaOpened() async {
+    if (_mediaOpened) return;
+    _openFuture ??= () async {
+      try {
+        await _player.open(Media(Uri.file(widget.path).toString()), play: false);
+        _mediaOpened = true;
+      } finally {
+        _openFuture = null;
+      }
+    }();
+    await _openFuture;
+  }
+
+  void _cancelStartTimeout() {
+    _startTimeout?.cancel();
+    _startTimeout = null;
+  }
+
+  Future<void> _startPlayback() async {
+    if (_duration <= 0.1) return;
+    final startAt = _playhead >= _duration - 0.05 ? 0.0 : _playhead;
+    _cancelStartTimeout();
+    setState(() {
+      _playing = true;
+      _playerPlaying = false;
+      _buffering = false;
+      _playbackStarting = true;
+      _awaitingStartPosition = true;
+      _playStartTarget = startAt;
+      _playhead = startAt;
+      // Invalidate any in-flight static frame request; the live player takes
+      // over the preview while playing.
+      _previewRequestId++;
+      _previewLoading = false;
+      _pendingPreviewTime = null;
+    });
+    _startTimeout = Timer(const Duration(seconds: 3), () {
+      _startTimeout = null;
+      if (!mounted || !_playing || !_playbackStarting) return;
+      setState(() {
+        _playbackStarting = false;
+        _awaitingStartPosition = false;
+      });
+    });
+    try {
+      await _ensureMediaOpened();
+      if (!mounted || !_playing) return;
+      await _player.seek(Duration(microseconds: (startAt * 1e6).round()));
+      if (!mounted || !_playing) return;
+      await _player.play();
+    } catch (error) {
+      widget.controller.log.error('playback start failed', error);
+      if (!mounted) return;
+      _cancelStartTimeout();
+      if (_playing) {
+        setState(() {
+          _playing = false;
+          _playerPlaying = false;
+          _buffering = false;
+          _playbackStarting = false;
+          _awaitingStartPosition = false;
+        });
+        _queuePreview(_playhead);
+      }
+    }
+  }
+
+  void _pausePlayback() {
+    if (!_playing) return;
+    _cancelStartTimeout();
+    if (_player.state.playing) unawaited(_player.pause());
+    setState(() {
+      _playing = false;
+      _playerPlaying = false;
+      _buffering = false;
+      _playbackStarting = false;
+      _awaitingStartPosition = false;
+    });
+    _queuePreview(_playhead);
+  }
+
+  void _togglePlayback() {
+    if (_playing) {
+      _pausePlayback();
+    } else {
+      unawaited(_startPlayback());
+    }
+  }
+
+  void _finishPlayback() {
+    if (!mounted) return;
+    _cancelStartTimeout();
+    if (_player.state.playing) unawaited(_player.pause());
+    setState(() {
+      _playing = false;
+      _playerPlaying = false;
+      _buffering = false;
+      _playbackStarting = false;
+      _awaitingStartPosition = false;
+      _playhead = _duration;
+    });
+    _queuePreview(_duration);
+  }
+
+  void _onPlayerPosition(Duration position) {
+    if (!mounted) return;
+    final seconds = position.inMicroseconds / 1e6;
+    _playerPosition = seconds;
+    if (!_playing) return;
+    if (_awaitingStartPosition) {
+      final target = _playStartTarget;
+      final nearTarget = (seconds - target).abs() <= 0.75;
+      // Some backends emit an initial 0 from open() before the seek lands.
+      final advancedFromZero = target > 0.75 && seconds > target + 0.05 && seconds < target + 3.0;
+      if (!nearTarget && !advancedFromZero) return;
+      _awaitingStartPosition = false;
+      _cancelStartTimeout();
+      setState(() {
+        _playbackStarting = false;
+        _playhead = seconds.clamp(0.0, _duration).toDouble();
+      });
+      return;
+    }
+    if (seconds >= _duration - 0.03) {
+      _finishPlayback();
+      return;
+    }
+    if ((seconds - _playhead).abs() >= 0.008) {
+      setState(() {
+        _playhead = seconds.clamp(0.0, _duration).toDouble();
+      });
+    }
+  }
+
+  void _onPlayerPlaying(bool value) {
+    if (!mounted || _playerPlaying == value) return;
+    setState(() {
+      _playerPlaying = value;
+    });
+  }
+
+  void _onPlayerBuffering(bool value) {
+    if (!mounted || _buffering == value) return;
+    setState(() {
+      _buffering = value;
+    });
+  }
+
+  void _onPlayerCompleted(bool value) {
+    if (value && _playing) _finishPlayback();
+  }
+
+  void _onPlayerError(String message) {
+    widget.controller.log.error('playback error: $message');
+  }
+
   void _setPlayhead(double value) {
     final clamped = value.clamp(0.0, _duration).toDouble();
+    if (_playing) {
+      // Scrubbing on the timeline takes over the playhead, so leave live
+      // playback first; pressing Play resumes from the new position.
+      _cancelStartTimeout();
+      if (_player.state.playing) unawaited(_player.pause());
+    }
     setState(() {
+      _playing = false;
+      _playerPlaying = false;
+      _buffering = false;
+      _playbackStarting = false;
+      _awaitingStartPosition = false;
       _playhead = clamped;
     });
     _queuePreview(clamped);
   }
 
-  void _togglePlayback() {
-    if (_playing) {
-      _stopPlayback();
-      return;
-    }
-    if (_duration <= 0.1) return;
-    if (_playhead >= _duration - 0.03) _setPlayhead(0);
-    _lastTick = Duration.zero;
-    _ticker.start();
-    setState(() {
-      _playing = true;
-    });
-  }
-
-  void _stopPlayback() {
-    _ticker.stop();
-    if (mounted) {
-      setState(() {
-        _playing = false;
-      });
-    }
-  }
-
-  void _onTick(Duration elapsed) {
-    if (!_playing) return;
-    final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
-    _lastTick = elapsed;
-    if (dt <= 0 || dt > 0.5) return;
-    final next = _playhead + dt;
-    if (next >= _duration) {
-      _ticker.stop();
-      setState(() {
-        _playhead = _duration;
-        _playing = false;
-      });
-      _queuePreview(_duration);
-      return;
-    }
-    _setPlayhead(next);
-  }
-
   void _close() {
-    _ticker.stop();
+    _cancelStartTimeout();
+    if (_playing) unawaited(_player.pause());
     widget.onClose();
   }
 
@@ -575,6 +782,22 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
                             )
                           : const SizedBox.expand(),
                     ),
+                    IgnorePointer(
+                      child: Opacity(
+                        opacity: _playing ? 1 : 0,
+                        child: Video(
+                          controller: _videoController,
+                          controls: NoVideoControls,
+                          fit: BoxFit.fill,
+                          fill: const Color(0xFF161B26),
+                          aspectRatio: media.width / media.height,
+                          filterQuality: FilterQuality.medium,
+                          wakelock: false,
+                          pauseUponEnteringBackgroundMode: false,
+                          resumeUponEnteringForegroundMode: false,
+                        ),
+                      ),
+                    ),
                     CustomPaint(painter: _CropOverlayPainter(cropRect: cropRect)),
                     Positioned.fromRect(
                       rect: cropRect,
@@ -598,7 +821,9 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
                       Positioned.fill(
                         child: IgnorePointer(
                           child: ColoredBox(
-                            color: Colors.black.withValues(alpha: _previewBytes == null ? 0.45 : 0.38),
+                            color: _playing
+                                ? Colors.black.withValues(alpha: 0.22)
+                                : Colors.black.withValues(alpha: _previewBytes == null ? 0.45 : 0.38),
                             child: Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -610,7 +835,7 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    S.editSyncingFrame,
+                                    _syncOverlayText,
                                     style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w600),
                                   ),
                                 ],
@@ -623,7 +848,7 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
                       top: 8,
                       right: 8,
                       child: Tooltip(
-                        message: _previewSynced ? S.editFrameSynced : S.editSyncingFrame,
+                        message: _syncTooltip,
                         waitDuration: const Duration(milliseconds: 400),
                         child: Container(
                           width: 24,
@@ -726,6 +951,11 @@ class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStat
             Text(
               S.editSegmentSummary(segmentSummary),
               style: const TextStyle(fontSize: 11.4, color: ClipColors.textSecondary, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              S.editTimelineHint,
+              style: const TextStyle(fontSize: 10.4, color: ClipColors.muted, height: 1.3, fontWeight: FontWeight.w500),
             ),
             const SizedBox(height: 10),
             const Divider(height: 1, color: ClipColors.divider),
@@ -884,6 +1114,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   double _dragValue = 0;
   bool _draggingStart = false;
   bool _draggingEnd = false;
+  bool _followScheduled = false;
 
   double get _duration => math.max(0.1, widget.media.durationSeconds);
   double get _minPps => _viewportWidth / _duration;
@@ -914,20 +1145,64 @@ class _TimelineEditorState extends State<_TimelineEditor> {
 
   void _applyZoom(double nextPps) {
     if (_viewportWidth <= 0) return;
-    final clamped = nextPps.clamp(_minPps, _maxPps).toDouble();
     final oldPps = _pps <= 0 ? _minPps : _pps;
-    final centerPx = _scroll.hasClients ? _scroll.offset + _viewportWidth / 2 : _viewportWidth / 2;
-    final centerTime = (centerPx / oldPps).clamp(0.0, _duration).toDouble();
+    _zoomAt(_viewportWidth / 2, nextPps / oldPps);
+  }
+
+  /// Zooms so the time under [focalX] (viewport-local pixels) stays put.
+  void _zoomAt(double focalX, double factor) {
+    if (_viewportWidth <= 0 || _pps <= 0) return;
+    final oldPps = _pps;
+    final clamped = (oldPps * factor).clamp(_minPps, _maxPps).toDouble();
+    if ((clamped - oldPps).abs() < 0.0001) return;
+    final x = focalX.clamp(0.0, _viewportWidth).toDouble();
+    final scrollOffset = _scroll.hasClients ? _scroll.offset : 0.0;
+    final anchorTime = ((scrollOffset + x) / oldPps).clamp(0.0, _duration).toDouble();
     setState(() {
       _pps = clamped;
       _fitMode = (clamped - _minPps).abs() < 0.01;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final target = (centerTime * clamped - _viewportWidth / 2)
+      final target = (anchorTime * clamped - x)
           .clamp(0.0, _scroll.position.maxScrollExtent)
           .toDouble();
       _scroll.jumpTo(target);
+    });
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      // Shift+wheel / horizontal wheel / trackpad horizontal scroll are left
+      // to the single-child scroll view (it pans the timeline).
+      if (HardwareKeyboard.instance.isShiftPressed) return;
+      final delta = event.scrollDelta;
+      if (delta.dy.abs() < 0.01 || delta.dx.abs() > delta.dy.abs()) return;
+      final factor = math.pow(1.0017, -delta.dy).clamp(0.5, 2.0).toDouble();
+      _zoomAt(event.localPosition.dx, factor);
+    } else if (event is PointerScaleEvent) {
+      _zoomAt(event.localPosition.dx, event.scale.clamp(0.7, 1.4).toDouble());
+    }
+  }
+
+  /// Keeps the playhead around 28% from the left while a zoomed-in timeline
+  /// is playing, so it does not run off-screen.
+  void _scheduleFollowPlayhead() {
+    if (_followScheduled) return;
+    _followScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followScheduled = false;
+      if (!mounted || !widget.playing || !_scroll.hasClients) return;
+      if (_draggingStart || _draggingEnd || _fitMode) return;
+      final position = _scroll.position;
+      if (position.maxScrollExtent <= 0.5) return;
+      final playX = widget.playhead * _pps;
+      final target = (playX - _viewportWidth * 0.28)
+          .clamp(0.0, position.maxScrollExtent)
+          .toDouble();
+      if ((target - position.pixels).abs() > 1.5) {
+        _scroll.jumpTo(target);
+      }
     });
   }
 
@@ -1078,14 +1353,17 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                     ),
                   ));
                 }
-                return Scrollbar(
-                  controller: _scroll,
-                  thumbVisibility: true,
-                  thickness: 6,
-                  child: SingleChildScrollView(
+                if (widget.playing) _scheduleFollowPlayhead();
+                return Listener(
+                  onPointerSignal: _onPointerSignal,
+                  child: Scrollbar(
                     controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
+                    thumbVisibility: true,
+                    thickness: 6,
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
                       width: contentWidth,
                       height: contentHeight,
                       child: Stack(
@@ -1216,6 +1494,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                       ),
                     ),
                   ),
+                ),
                 );
               },
             ),

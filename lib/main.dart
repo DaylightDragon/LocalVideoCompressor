@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
@@ -24,6 +25,8 @@ class _MainWindowListener with WindowListener {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Streaming editor playback (libmpv: audio + hardware decoding).
+  MediaKit.ensureInitialized();
 
   // Detect the UI language from the system locale: Russian systems get
   // Russian, every other language falls back to English. Resolved before the

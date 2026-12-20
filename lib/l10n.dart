@@ -772,7 +772,14 @@ class AppStrings {
   String get editPlay => _t('Воспроизвести', 'Play');
   String get editPause => _t('Пауза', 'Pause');
   String get editPlayTooltip =>
-      _t('Воспроизведение кадров без звука', 'Silent frame playback');
+      _t('Воспроизведение со звуком', 'Playback with sound');
+  String get editPlaybackLoading =>
+      _t('Запуск воспроизведения…', 'Starting playback…');
+  String get editPlaybackBuffering => _t('Буферизация…', 'Buffering…');
+  String get editSyncingPlayback =>
+      _t('Синхронизация воспроизведения…', 'Syncing playback…');
+  String get editPlaybackSynced =>
+      _t('Воспроизведение синхронизировано', 'Playback in sync');
   String get editZoomOut => _t('Отдалить таймлайн', 'Zoom timeline out');
   String get editZoomIn => _t('Приблизить таймлайн', 'Zoom timeline in');
   String get editZoomFit => _t('Вписать', 'Fit');
@@ -783,8 +790,8 @@ class AppStrings {
   String editDurationOfSource(String effective, String source) =>
       _t('$effective (из $source)', '$effective (of $source)');
   String get editTimelineHint => _t(
-        'Клик или перетаскивание по линейке двигают плейхед; края участка можно тянуть.',
-        'Click or drag the ruler to move the playhead; drag the segment edges to trim.',
+        'Клик или перетаскивание по линейке двигают плейхед; края участка можно тянуть. Колесо мыши — масштаб таймлайна, Shift+колесо — прокрутка.',
+        'Click or drag the ruler to move the playhead; drag the segment edges to trim. Mouse wheel zooms the timeline, Shift+wheel scrolls.',
       );
 
   // ---- Units, numbers, dates ------------------------------------------------
