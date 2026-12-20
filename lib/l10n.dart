@@ -917,8 +917,8 @@ class AppStrings {
   String get editCropZoomLabel => _t('Масштаб', 'Zoom');
   String get editCropZoomReset => _t('Сбросить вид', 'Reset view');
   String get editCropHint => _t(
-        'Тяните рамку, чтобы двигать, и углы — чтобы менять размер. Колесо мыши над кадром — масштаб, средняя или правая кнопка мыши — сдвиг вида.',
-        'Drag the rectangle to move it and its corners to resize. Mouse wheel over the frame zooms the view; middle or right mouse button drags it.',
+        'Тяните рамку, чтобы двигать, углы или стороны — чтобы менять размер. Колесо мыши над кадром — масштаб, средняя или правая кнопка мыши — сдвиг вида.',
+        'Drag the rectangle to move it; drag its corners or edges to resize. Mouse wheel over the frame zooms the view; middle or right mouse button drags it.',
       );
   String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
   String get editSegmentStart => _t('Начало здесь', 'Start here');

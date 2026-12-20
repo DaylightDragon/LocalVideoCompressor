@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.6.0] - 2026-12-20
+
+### Added
+- Editor crop rectangle can now be resized by dragging its edges (with
+  visible edge grips and resize cursors), not only corners. In "Free" aspect
+  mode each edge moves independently. With a fixed aspect ratio ("Original",
+  16:9, 9:16, 4:3, 1:1, 21:9) dragging an edge moves that edge, keeps the
+  opposite edge anchored, and scales the two adjacent sides symmetrically
+  around the crop center along the other axis (preserving the aspect ratio).
+  Minimum crop size and frame bounds are enforced as for corner handles.
+
 ## [1.5.4] - 2026-12-20
 
 ### Fixed

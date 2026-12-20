@@ -877,16 +877,32 @@ class _VideoEditorState extends State<VideoEditor> {
       ));
       return;
     }
+    final handle = _cropDragCorner;
     final minW = math.max(0.04, 24 / (_previewFrameSize.width * _cropViewZoom));
     final minH = math.max(0.04, 24 / (_previewFrameSize.height * _cropViewZoom));
     final ratio = cropAspectRatio(start.cropAspect, widget.media.width, widget.media.height);
-    final isLeft = _cropDragCorner == 'tl' || _cropDragCorner == 'bl';
-    final isTop = _cropDragCorner == 'tl' || _cropDragCorner == 'tr';
+    final isEdge = handle == 'left' || handle == 'right' || handle == 'top' || handle == 'bottom';
+    final isLeft = handle == 'tl' || handle == 'bl' || handle == 'left';
+    final isTop = handle == 'tl' || handle == 'tr' || handle == 'top';
     double l = start.cropLeft;
     double t = start.cropTop;
     double r = start.cropRight;
     double b = start.cropBottom;
     if (ratio == null) {
+      if (isEdge) {
+        switch (handle) {
+          case 'left':
+            l = (l + dx).clamp(0.0, r - minW).toDouble();
+          case 'right':
+            r = (r + dx).clamp(l + minW, 1.0).toDouble();
+          case 'top':
+            t = (t + dy).clamp(0.0, b - minH).toDouble();
+          case 'bottom':
+            b = (b + dy).clamp(t + minH, 1.0).toDouble();
+        }
+        _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
+        return;
+      }
       if (isLeft) {
         l = (l + dx).clamp(0.0, r - minW).toDouble();
       } else {
@@ -899,6 +915,44 @@ class _VideoEditorState extends State<VideoEditor> {
       }
     } else {
       final k = ratio * (widget.media.height / widget.media.width);
+      final minWByRatio = math.max(minW, k * minH);
+      if (isEdge) {
+        // Locked aspect: the dragged edge moves and its opposite edge stays
+        // anchored; the two adjacent sides scale together around the crop's
+        // center along the other axis.
+        if (handle == 'top' || handle == 'bottom') {
+          final cx = (l + r) / 2;
+          final maxWByFrame = 2 * math.min(cx, 1 - cx);
+          final maxH = math.min(handle == 'top' ? b : 1 - t, maxWByFrame / k);
+          final minHeight = minWByRatio / k;
+          final desiredH = handle == 'top' ? b - (t + dy) : (b + dy) - t;
+          final h = desiredH.clamp(minHeight, math.max(minHeight, maxH)).toDouble();
+          final w = k * h;
+          l = (cx - w / 2).clamp(0.0, 1.0 - w).toDouble();
+          r = l + w;
+          if (handle == 'top') {
+            t = b - h;
+          } else {
+            b = t + h;
+          }
+        } else {
+          final cy = (t + b) / 2;
+          final maxHByFrame = 2 * math.min(cy, 1 - cy);
+          final maxW = math.min(handle == 'left' ? r : 1 - l, k * maxHByFrame);
+          final desiredW = handle == 'left' ? r - (l + dx) : (r + dx) - l;
+          final w = desiredW.clamp(minWByRatio, math.max(minWByRatio, maxW)).toDouble();
+          final h = w / k;
+          t = (cy - h / 2).clamp(0.0, 1.0 - h).toDouble();
+          b = t + h;
+          if (handle == 'left') {
+            l = r - w;
+          } else {
+            r = l + w;
+          }
+        }
+        _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
+        return;
+      }
       final ax = isLeft ? r : l;
       final ay = isTop ? b : t;
       final desiredW = isLeft ? r - (start.cropLeft + dx) : (start.cropRight + dx) - l;
@@ -907,8 +961,7 @@ class _VideoEditorState extends State<VideoEditor> {
       final maxWByX = isLeft ? ax : 1.0 - ax;
       final maxHByY = isTop ? ay : 1.0 - ay;
       final maxW = math.min(maxWByX, maxHByY * k);
-      final minWByH = math.max(minW, k * minH);
-      w = w.clamp(minWByH, math.max(minWByH, maxW)).toDouble();
+      w = w.clamp(minWByRatio, math.max(minWByRatio, maxW)).toDouble();
       final h = w / k;
       l = isLeft ? ax - w : ax;
       r = isLeft ? ax : ax + w;
@@ -1129,6 +1182,71 @@ class _VideoEditorState extends State<VideoEditor> {
               ),
             ));
           }
+          void addEdgeHandle(String edge, MouseCursor cursor) {
+            const thickness = 10.0;
+            const clearance = 9.0;
+            final horizontalEdge = edge == 'top' || edge == 'bottom';
+            final double edgeWidth;
+            final double edgeHeight;
+            if (horizontalEdge) {
+              edgeWidth = cropRect.width - clearance * 2;
+              if (edgeWidth <= 0) return;
+              edgeHeight = thickness;
+            } else {
+              edgeHeight = cropRect.height - clearance * 2;
+              if (edgeHeight <= 0) return;
+              edgeWidth = thickness;
+            }
+            final double edgeLeft;
+            final double edgeTop;
+            if (horizontalEdge) {
+              edgeLeft = cropRect.left + clearance;
+              edgeTop = (edge == 'top' ? cropRect.top : cropRect.bottom)
+                  .clamp(thickness / 2, math.max(thickness / 2, fh - thickness / 2))
+                  .toDouble() - thickness / 2;
+            } else {
+              edgeTop = cropRect.top + clearance;
+              edgeLeft = (edge == 'left' ? cropRect.left : cropRect.right)
+                  .clamp(thickness / 2, math.max(thickness / 2, fw - thickness / 2))
+                  .toDouble() - thickness / 2;
+            }
+            final gripWidth = horizontalEdge ? math.min(28.0, edgeWidth) : 4.0;
+            final gripHeight = horizontalEdge ? 4.0 : math.min(28.0, edgeHeight);
+            handles.add(Positioned(
+              left: edgeLeft,
+              top: edgeTop,
+              width: edgeWidth,
+              height: edgeHeight,
+              child: MouseRegion(
+                cursor: cursor,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) => _startCropResize(edge),
+                  onPanUpdate: (details) => _updateCropDrag(details.delta),
+                  onPanEnd: (_) => _endCropDrag(),
+                  onPanCancel: _endCropDrag,
+                  child: Center(
+                    child: IgnorePointer(
+                      child: Container(
+                        width: gripWidth,
+                        height: gripHeight,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(3),
+                          border: Border.all(color: ClipColors.accent, width: 1.2),
+                          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ));
+          }
+          addEdgeHandle('top', SystemMouseCursors.resizeUpDown);
+          addEdgeHandle('bottom', SystemMouseCursors.resizeUpDown);
+          addEdgeHandle('left', SystemMouseCursors.resizeLeftRight);
+          addEdgeHandle('right', SystemMouseCursors.resizeLeftRight);
           addHandle('tl', cropRect.topLeft, SystemMouseCursors.resizeUpLeft);
           addHandle('tr', cropRect.topRight, SystemMouseCursors.resizeUpRight);
           addHandle('bl', cropRect.bottomLeft, SystemMouseCursors.resizeDownLeft);
