@@ -263,7 +263,10 @@ class _VideoEditorState extends State<VideoEditor> {
 
   /// Keep showing the last live (mpv) frame after a pause until the static
   /// preview frame at the paused playhead has been decoded and painted.
-  bool get _showVideoLayer => _playing || _holdLastVideoFrame;
+  /// While (re)starting playback, keep showing the static preview: mpv still
+  /// holds the frame from the previous position until the start seek lands.
+  bool get _showVideoLayer =>
+      (_playing && !_playbackStarting) || _holdLastVideoFrame;
 
   String get _syncOverlayText {
     if (!_playing) return S.editSyncingFrame;
@@ -399,11 +402,9 @@ class _VideoEditorState extends State<VideoEditor> {
       _playStartTarget = startAt;
       _playhead = startAt;
       _holdLastVideoFrame = false;
-      // Invalidate any in-flight static frame request; the live player takes
-      // over the preview while playing.
-      _previewRequestId++;
-      _previewLoading = false;
-      _pendingPreviewTime = null;
+      // Keep any in-flight static preview alive: it is what the preview pane
+      // shows while the start seek is landing (the live mpv texture still
+      // contains the frame from the previous position until then).
     });
     try {
       await _ensureMediaOpened();

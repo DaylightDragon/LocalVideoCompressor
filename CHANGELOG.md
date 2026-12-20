@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.5.3] - 2026-12-20
+
+### Fixed
+- Editor: resuming playback after scrubbing while paused no longer flashes
+  the frame from the previous playback position. The live mpv layer stays
+  hidden (showing the static preview at the new position) while the start
+  seek is landing (`_playbackStarting`), and in-flight static preview
+  requests are no longer cancelled when playback starts so the new position's
+  frame can still appear during the seek.
+
 ## [1.5.2] - 2026-12-20
 
 ### Fixed
