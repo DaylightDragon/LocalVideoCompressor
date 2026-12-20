@@ -2350,6 +2350,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Brings the window to the front without touching the current screen or
+  /// rescanning the folder (used by the global hotkey toggle).
+  Future<void> revealWindow() async {
+    await showWindow?.call();
+  }
+
   /// Global hotkey / tray icon / second launch: bring the window up and, when
   /// idle, jump to the newest export in the folder.
   Future<void> handleShowRequest() async {

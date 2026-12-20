@@ -172,7 +172,7 @@ Future<void> main(List<String> args) async {
       await hideMainWindow();
       return;
     }
-    await controller.handleShowRequest();
+    await controller.revealWindow();
   }
 
   controller.hotkeyRegisterer = (spec, _, {bool forcePrompt = false}) =>
