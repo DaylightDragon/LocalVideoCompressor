@@ -271,6 +271,110 @@ class FileScanResult {
   final bool folderMissing;
 }
 
+const Object _unsetEdit = Object();
+
+/// Pixel crop rectangle in source coordinates (even width/height for yuv420p).
+class CropPixels {
+  const CropPixels(this.x, this.y, this.width, this.height);
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+}
+
+/// Per-file, session-only edit state: export segment and frame crop.
+class VideoEdit {
+  const VideoEdit({
+    this.trimStart = 0,
+    this.trimEnd,
+    this.cropLeft = 0,
+    this.cropTop = 0,
+    this.cropRight = 1,
+    this.cropBottom = 1,
+    this.cropAspect = 'original',
+  });
+
+  static const VideoEdit empty = VideoEdit();
+
+  /// Export segment start in seconds (0 = from the beginning).
+  final double trimStart;
+
+  /// Export segment end in seconds (`null` = until the end of the source).
+  final double? trimEnd;
+
+  /// Crop rectangle as fractions of the source frame (0..1).
+  final double cropLeft;
+  final double cropTop;
+  final double cropRight;
+  final double cropBottom;
+
+  /// Last selected aspect preset ('original', 'free', '16:9', ...). UI state
+  /// used to constrain resizing; the actual crop is the normalized rect.
+  final String cropAspect;
+
+  bool get hasTrim => trimStart > 0.0005 || trimEnd != null;
+
+  bool get hasCrop =>
+      cropLeft > 0.0005 || cropTop > 0.0005 || cropRight < 0.9995 || cropBottom < 0.9995;
+
+  bool get isDefault => !hasTrim && !hasCrop;
+
+  /// Resolves the export segment against the source duration.
+  (double, double) trimRange(double sourceDuration) {
+    final source = sourceDuration > 0 ? sourceDuration : 0.0;
+    final start = trimStart.clamp(0.0, source).toDouble();
+    var end = (trimEnd ?? source).clamp(0.0, source).toDouble();
+    if (end < start) end = start;
+    return (start, end);
+  }
+
+  /// Pixel crop rectangle for the given source dimensions.
+  CropPixels cropPixels(int sourceWidth, int sourceHeight) {
+    if (!hasCrop || sourceWidth <= 0 || sourceHeight <= 0) {
+      return CropPixels(0, 0, sourceWidth, sourceHeight);
+    }
+    final l = cropLeft.clamp(0.0, 1.0).toDouble();
+    final t = cropTop.clamp(0.0, 1.0).toDouble();
+    final r = cropRight.clamp(l, 1.0).toDouble();
+    final b = cropBottom.clamp(t, 1.0).toDouble();
+    var w = ((r - l) * sourceWidth).round().clamp(2, sourceWidth).toInt();
+    var h = ((b - t) * sourceHeight).round().clamp(2, sourceHeight).toInt();
+    w = w.isOdd ? w - 1 : w;
+    h = h.isOdd ? h - 1 : h;
+    if (w < 2) w = 2;
+    if (h < 2) h = 2;
+    var x = (l * sourceWidth).round();
+    var y = (t * sourceHeight).round();
+    x = x.isOdd ? x - 1 : x;
+    y = y.isOdd ? y - 1 : y;
+    if (x + w > sourceWidth) x = ((sourceWidth - w) ~/ 2) * 2;
+    if (y + h > sourceHeight) y = ((sourceHeight - h) ~/ 2) * 2;
+    x = x.clamp(0, sourceWidth - w).toInt();
+    y = y.clamp(0, sourceHeight - h).toInt();
+    return CropPixels(x, y, w, h);
+  }
+
+  VideoEdit copyWith({
+    double? trimStart,
+    Object? trimEnd = _unsetEdit,
+    double? cropLeft,
+    double? cropTop,
+    double? cropRight,
+    double? cropBottom,
+    String? cropAspect,
+  }) {
+    return VideoEdit(
+      trimStart: trimStart ?? this.trimStart,
+      trimEnd: identical(trimEnd, _unsetEdit) ? this.trimEnd : trimEnd as double?,
+      cropLeft: cropLeft ?? this.cropLeft,
+      cropTop: cropTop ?? this.cropTop,
+      cropRight: cropRight ?? this.cropRight,
+      cropBottom: cropBottom ?? this.cropBottom,
+      cropAspect: cropAspect ?? this.cropAspect,
+    );
+  }
+}
+
 class MediaInfo {
   const MediaInfo({
     required this.path,
@@ -322,6 +426,9 @@ class CompressionPlan {
     required this.audioSourceKbps,
     required this.hasAudio,
     required this.bitsPerPixel,
+    this.cropFilter,
+    this.trimmed = false,
+    this.trimStart = 0,
   });
 
   final int limitBytes;
@@ -352,6 +459,13 @@ class CompressionPlan {
   final bool hasAudio;
   final double bitsPerPixel;
 
+  /// Source crop filter (`crop=w:h:x:y`) when a crop is applied, else null.
+  final String? cropFilter;
+
+  /// Whether an export segment (trim) is applied.
+  final bool trimmed;
+  final double trimStart;
+
   /// True when the requested audio bitrate was higher than the source audio
   /// bitrate and was lowered to the source value for the calculation.
   bool get audioCappedBySource =>
@@ -361,6 +475,7 @@ class CompressionPlan {
 
   List<String> get videoFilters => [
         if (capFps) 'fps=${_formatNumber(outputFps)}',
+        if (cropFilter != null) cropFilter!,
         if (resize) 'scale=$outputWidth:$outputHeight:flags=lanczos',
       ];
 }

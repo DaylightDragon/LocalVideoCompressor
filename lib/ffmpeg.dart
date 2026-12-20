@@ -244,13 +244,28 @@ class CompressionPlanner {
     double bitrateScale = 1.0,
     double minBpp = defaultMinBpp,
     int maxHeight = 1080,
+    VideoEdit? edit,
   }) {
     if (media.durationSeconds <= 0.05) {
       throw Clip8Exception(S.videoTooShort);
     }
+    final crop = edit?.cropPixels(media.width, media.height);
+    final hasCrop = edit != null && edit.hasCrop && crop != null;
+    final sourceWidth = hasCrop ? crop.width : media.width;
+    final sourceHeight = hasCrop ? crop.height : media.height;
+    final trimmed = edit != null && edit.hasTrim;
+    final trimRange = trimmed ? edit.trimRange(media.durationSeconds) : (0.0, media.durationSeconds);
+    final trimStart = trimRange.$1;
+    final durationSeconds = trimRange.$2 - trimRange.$1;
+    if (durationSeconds <= 0.05) {
+      throw Clip8Exception(S.videoTooShort);
+    }
+    final cropFilter =
+        hasCrop ? 'crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}' : null;
+
     final limit = limitBytes(targetMB);
     final budget = (limit * _containerHeadroom * bitrateScale.clamp(0.05, 1.0)).floor();
-    final totalKbps = budget * 8.0 / media.durationSeconds / 1000.0;
+    final totalKbps = budget * 8.0 / durationSeconds / 1000.0;
 
     var audioKbps = 0;
     var audioRequestedKbps = 0;
@@ -298,7 +313,7 @@ class CompressionPlanner {
         S.videoTooLongForLimit(
           formatTargetLabel(targetMB),
           formatDuration(maxSeconds),
-          formatDuration(media.durationSeconds),
+          formatDuration(durationSeconds),
         ),
       );
     }
@@ -317,7 +332,7 @@ class CompressionPlanner {
     for (final candidateFps in fpsCandidates) {
       var tierIndex = tiers.length - 1;
       for (var i = 0; i < tiers.length; i++) {
-        final fit = _fit(media.width, media.height, tiers[i]);
+        final fit = _fit(sourceWidth, sourceHeight, tiers[i]);
         final bpp = videoKbps * 1000.0 / (fit.$1 * fit.$2 * candidateFps);
         if (bpp >= minBpp) {
           tierIndex = i;
@@ -328,7 +343,7 @@ class CompressionPlanner {
       if (tierIndex < bestTier || (tierIndex == bestTier && candidateFps > bestFps)) {
         bestTier = tierIndex;
         bestFps = candidateFps;
-        final fit = _fit(media.width, media.height, tiers[tierIndex]);
+        final fit = _fit(sourceWidth, sourceHeight, tiers[tierIndex]);
         bestWidth = fit.$1;
         bestHeight = fit.$2;
       }
@@ -338,14 +353,14 @@ class CompressionPlanner {
     final outputHeight = bestHeight;
     final outputFps = bestFps;
     final capFps = outputFps < media.fps - 0.01;
-    final resize = outputWidth != media.width || outputHeight != media.height;
+    final resize = outputWidth != sourceWidth || outputHeight != sourceHeight;
     final actualBpp = videoKbps * 1000.0 / (outputWidth * outputHeight * outputFps);
     return CompressionPlan(
       limitBytes: limit,
       budgetBytes: budget,
-      durationSeconds: media.durationSeconds,
-      sourceWidth: media.width,
-      sourceHeight: media.height,
+      durationSeconds: durationSeconds,
+      sourceWidth: sourceWidth,
+      sourceHeight: sourceHeight,
       sourceFps: media.fps,
       outputWidth: outputWidth,
       outputHeight: outputHeight,
@@ -358,6 +373,9 @@ class CompressionPlanner {
       audioSourceKbps: media.sourceAudioKbps,
       hasAudio: media.hasAudio,
       bitsPerPixel: actualBpp,
+      cropFilter: cropFilter,
+      trimmed: trimmed,
+      trimStart: trimStart,
     );
   }
 
@@ -410,6 +428,7 @@ class CompressionService {
     required String outputDir,
     required double targetMB,
     required CancelToken token,
+    VideoEdit? edit,
     void Function(EncodeProgress progress)? onProgress,
   }) async {
     final input = p.normalize(p.absolute(inputPath));
@@ -423,7 +442,8 @@ class CompressionService {
     }
 
     final limit = CompressionPlanner.limitBytes(targetMB);
-    if (inputSize <= limit) {
+    final hasEdit = edit != null && !edit.isDefault;
+    if (inputSize <= limit && !hasEdit) {
       _log?.info('skip (already fits): $input ($inputSize <= $limit)');
       return CompressionResult(
         inputPath: input,
@@ -460,6 +480,7 @@ class CompressionService {
           audioMode: config.audioMode,
           bitrateScale: scale,
           maxHeight: config.maxHeight,
+          edit: edit,
         );
         _log?.info(
           'attempt $attempt/$_maxAttempts: ${plan.outputWidth}x${plan.outputHeight}@${plan.outputFps.toStringAsFixed(2)}fps '
@@ -600,6 +621,7 @@ class CompressionService {
       '-progress',
       'pipe:1',
       '-nostats',
+      if (plan.trimmed && plan.trimStart > 0.0005) ...['-ss', plan.trimStart.toStringAsFixed(3)],
       '-i',
       inputPath,
       '-map',
@@ -647,9 +669,15 @@ class CompressionService {
     }
 
     if (pass == 1) {
-      args.addAll(['-f', 'null', '-']);
+      args.addAll([
+        if (plan.trimmed) ...['-t', plan.durationSeconds.toStringAsFixed(3)],
+        '-f',
+        'null',
+        '-',
+      ]);
     } else {
       args.addAll([
+        if (plan.trimmed) ...['-t', plan.durationSeconds.toStringAsFixed(3)],
         '-movflags',
         '+faststart',
         '-max_muxing_queue_size',

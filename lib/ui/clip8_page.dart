@@ -16,6 +16,7 @@ import '../formatting.dart';
 import '../l10n.dart';
 import '../models.dart';
 import 'file_browser.dart';
+import 'video_editor.dart';
 import 'widgets.dart';
 
 class Clip8Page extends StatefulWidget {
@@ -33,8 +34,26 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   bool _hotkeyDialogOpen = false;
   bool _customLimitDialogOpen = false;
   bool _draggingFiles = false;
+  bool _editing = false;
 
   AppController get c => widget.controller;
+
+  void _openEditor() {
+    if (c.phase != AppPhase.idle) return;
+    if (c.selectedPath == null || c.selectedMedia == null || c.selectedFile == null) return;
+    if (!c.ffmpegAvailable) return;
+    setState(() {
+      _editing = true;
+    });
+  }
+
+  void _closeEditor() {
+    if (!_editing) return;
+    setState(() {
+      _editing = false;
+    });
+    _refocus();
+  }
 
   @override
   void dispose() {
@@ -55,7 +74,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   }
 
   void _handleEnter() {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase == AppPhase.idle) {
       // Folders/non-video entries are consumed by the file browser; a
       // highlighted video falls through here and starts compression.
@@ -73,6 +92,10 @@ class _VideoCompressorPageState extends State<Clip8Page> {
 
   void _handleEscape() {
     if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_editing) {
+      _closeEditor();
+      return;
+    }
     if (c.isBusy) {
       c.cancelCurrent();
     } else {
@@ -81,7 +104,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   }
 
   void _handleRefresh() {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase == AppPhase.idle) {
       final browser = _browserKey.currentState;
       if (browser != null) {
@@ -94,7 +117,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
 
   /// Mouse side buttons (Back/Forward) navigate the file browser history.
   void _handleMouseNavButton(PointerDownEvent event) {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase != AppPhase.idle) return;
     final browser = _browserKey.currentState;
     if (browser == null) return;
@@ -106,35 +129,35 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   }
 
   void _handleBrowserBack() {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase != AppPhase.idle) return;
     final browser = _browserKey.currentState;
     if (browser != null) unawaited(browser.goBack());
   }
 
   void _handleBrowserForward() {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase != AppPhase.idle) return;
     final browser = _browserKey.currentState;
     if (browser != null) unawaited(browser.goForward());
   }
 
   void _handleBrowserRefresh() {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase != AppPhase.idle) return;
     final browser = _browserKey.currentState;
     if (browser != null && !browser.isLoading) unawaited(browser.reload());
   }
 
   void _handleBrowserHome() {
-    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen || _editing) return;
     if (c.phase != AppPhase.idle) return;
     final browser = _browserKey.currentState;
     if (browser != null) unawaited(browser.goHome());
   }
 
   Future<void> _pickFile() async {
-    if (!c.canEdit) return;
+    if (!c.canEdit || _editing) return;
     try {
       final browser = _browserKey.currentState;
       final current = browser?.currentFolder;
@@ -302,7 +325,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   @override
   Widget build(BuildContext context) {
     return DropTarget(
-      enable: !_hotkeyDialogOpen && !_customLimitDialogOpen,
+      enable: !_hotkeyDialogOpen && !_customLimitDialogOpen && !_editing,
       onDragEntered: (_) {
         if (!_draggingFiles) setState(() => _draggingFiles = true);
       },
@@ -344,6 +367,12 @@ class _VideoCompressorPageState extends State<Clip8Page> {
               builder: (context, _) {
                 final notice = c.systemNotice;
                 final showNotice = notice != null && !_hotkeyDialogOpen;
+                final editingActive = _editing &&
+                    c.phase == AppPhase.idle &&
+                    c.ffmpegAvailable &&
+                    c.selectedPath != null &&
+                    c.selectedMedia != null &&
+                    c.selectedFile != null;
                 return ColoredBox(
                   color: ClipColors.bgTop,
                   child: Column(
@@ -354,7 +383,15 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                       ),
                       if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
                       Expanded(
-                        child: Stack(
+                        child: editingActive
+                            ? VideoEditor(
+                                key: ValueKey('editor-${c.selectedPath}'),
+                                controller: c,
+                                path: c.selectedPath!,
+                                media: c.selectedMedia!,
+                                onClose: _closeEditor,
+                              )
+                            : Stack(
                           children: [
                             Padding(
                               padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -426,7 +463,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
                                       else
                                         _DetailsStrip(controller: c),
                                       const SizedBox(height: 8),
-                                      _ActionPanel(controller: c, onRefocus: _refocus),
+                                      _ActionPanel(controller: c, onRefocus: _refocus, onEdit: _openEditor),
                                       const SizedBox(height: 6),
                                       const _Footer(),
                                     ],
@@ -1809,6 +1846,18 @@ class _DetailsStrip extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
+          if (c.editCount > 0 && c.phase == AppPhase.idle) ...[
+            SecondaryButton(
+              label: S.editResetAllCount(c.editCount),
+              icon: Icons.restart_alt_rounded,
+              height: 28,
+              fontSize: 11.0,
+              iconSize: 13.5,
+              horizontalPadding: 8,
+              onPressed: c.resetAllEdits,
+            ),
+            const SizedBox(width: 8),
+          ],
           pill,
         ],
       ),
@@ -1829,8 +1878,14 @@ class _PlanFacts extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final resolution = plan.resize
-        ? '${media.width}×${media.height} → ${plan.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps'
+        ? '${plan.sourceWidth}×${plan.sourceHeight} → ${plan.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps'
         : '${plan.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps';
+    final duration = plan.trimmed
+        ? S.editDurationOfSource(
+            formatDuration(plan.durationSeconds),
+            formatDuration(media.durationSeconds),
+          )
+        : formatDuration(plan.durationSeconds);
     final String audio;
     if (!plan.hasAudio) {
       audio = S.audioNoTrackFact;
@@ -1878,7 +1933,7 @@ class _PlanFacts extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.start,
           children: [
             fact(S.planFactSize, '${formatBytes(file.sizeBytes)} → ≈ ${formatMegabytes(plan.budgetBytes)}'),
-            fact(S.planFactDuration, formatDuration(media.durationSeconds)),
+            fact(S.planFactDuration, duration),
             fact(S.planFactResolution, resolution),
             fact(S.planFactVideo, '~${plan.videoKbps} ${S.kbpsUnit}'),
             fact(S.planFactAudio, audio),
@@ -2003,10 +2058,15 @@ class _BitrateSplitBar extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class _ActionPanel extends StatelessWidget {
-  const _ActionPanel({required this.controller, required this.onRefocus});
+  const _ActionPanel({
+    required this.controller,
+    required this.onRefocus,
+    required this.onEdit,
+  });
 
   final AppController controller;
   final VoidCallback onRefocus;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -2047,6 +2107,12 @@ class _ActionPanel extends StatelessWidget {
     final file = c.selectedFile;
     final hasSelection = c.selectedPath != null && file != null;
     final canPress = c.canEdit && hasSelection && !c.isScanning;
+    final canEditVideo = c.canEdit &&
+        hasSelection &&
+        !c.isScanning &&
+        !c.selectedIsWriting &&
+        c.ffmpegAvailable &&
+        c.selectedMedia != null;
     final fits = c.selectedFitsLimit;
     final targetLabel = formatTargetLabel(c.targetMB);
 
@@ -2090,6 +2156,17 @@ class _ActionPanel extends StatelessWidget {
                       onRefocus();
                     }
                   : null,
+            ),
+            const SizedBox(width: 8),
+            SecondaryButton(
+              label: c.selectedHasEdit ? S.editButtonModified : S.editButton,
+              icon: Icons.content_cut_rounded,
+              height: 40,
+              fontSize: 12.2,
+              iconSize: 16,
+              horizontalPadding: 11,
+              tooltip: S.editButtonTooltip,
+              onPressed: canEditVideo ? onEdit : null,
             ),
             const SizedBox(width: 14),
             Expanded(

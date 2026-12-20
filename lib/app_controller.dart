@@ -16,6 +16,7 @@ import 'file_scanner.dart';
 import 'formatting.dart';
 import 'l10n.dart';
 import 'logger.dart';
+import 'media_frames.dart';
 import 'models.dart';
 import 'thumbnails.dart';
 
@@ -48,6 +49,11 @@ class AppController extends ChangeNotifier {
 
   /// Lazy FFmpeg preview cache for the embedded file browser.
   late final ThumbnailService thumbnails;
+  FrameService? _frameService;
+
+  /// Session-only per-file edits (trim range + crop), keyed by normalized
+  /// absolute path. Never persisted to config.json.
+  final Map<String, VideoEdit> _edits = {};
 
   /// Incremented when the embedded file browser should jump back to the
   /// current start folder (last opened folder, or fallback) — startup, hotkey
@@ -127,6 +133,7 @@ class AppController extends ChangeNotifier {
     _clipboardService = ClipboardService(log: log);
     _systemActions = SystemActions(log: log);
     _detectFfmpeg();
+    _frameService = FrameService(log: log);
     thumbnails = ThumbnailService(
       cacheDir: Directory(p.join(paths.configDir.path, 'thumbnails')),
       log: log,
@@ -297,7 +304,79 @@ class AppController extends ChangeNotifier {
 
   bool get selectedFitsLimit {
     final file = selectedFile;
-    return file != null && file.sizeBytes <= limitBytes;
+    return file != null && file.sizeBytes <= limitBytes && !selectedHasEdit;
+  }
+
+  // ---- Per-file edits (session only) --------------------------------------
+
+  String _editKey(String path) => p.normalize(p.absolute(path));
+
+  /// Edit for [path] or null when there are no edits. [VideoEdit.empty] is
+  /// returned by [selectedEdit] for convenience.
+  VideoEdit? editFor(String? path) {
+    if (path == null) return null;
+    return _edits[_editKey(path)];
+  }
+
+  VideoEdit get selectedEdit => editFor(selectedPath) ?? VideoEdit.empty;
+
+  bool hasEditFor(String? path) {
+    final edit = editFor(path);
+    return edit != null && !edit.isDefault;
+  }
+
+  bool get selectedHasEdit => hasEditFor(selectedPath);
+
+  int get editCount => _edits.length;
+
+  /// Stores [edit] for [path] (removing the entry when it is the default) and
+  /// recalculates the compression plan for the selected file.
+  void setEdit(String path, VideoEdit edit) {
+    final key = _editKey(path);
+    if (edit.isDefault) {
+      if (_edits.remove(key) == null) return;
+    } else {
+      _edits[key] = edit;
+    }
+    actionError = null;
+    idleInfoMessage = null;
+    _recomputePlan();
+    notifyListeners();
+  }
+
+  void resetEditFor(String path) {
+    if (_edits.remove(_editKey(path)) == null) return;
+    _recomputePlan();
+    notifyListeners();
+  }
+
+  void resetAllEdits() {
+    if (_edits.isEmpty) return;
+    _edits.clear();
+    _recomputePlan();
+    notifyListeners();
+  }
+
+  /// Requests one JPEG frame from the source video (edit preview / timeline).
+  Future<Uint8List?> frameAt(
+    String path,
+    double seconds, {
+    int maxWidth = 960,
+    bool priority = false,
+  }) async {
+    try {
+      final tools = FfmpegLocator.resolve(config);
+      return await _frameService!.frame(
+        ffmpeg: tools.ffmpeg,
+        path: path,
+        seconds: seconds,
+        maxWidth: maxWidth,
+        priority: priority,
+      );
+    } catch (error) {
+      log.error('frame request failed', error);
+      return null;
+    }
   }
 
   bool isSelected(VideoFile file) => selectedPath != null && p.equals(file.path, selectedPath!);
@@ -667,6 +746,7 @@ class AppController extends ChangeNotifier {
           preferredAudioKbps: config.audioKbps,
           audioMode: config.audioMode,
           maxHeight: config.maxHeight,
+          edit: editFor(file.path),
         );
         detailsError = null;
       } on Clip8Exception catch (error) {
@@ -701,6 +781,7 @@ class AppController extends ChangeNotifier {
         preferredAudioKbps: config.audioKbps,
         audioMode: config.audioMode,
         maxHeight: config.maxHeight,
+        edit: editFor(selectedPath),
       );
       detailsError = null;
     } on Clip8Exception catch (error) {
@@ -974,6 +1055,7 @@ class AppController extends ChangeNotifier {
         outputDir: config.outputFolder,
         targetMB: config.targetMB,
         token: token,
+        edit: editFor(path),
         onProgress: (update) {
           if (phase != AppPhase.encoding) return;
           progress = update;

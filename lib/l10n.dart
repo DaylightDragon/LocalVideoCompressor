@@ -740,6 +740,53 @@ class AppStrings {
       );
   String get hotkeyDialogReset => _t('Сбросить на Alt+Numpad7', 'Reset to Alt+Numpad7');
 
+  // ---- Edit mode (trim timeline + crop) ------------------------------------
+
+  String get editButton => _t('Редактировать', 'Edit');
+  String get editButtonModified => _t('Редактировать (изменено)', 'Edit (modified)');
+  String get editButtonTooltip => _t(
+        'Обрезать участок и кадр перед сжатием',
+        'Trim a segment and crop the frame before compressing',
+      );
+  String get editBackToCompress => _t('К сжатию', 'Back to compress');
+  String get editModeTitle => _t('Редактирование', 'Editing');
+  String get editResetFile => _t('Сбросить правку файла', 'Reset file edits');
+  String editResetAllCount(int count) => _t('Сбросить все правки ($count)', 'Reset all edits ($count)');
+  String get editResetAllButton => _t('Сбросить все правки', 'Reset all edits');
+  String get editEditsSessionHint => _t(
+        'Правки действуют до закрытия программы и не меняют оригинал.',
+        'Edits last until the app is closed and never change the original.',
+      );
+  String get editCropTitle => _t('Обрезка кадра', 'Crop frame');
+  String get editAspectLabel => _t('Соотношение сторон', 'Aspect ratio');
+  String get editAspectOriginal => _t('Как в оригинале', 'Original');
+  String get editAspectFree => _t('Свободно', 'Free');
+  String get editCropReset => _t('Сбросить обрезку', 'Reset crop');
+  String get editCropHint => _t(
+        'Тяните рамку, чтобы двигать, и углы — чтобы менять размер.',
+        'Drag the rectangle to move it and its corners to resize.',
+      );
+  String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
+  String get editSegmentStart => _t('Начало здесь', 'Start here');
+  String get editSegmentEnd => _t('Конец здесь', 'End here');
+  String get editPlay => _t('Воспроизвести', 'Play');
+  String get editPause => _t('Пауза', 'Pause');
+  String get editPlayTooltip =>
+      _t('Воспроизведение кадров без звука', 'Silent frame playback');
+  String get editZoomOut => _t('Отдалить таймлайн', 'Zoom timeline out');
+  String get editZoomIn => _t('Приблизить таймлайн', 'Zoom timeline in');
+  String get editZoomFit => _t('Вписать', 'Fit');
+  String get editSyncingFrame => _t('Синхронизация кадра…', 'Syncing frame…');
+  String get editFrameSynced =>
+      _t('Кадр совпадает с плейхедом', 'Frame matches the playhead');
+  String editSegmentSummary(String value) => _t('Участок: $value', 'Segment: $value');
+  String editDurationOfSource(String effective, String source) =>
+      _t('$effective (из $source)', '$effective (of $source)');
+  String get editTimelineHint => _t(
+        'Клик или перетаскивание по линейке двигают плейхед; края участка можно тянуть.',
+        'Click or drag the ruler to move the playhead; drag the segment edges to trim.',
+      );
+
   // ---- Units, numbers, dates ------------------------------------------------
 
   String get unitGB => _t('ГБ', 'GB');

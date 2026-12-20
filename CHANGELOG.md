@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.1.0] - 2026-12-20
+
+### Added
+- Edit mode before compression (button **Edit** next to Compress): separate
+  screen with "Back to compress", per-file session-only edits and reset
+  current/all edits.
+- Trim timeline with asynchronous FFmpeg thumbnails, zoom/pan, draggable
+  selection handles, "Start here"/"End here", click/drag ruler playhead and
+  silent frame playback.
+- Preview at the playhead with explicit sync status (dimmed frame + spinner
+  while the requested frame is loading, green check when it matches the
+  playhead).
+- Crop rectangle over the full source frame with drag/resize, aspect presets
+  (Original, Free, 16:9, 9:16, 4:3, 1:1, 21:9) and reset.
+- `VideoEdit` model, FFmpeg frame extraction service (`media_frames.dart`),
+  `-ss`/`-t` + `crop` + `scale` filters in the encode pipeline, trimmed
+  duration in the bitrate budget and cropped dimensions in resolution tiers.
+- Edited files are always re-encoded even when the original already fits the
+  size limit; plan summary shows segment duration and cropped resolution.
+
 ## [1.0.4] - 2026-12-20
 
 ### Added

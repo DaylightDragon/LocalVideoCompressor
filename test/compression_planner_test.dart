@@ -434,6 +434,79 @@ void main() {
     expect(auto.audioKbps, 48);
   });
 
+  test('trimmed segment uses its own duration for the bitrate budget', () {
+    final source = media(duration: 60, width: 1920, height: 1080, fps: 30);
+    final full = CompressionPlanner.create(source, 20, edit: const VideoEdit());
+    final trimmed = CompressionPlanner.create(
+      source,
+      20,
+      edit: const VideoEdit(trimStart: 10, trimEnd: 20),
+    );
+    expect(full.durationSeconds, 60);
+    expect(full.trimmed, isFalse);
+    expect(trimmed.durationSeconds, 10);
+    expect(trimmed.trimmed, isTrue);
+    expect(trimmed.trimStart, 10);
+    expect(trimmed.limitBytes, full.limitBytes);
+    expect(trimmed.budgetBytes, full.budgetBytes);
+    // The same byte budget over a 6x shorter segment gives ~6x the bitrate.
+    expect(trimmed.videoKbps, greaterThan(full.videoKbps * 5));
+    final projectedBytes =
+        trimmed.totalKbps * 1000 * trimmed.durationSeconds / 8;
+    expect(projectedBytes, lessThanOrEqualTo(trimmed.budgetBytes + 1));
+  });
+
+  test('crop uses cropped source dimensions for tiers, aspect and filters', () {
+    final source = media(duration: 10, width: 1920, height: 1080, fps: 30);
+    const crop = VideoEdit(
+      cropLeft: 0.25,
+      cropTop: 0,
+      cropRight: 0.75,
+      cropBottom: 1,
+      cropAspect: 'free',
+    );
+    final native = CompressionPlanner.create(source, 20, maxHeight: 1080, edit: crop);
+    expect(native.sourceWidth, 960);
+    expect(native.sourceHeight, 1080);
+    expect(native.outputWidth, 960);
+    expect(native.outputHeight, 1080);
+    expect(native.resize, isFalse);
+    expect(native.cropFilter, 'crop=960:1080:480:0');
+    expect(native.videoFilters, ['crop=960:1080:480:0']);
+
+    final capped = CompressionPlanner.create(source, 20, maxHeight: 720, edit: crop);
+    expect(capped.sourceWidth, 960);
+    expect(capped.sourceHeight, 1080);
+    expect(capped.outputHeight, 720);
+    expect(capped.outputWidth, 640);
+    expect(capped.resize, isTrue);
+    expect(
+      capped.videoFilters,
+      ['crop=960:1080:480:0', 'scale=640:720:flags=lanczos'],
+    );
+    expect(capped.cropFilter, 'crop=960:1080:480:0');
+  });
+
+  test('crop pixels are even and stay inside the source frame', () {
+    const edit = VideoEdit(
+      cropLeft: 0.1,
+      cropTop: 0.1,
+      cropRight: 0.9,
+      cropBottom: 0.9,
+      cropAspect: 'free',
+    );
+    final pixels = edit.cropPixels(1919, 1079);
+    expect(pixels.width.isEven, isTrue);
+    expect(pixels.height.isEven, isTrue);
+    expect(pixels.x, greaterThanOrEqualTo(0));
+    expect(pixels.y, greaterThanOrEqualTo(0));
+    expect(pixels.x + pixels.width, lessThanOrEqualTo(1919));
+    expect(pixels.y + pixels.height, lessThanOrEqualTo(1079));
+    expect(const VideoEdit().isDefault, isTrue);
+    expect(const VideoEdit(trimStart: 1).isDefault, isFalse);
+    expect(const VideoEdit(cropLeft: 0.2).isDefault, isFalse);
+  });
+
   test('Label helper formats target in Russian', () {
     expect(formatTarget(10), '10');
     expect(formatBytes(7720000), '7,7 МБ');

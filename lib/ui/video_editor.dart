@@ -1,0 +1,1409 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../app_controller.dart';
+import '../l10n.dart';
+import '../models.dart';
+import 'widgets.dart';
+
+const List<String> kCropAspectPresets = [
+  'original',
+  'free',
+  '16:9',
+  '9:16',
+  '4:3',
+  '1:1',
+  '21:9',
+];
+
+String formatEditTime(double seconds) {
+  final value = seconds.isFinite && seconds > 0 ? seconds : 0.0;
+  final minutes = value ~/ 60;
+  final secs = value - minutes * 60;
+  final text = secs.toStringAsFixed(1).padLeft(4, '0');
+  return '$minutes:$text';
+}
+
+String formatEditClock(double seconds) {
+  final total = seconds.isFinite && seconds > 0 ? seconds.round() : 0;
+  final minutes = total ~/ 60;
+  final secs = total % 60;
+  return '$minutes:${secs.toString().padLeft(2, '0')}';
+}
+
+double? cropAspectRatio(String aspect, int sourceWidth, int sourceHeight) {
+  switch (aspect) {
+    case 'original':
+      return sourceWidth > 0 && sourceHeight > 0 ? sourceWidth / sourceHeight : 1;
+    case '16:9':
+      return 16 / 9;
+    case '9:16':
+      return 9 / 16;
+    case '4:3':
+      return 4 / 3;
+    case '1:1':
+      return 1;
+    case '21:9':
+      return 21 / 9;
+    default:
+      return null; // free
+  }
+}
+
+/// Full-screen edit mode (inside the app window): trim timeline with
+/// asynchronous frames, preview at the playhead, and crop rectangle.
+class VideoEditor extends StatefulWidget {
+  const VideoEditor({
+    super.key,
+    required this.controller,
+    required this.path,
+    required this.media,
+    required this.onClose,
+  });
+
+  final AppController controller;
+  final String path;
+  final MediaInfo media;
+  final VoidCallback onClose;
+
+  @override
+  State<VideoEditor> createState() => _VideoEditorState();
+}
+
+class _VideoEditorState extends State<VideoEditor> with SingleTickerProviderStateMixin {
+  late VideoEdit _edit;
+  late final Ticker _ticker;
+  Duration _lastTick = Duration.zero;
+  bool _playing = false;
+  double _playhead = 0;
+
+  Uint8List? _previewBytes;
+  double _displayedFrameTime = -1;
+  bool _previewLoading = false;
+  double? _pendingPreviewTime;
+  int _previewRequestId = 0;
+
+  Size _previewFrameSize = Size.zero;
+
+  VideoEdit? _cropDragStart;
+  String _cropDragCorner = '';
+  Offset _cropDragAccum = Offset.zero;
+
+  double get _duration => widget.media.durationSeconds;
+
+  @override
+  void initState() {
+    super.initState();
+    _edit = widget.controller.editFor(widget.path) ?? VideoEdit.empty;
+    final range = _edit.trimRange(_duration);
+    _playhead = range.$1.clamp(0.0, _duration).toDouble();
+    _ticker = createTicker(_onTick);
+    unawaited(_fetchPreview(_playhead));
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  bool get _previewSynced =>
+      _previewBytes != null &&
+      !_previewLoading &&
+      _pendingPreviewTime == null &&
+      (_displayedFrameTime - _playhead).abs() < 0.06;
+
+  Future<void> _fetchPreview(double time) async {
+    _previewLoading = true;
+    _pendingPreviewTime = null;
+    final requestId = ++_previewRequestId;
+    final bytes = await widget.controller.frameAt(
+      widget.path,
+      time,
+      maxWidth: 960,
+      priority: true,
+    );
+    if (!mounted || requestId != _previewRequestId) return;
+    if (bytes != null) {
+      _previewBytes = bytes;
+      _displayedFrameTime = time;
+    }
+    final pending = _pendingPreviewTime;
+    if (pending != null && (pending - _displayedFrameTime).abs() > 0.015) {
+      _pendingPreviewTime = null;
+      setState(() {});
+      unawaited(_fetchPreview(pending));
+    } else {
+      _pendingPreviewTime = null;
+      _previewLoading = false;
+      setState(() {});
+    }
+  }
+
+  void _queuePreview(double time) {
+    final target = time.clamp(0.0, _duration).toDouble();
+    if (_previewLoading) {
+      _pendingPreviewTime = target;
+      return;
+    }
+    if (_previewBytes != null && (_displayedFrameTime - target).abs() < 0.03) return;
+    _previewLoading = true;
+    unawaited(_fetchPreview(target));
+  }
+
+  void _setPlayhead(double value) {
+    final clamped = value.clamp(0.0, _duration).toDouble();
+    setState(() {
+      _playhead = clamped;
+    });
+    _queuePreview(clamped);
+  }
+
+  void _togglePlayback() {
+    if (_playing) {
+      _stopPlayback();
+      return;
+    }
+    if (_duration <= 0.1) return;
+    if (_playhead >= _duration - 0.03) _setPlayhead(0);
+    _lastTick = Duration.zero;
+    _ticker.start();
+    setState(() {
+      _playing = true;
+    });
+  }
+
+  void _stopPlayback() {
+    _ticker.stop();
+    if (mounted) {
+      setState(() {
+        _playing = false;
+      });
+    }
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!_playing) return;
+    final dt = (elapsed - _lastTick).inMicroseconds / 1e6;
+    _lastTick = elapsed;
+    if (dt <= 0 || dt > 0.5) return;
+    final next = _playhead + dt;
+    if (next >= _duration) {
+      _ticker.stop();
+      setState(() {
+        _playhead = _duration;
+        _playing = false;
+      });
+      _queuePreview(_duration);
+      return;
+    }
+    _setPlayhead(next);
+  }
+
+  void _close() {
+    _ticker.stop();
+    widget.onClose();
+  }
+
+  void _applyEdit(VideoEdit next) {
+    setState(() {
+      _edit = next;
+    });
+    widget.controller.setEdit(widget.path, next);
+  }
+
+  void _setTrimRange(double start, double end) {
+    final dur = _duration;
+    if (dur <= 0.1) return;
+    var s = start.clamp(0.0, math.max(0.0, dur - 0.05)).toDouble();
+    var e = end.clamp(s + 0.05, dur).toDouble();
+    if (e - s < 0.05) e = math.min(dur, s + 0.05);
+    final startValue = s <= 0.0005 ? 0.0 : s;
+    final endValue = e >= dur - 0.0005 ? null : e;
+    _applyEdit(_edit.copyWith(trimStart: startValue, trimEnd: endValue));
+  }
+
+  VideoEdit _editWithTrimRange(double start, double end) {
+    final dur = _duration;
+    if (dur <= 0.1) return _edit;
+    var s = start.clamp(0.0, math.max(0.0, dur - 0.05)).toDouble();
+    var e = end.clamp(s + 0.05, dur).toDouble();
+    if (e - s < 0.05) e = math.min(dur, s + 0.05);
+    return _edit.copyWith(
+      trimStart: s <= 0.0005 ? 0.0 : s,
+      trimEnd: e >= dur - 0.0005 ? null : e,
+    );
+  }
+
+  void _setStartHere() {
+    final range = _edit.trimRange(_duration);
+    final start = _playhead.clamp(0.0, math.max(0.0, range.$2 - 0.05)).toDouble();
+    _applyEdit(_editWithTrimRange(start, range.$2));
+  }
+
+  void _setEndHere() {
+    final range = _edit.trimRange(_duration);
+    final end = _playhead.clamp(math.min(_duration, range.$1 + 0.05), _duration).toDouble();
+    _applyEdit(_editWithTrimRange(range.$1, end));
+  }
+
+  void _setCropAspect(String aspect) {
+    final ratio = cropAspectRatio(aspect, widget.media.width, widget.media.height);
+    if (aspect == 'original') {
+      _applyEdit(_edit.copyWith(
+        cropLeft: 0,
+        cropTop: 0,
+        cropRight: 1,
+        cropBottom: 1,
+        cropAspect: aspect,
+      ));
+      return;
+    }
+    if (ratio == null) {
+      _applyEdit(_edit.copyWith(cropAspect: 'free'));
+      return;
+    }
+    final frameRatio = widget.media.width / widget.media.height;
+    double w = 1;
+    double h = 1;
+    if (ratio > frameRatio) {
+      w = 1;
+      h = frameRatio / ratio;
+    } else {
+      h = 1;
+      w = ratio / frameRatio;
+    }
+    final l = (1 - w) / 2;
+    final t = (1 - h) / 2;
+    _applyEdit(_edit.copyWith(
+      cropLeft: l,
+      cropTop: t,
+      cropRight: l + w,
+      cropBottom: t + h,
+      cropAspect: aspect,
+    ));
+  }
+
+  void _resetCrop() {
+    _applyEdit(_edit.copyWith(
+      cropLeft: 0,
+      cropTop: 0,
+      cropRight: 1,
+      cropBottom: 1,
+      cropAspect: 'original',
+    ));
+  }
+
+  void _resetFileEdit() {
+    widget.controller.resetEditFor(widget.path);
+    setState(() {
+      _edit = VideoEdit.empty;
+    });
+  }
+
+  void _resetAllEdits() {
+    widget.controller.resetAllEdits();
+    setState(() {
+      _edit = VideoEdit.empty;
+    });
+  }
+
+  // ---- Crop dragging ------------------------------------------------------
+
+  void _startCropMove() {
+    _cropDragStart = _edit;
+    _cropDragCorner = 'move';
+    _cropDragAccum = Offset.zero;
+  }
+
+  void _startCropResize(String corner) {
+    _cropDragStart = _edit;
+    _cropDragCorner = corner;
+    _cropDragAccum = Offset.zero;
+  }
+
+  void _endCropDrag() {
+    _cropDragStart = null;
+    _cropDragCorner = '';
+    _cropDragAccum = Offset.zero;
+  }
+
+  void _updateCropDrag(Offset delta) {
+    final start = _cropDragStart;
+    if (start == null || _previewFrameSize.isEmpty) return;
+    _cropDragAccum += delta;
+    final dx = _cropDragAccum.dx / _previewFrameSize.width;
+    final dy = _cropDragAccum.dy / _previewFrameSize.height;
+    if (_cropDragCorner == 'move') {
+      final w = start.cropRight - start.cropLeft;
+      final h = start.cropBottom - start.cropTop;
+      final l = (start.cropLeft + dx).clamp(0.0, 1.0 - w).toDouble();
+      final t = (start.cropTop + dy).clamp(0.0, 1.0 - h).toDouble();
+      _applyEdit(start.copyWith(
+        cropLeft: l,
+        cropTop: t,
+        cropRight: l + w,
+        cropBottom: t + h,
+      ));
+      return;
+    }
+    final minW = math.max(0.04, 24 / _previewFrameSize.width);
+    final minH = math.max(0.04, 24 / _previewFrameSize.height);
+    final ratio = cropAspectRatio(start.cropAspect, widget.media.width, widget.media.height);
+    final isLeft = _cropDragCorner == 'tl' || _cropDragCorner == 'bl';
+    final isTop = _cropDragCorner == 'tl' || _cropDragCorner == 'tr';
+    double l = start.cropLeft;
+    double t = start.cropTop;
+    double r = start.cropRight;
+    double b = start.cropBottom;
+    if (ratio == null) {
+      if (isLeft) {
+        l = (l + dx).clamp(0.0, r - minW).toDouble();
+      } else {
+        r = (r + dx).clamp(l + minW, 1.0).toDouble();
+      }
+      if (isTop) {
+        t = (t + dy).clamp(0.0, b - minH).toDouble();
+      } else {
+        b = (b + dy).clamp(t + minH, 1.0).toDouble();
+      }
+    } else {
+      final k = ratio * (widget.media.height / widget.media.width);
+      final ax = isLeft ? r : l;
+      final ay = isTop ? b : t;
+      final desiredW = isLeft ? r - (start.cropLeft + dx) : (start.cropRight + dx) - l;
+      final desiredH = isTop ? b - (start.cropTop + dy) : (start.cropBottom + dy) - t;
+      var w = math.max(desiredW, desiredH * k);
+      final maxWByX = isLeft ? ax : 1.0 - ax;
+      final maxHByY = isTop ? ay : 1.0 - ay;
+      final maxW = math.min(maxWByX, maxHByY * k);
+      final minWByH = math.max(minW, k * minH);
+      w = w.clamp(minWByH, math.max(minWByH, maxW)).toDouble();
+      final h = w / k;
+      l = isLeft ? ax - w : ax;
+      r = isLeft ? ax : ax + w;
+      t = isTop ? ay - h : ay;
+      b = isTop ? ay : ay + h;
+    }
+    _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
+  }
+
+  // ---- Build --------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final media = widget.media;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildTopBar(),
+          const SizedBox(height: 10),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _buildPreviewPane()),
+                const SizedBox(width: 12),
+                SizedBox(width: 252, child: _buildSidePanel()),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 188,
+            child: _TimelineEditor(
+              controller: widget.controller,
+              path: widget.path,
+              media: media,
+              playhead: _playhead,
+              trimStart: _edit.trimRange(_duration).$1,
+              trimEnd: _edit.trimRange(_duration).$2,
+              playing: _playing,
+              onPlayhead: _setPlayhead,
+              onTrimChanged: _setTrimRange,
+              onTogglePlay: _togglePlayback,
+              onSetStartHere: _setStartHere,
+              onSetEndHere: _setEndHere,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    final modified = !_edit.isDefault;
+    return Row(
+      children: [
+        SecondaryButton(
+          label: S.editBackToCompress,
+          icon: Icons.arrow_back_rounded,
+          height: 34,
+          fontSize: 12.2,
+          horizontalPadding: 11,
+          onPressed: _close,
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      S.editModeTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: ClipColors.text, height: 1.1),
+                    ),
+                  ),
+                  if (modified) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: ClipColors.accentSoft,
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(color: ClipColors.accentBorder),
+                      ),
+                      child: Text(
+                        S.editButtonModified,
+                        style: const TextStyle(fontSize: 9.6, fontWeight: FontWeight.w700, color: ClipColors.accentDark),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.path,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.2, color: ClipColors.muted, fontWeight: FontWeight.w500),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreviewPane() {
+    final media = widget.media;
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F131B),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: const Color(0xFF242C3C)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final availW = math.max(40.0, constraints.maxWidth - 24);
+          final availH = math.max(40.0, constraints.maxHeight - 24);
+          final aspect = media.width / media.height;
+          double fw = availW;
+          double fh = fw / aspect;
+          if (fh > availH) {
+            fh = availH;
+            fw = fh * aspect;
+          }
+          final frameSize = Size(fw, fh);
+          _previewFrameSize = frameSize;
+          final left = (constraints.maxWidth - fw) / 2;
+          final top = (constraints.maxHeight - fh) / 2;
+          final cropRect = Rect.fromLTRB(
+            _edit.cropLeft * fw,
+            _edit.cropTop * fh,
+            _edit.cropRight * fw,
+            _edit.cropBottom * fh,
+          );
+          Widget handle(String corner, double cx, double cy, MouseCursor cursor) {
+            return Positioned(
+              left: (cx - 6).clamp(0.0, math.max(0.0, fw - 12)).toDouble(),
+              top: (cy - 6).clamp(0.0, math.max(0.0, fh - 12)).toDouble(),
+              child: MouseRegion(
+                cursor: cursor,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onPanStart: (_) => _startCropResize(corner),
+                  onPanUpdate: (details) => _updateCropDrag(details.delta),
+                  onPanEnd: (_) => _endCropDrag(),
+                  onPanCancel: _endCropDrag,
+                  child: Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(2),
+                      border: Border.all(color: ClipColors.accent, width: 1.6),
+                      boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4)],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return Stack(
+            children: [
+              Positioned(
+                left: left,
+                top: top,
+                width: fw,
+                height: fh,
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  fit: StackFit.expand,
+                  children: [
+                    ColoredBox(
+                      color: const Color(0xFF161B26),
+                      child: _previewBytes != null
+                          ? Image.memory(
+                              _previewBytes!,
+                              fit: BoxFit.fill,
+                              gaplessPlayback: true,
+                              filterQuality: FilterQuality.medium,
+                            )
+                          : const SizedBox.expand(),
+                    ),
+                    CustomPaint(painter: _CropOverlayPainter(cropRect: cropRect)),
+                    Positioned.fromRect(
+                      rect: cropRect,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.move,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanStart: (_) => _startCropMove(),
+                          onPanUpdate: (details) => _updateCropDrag(details.delta),
+                          onPanEnd: (_) => _endCropDrag(),
+                          onPanCancel: _endCropDrag,
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                    ),
+                    handle('tl', cropRect.left, cropRect.top, SystemMouseCursors.resizeUpLeft),
+                    handle('tr', cropRect.right, cropRect.top, SystemMouseCursors.resizeUpRight),
+                    handle('bl', cropRect.left, cropRect.bottom, SystemMouseCursors.resizeDownLeft),
+                    handle('br', cropRect.right, cropRect.bottom, SystemMouseCursors.resizeDownRight),
+                    if (!_previewSynced)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: _previewBytes == null ? 0.45 : 0.38),
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    S.editSyncingFrame,
+                                    style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Tooltip(
+                        message: _previewSynced ? S.editFrameSynced : S.editSyncingFrame,
+                        waitDuration: const Duration(milliseconds: 400),
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: const Color(0xB30B0F16),
+                            borderRadius: BorderRadius.circular(3),
+                            border: Border.all(
+                              color: _previewSynced
+                                  ? const Color(0xFF62D19A).withValues(alpha: 0.7)
+                                  : const Color(0xFFFFB74D).withValues(alpha: 0.7),
+                            ),
+                          ),
+                          alignment: Alignment.center,
+                          child: _previewSynced
+                              ? const Icon(Icons.check_rounded, size: 15, color: Color(0xFF62D19A))
+                              : const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFFFB74D)),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSidePanel() {
+    final media = widget.media;
+    final crop = _edit.cropPixels(media.width, media.height);
+    final cropSummary = _edit.hasCrop
+        ? '${media.width}×${media.height} → ${crop.width}×${crop.height}'
+        : '${media.width}×${media.height}';
+    final range = _edit.trimRange(_duration);
+    final segmentSummary =
+        '${formatEditTime(range.$1)} – ${formatEditTime(range.$2)} (${formatEditTime(range.$2 - range.$1)})';
+    return Container(
+      decoration: cardDecoration(radius: 4, elevated: true),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              S.editCropTitle,
+              style: const TextStyle(fontSize: 12.8, fontWeight: FontWeight.w800, color: ClipColors.text, height: 1.1),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              S.editAspectLabel,
+              style: const TextStyle(fontSize: 9.4, fontWeight: FontWeight.w700, letterSpacing: 0.7, color: ClipColors.muted),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: [
+                for (final aspect in kCropAspectPresets)
+                  _AspectChip(
+                    label: aspect == 'original'
+                        ? S.editAspectOriginal
+                        : aspect == 'free'
+                            ? S.editAspectFree
+                            : aspect,
+                    selected: _edit.cropAspect == aspect,
+                    onTap: () => _setCropAspect(aspect),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SecondaryButton(
+              label: S.editCropReset,
+              icon: Icons.crop_free_rounded,
+              height: 30,
+              fontSize: 11.4,
+              iconSize: 14,
+              horizontalPadding: 9,
+              onPressed: _edit.hasCrop || _edit.cropAspect != 'original' ? _resetCrop : null,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              S.editCropHint,
+              style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, height: 1.32, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: ClipColors.divider),
+            const SizedBox(height: 9),
+            Text(
+              S.editCropSummary(cropSummary),
+              style: const TextStyle(fontSize: 11.4, color: ClipColors.textSecondary, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              S.editSegmentSummary(segmentSummary),
+              style: const TextStyle(fontSize: 11.4, color: ClipColors.textSecondary, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: ClipColors.divider),
+            const SizedBox(height: 9),
+            Text(
+              S.editEditsSessionHint,
+              style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, height: 1.32, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 9),
+            SizedBox(
+              width: double.infinity,
+              child: SecondaryButton(
+                label: S.editResetFile,
+                icon: Icons.restart_alt_rounded,
+                height: 32,
+                fontSize: 11.6,
+                iconSize: 14.5,
+                onPressed: _edit.isDefault ? null : _resetFileEdit,
+              ),
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              child: SecondaryButton(
+                label: S.editResetAllCount(widget.controller.editCount),
+                icon: Icons.delete_sweep_outlined,
+                height: 32,
+                fontSize: 11.6,
+                iconSize: 14.5,
+                onPressed: widget.controller.editCount == 0 ? null : _resetAllEdits,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AspectChip extends StatelessWidget {
+  const _AspectChip({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? ClipColors.accentSoft : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(3),
+        side: BorderSide(color: selected ? ClipColors.accentBorder : ClipColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: selected ? ClipColors.accentSoft : const Color(0xFFF3F5F8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.0,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? ClipColors.accentDark : ClipColors.textSecondary,
+              height: 1.1,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CropOverlayPainter extends CustomPainter {
+  const _CropOverlayPainter({required this.cropRect});
+
+  final Rect cropRect;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final full = Offset.zero & size;
+    final rect = Rect.fromLTRB(
+      cropRect.left.clamp(0.0, size.width),
+      cropRect.top.clamp(0.0, size.height),
+      cropRect.right.clamp(0.0, size.width),
+      cropRect.bottom.clamp(0.0, size.height),
+    );
+    final outside = Path.combine(PathOperation.difference, Path()..addRect(full), Path()..addRect(rect));
+    canvas.drawPath(outside, Paint()..color = const Color(0x99000000));
+    final border = Paint()
+      ..color = Colors.white.withValues(alpha: 0.92)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    canvas.drawRect(rect, border);
+    final grid = Paint()
+      ..color = Colors.white.withValues(alpha: 0.32)
+      ..strokeWidth = 0.7;
+    for (var i = 1; i <= 2; i++) {
+      final x = rect.left + rect.width * i / 3;
+      final y = rect.top + rect.height * i / 3;
+      canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), grid);
+      canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), grid);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) => oldDelegate.cropRect != cropRect;
+}
+
+/// Zoomable/pannable trim timeline with asynchronous thumbnails, selection
+/// handles and an independent playhead (click/drag on the ruler).
+class _TimelineEditor extends StatefulWidget {
+  const _TimelineEditor({
+    required this.controller,
+    required this.path,
+    required this.media,
+    required this.playhead,
+    required this.trimStart,
+    required this.trimEnd,
+    required this.playing,
+    required this.onPlayhead,
+    required this.onTrimChanged,
+    required this.onTogglePlay,
+    required this.onSetStartHere,
+    required this.onSetEndHere,
+  });
+
+  final AppController controller;
+  final String path;
+  final MediaInfo media;
+  final double playhead;
+  final double trimStart;
+  final double trimEnd;
+  final bool playing;
+  final ValueChanged<double> onPlayhead;
+  final void Function(double start, double end) onTrimChanged;
+  final VoidCallback onTogglePlay;
+  final VoidCallback onSetStartHere;
+  final VoidCallback onSetEndHere;
+
+  @override
+  State<_TimelineEditor> createState() => _TimelineEditorState();
+}
+
+class _TimelineEditorState extends State<_TimelineEditor> {
+  final ScrollController _scroll = ScrollController();
+  double _viewportWidth = 0;
+  double _pps = 0;
+  double _scrollOffset = 0;
+  bool _fitMode = true;
+
+  double _dragTrimStart = 0;
+  double _dragTrimEnd = 0;
+  double _dragValue = 0;
+  bool _draggingStart = false;
+  bool _draggingEnd = false;
+
+  double get _duration => math.max(0.1, widget.media.durationSeconds);
+  double get _minPps => _viewportWidth / _duration;
+  double get _maxPps => math.max(_minPps, 420.0);
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final offset = _scroll.offset;
+    if ((offset - _scrollOffset).abs() > 0.5) {
+      setState(() {
+        _scrollOffset = offset;
+      });
+    }
+  }
+
+  void _applyZoom(double nextPps) {
+    if (_viewportWidth <= 0) return;
+    final clamped = nextPps.clamp(_minPps, _maxPps).toDouble();
+    final oldPps = _pps <= 0 ? _minPps : _pps;
+    final centerPx = _scroll.hasClients ? _scroll.offset + _viewportWidth / 2 : _viewportWidth / 2;
+    final centerTime = (centerPx / oldPps).clamp(0.0, _duration).toDouble();
+    setState(() {
+      _pps = clamped;
+      _fitMode = (clamped - _minPps).abs() < 0.01;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final target = (centerTime * clamped - _viewportWidth / 2)
+          .clamp(0.0, _scroll.position.maxScrollExtent)
+          .toDouble();
+      _scroll.jumpTo(target);
+    });
+  }
+
+  void _fitToWidth() {
+    if (_viewportWidth <= 0) return;
+    setState(() {
+      _pps = _minPps;
+      _fitMode = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(0);
+    });
+  }
+
+  double _niceStep(double targetPx) {
+    const steps = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0];
+    for (final step in steps) {
+      if (step * _pps >= targetPx) return step;
+    }
+    return steps.last;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final trimStart = widget.trimStart.clamp(0.0, _duration).toDouble();
+    final trimEnd = widget.trimEnd.clamp(trimStart, _duration).toDouble();
+    final playhead = widget.playhead.clamp(0.0, _duration).toDouble();
+    return Container(
+      decoration: cardDecoration(radius: 4, elevated: true),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              _RoundIconButton(
+                icon: widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                tooltip: widget.playing ? S.editPause : S.editPlay,
+                onTap: widget.onTogglePlay,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${formatEditTime(playhead)} / ${formatEditTime(_duration)}',
+                style: const TextStyle(
+                  fontSize: 11.8,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.text,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(width: 10),
+              SecondaryButton(
+                label: S.editSegmentStart,
+                icon: Icons.first_page_rounded,
+                height: 28,
+                fontSize: 11.2,
+                iconSize: 14,
+                horizontalPadding: 8,
+                onPressed: widget.onSetStartHere,
+              ),
+              const SizedBox(width: 5),
+              SecondaryButton(
+                label: S.editSegmentEnd,
+                icon: Icons.last_page_rounded,
+                height: 28,
+                fontSize: 11.2,
+                iconSize: 14,
+                horizontalPadding: 8,
+                onPressed: widget.onSetEndHere,
+              ),
+              const Spacer(),
+              IconAction(
+                icon: Icons.zoom_out_rounded,
+                tooltip: S.editZoomOut,
+                size: 28,
+                iconSize: 17,
+                onPressed: () => _applyZoom(_pps / 1.5),
+              ),
+              IconAction(
+                icon: Icons.zoom_in_rounded,
+                tooltip: S.editZoomIn,
+                size: 28,
+                iconSize: 17,
+                onPressed: () => _applyZoom(_pps * 1.5),
+              ),
+              const SizedBox(width: 4),
+              SecondaryButton(
+                label: S.editZoomFit,
+                icon: Icons.fit_screen_rounded,
+                height: 28,
+                fontSize: 11.0,
+                iconSize: 14,
+                horizontalPadding: 8,
+                onPressed: _fitToWidth,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final vw = math.max(80.0, constraints.maxWidth);
+                if (_viewportWidth != vw) {
+                  final refit = _fitMode || _viewportWidth <= 0;
+                  _viewportWidth = vw;
+                  if (refit) {
+                    _pps = _minPps;
+                  } else {
+                    _pps = _pps.clamp(_minPps, _maxPps).toDouble();
+                  }
+                  if (_pps <= 0) _pps = _minPps;
+                }
+                final height = math.max(60.0, constraints.maxHeight);
+                final contentWidth = math.max(vw, _duration * _pps);
+                final contentHeight = height;
+                const rulerHeight = 26.0;
+                const thumbTop = 34.0;
+                final thumbHeight = math.max(36.0, contentHeight - thumbTop - 10);
+                final tileStep = _niceStep(92.0);
+                final tileWidth = math.max(28.0, tileStep * _pps);
+                final tileCount = math.max(1, (_duration / tileStep).ceil());
+                final visibleStart = math.max(0, (_scrollOffset / tileWidth).floor() - 1);
+                final visibleEnd =
+                    math.min(tileCount, ((_scrollOffset + _viewportWidth) / tileWidth).ceil() + 1);
+                final startX = trimStart * _pps;
+                final endX = trimEnd * _pps;
+                final playX = playhead * _pps;
+                final rulerStep = _niceStep(70.0);
+                final handleWidth = 10.0;
+                final startHandleLeft = (startX - handleWidth / 2).clamp(0.0, math.max(0.0, contentWidth - handleWidth)).toDouble();
+                final endHandleLeft = (endX - handleWidth / 2).clamp(0.0, math.max(0.0, contentWidth - handleWidth)).toDouble();
+                final thumbnails = <Widget>[];
+                for (var i = visibleStart; i < visibleEnd; i++) {
+                  final time = i * tileStep;
+                  if (time > _duration) break;
+                  thumbnails.add(Positioned(
+                    left: i * tileWidth,
+                    top: thumbTop,
+                    width: tileWidth,
+                    height: thumbHeight,
+                    child: _TimelineThumb(
+                      key: ValueKey('${widget.path}|${time.toStringAsFixed(3)}'),
+                      controller: widget.controller,
+                      path: widget.path,
+                      time: time,
+                      width: tileWidth,
+                      height: thumbHeight,
+                    ),
+                  ));
+                }
+                return Scrollbar(
+                  controller: _scroll,
+                  thumbVisibility: true,
+                  thickness: 6,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: contentWidth,
+                      height: contentHeight,
+                      child: Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          const Positioned.fill(child: ColoredBox(color: Color(0xFFF3F5F8))),
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            width: contentWidth,
+                            height: rulerHeight,
+                            child: CustomPaint(
+                              painter: _RulerPainter(
+                                duration: _duration,
+                                pps: _pps,
+                                step: rulerStep,
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            width: contentWidth,
+                            height: rulerHeight,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) => widget.onPlayhead((d.localPosition.dx / _pps).clamp(0.0, _duration)),
+                              onPanStart: (d) => widget.onPlayhead((d.localPosition.dx / _pps).clamp(0.0, _duration)),
+                              onPanUpdate: (d) => widget.onPlayhead((d.localPosition.dx / _pps).clamp(0.0, _duration)),
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                          ),
+                          ...thumbnails,
+                          // Dim parts outside the export segment.
+                          if (startX > 0)
+                            Positioned(
+                              left: 0,
+                              top: thumbTop,
+                              width: startX,
+                              height: thumbHeight,
+                              child: const IgnorePointer(child: ColoredBox(color: Color(0x8C0F1420))),
+                            ),
+                          if (endX < contentWidth)
+                            Positioned(
+                              left: endX,
+                              top: thumbTop,
+                              width: math.max(0.0, contentWidth - endX),
+                              height: thumbHeight,
+                              child: const IgnorePointer(child: ColoredBox(color: Color(0x8C0F1420))),
+                            ),
+                          // Selection frame.
+                          Positioned(
+                            left: startX,
+                            top: thumbTop - 2,
+                            width: math.max(1.0, endX - startX),
+                            height: thumbHeight + 4,
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: ClipColors.accent, width: 1.6),
+                                  color: ClipColors.accent.withValues(alpha: 0.06),
+                                ),
+                              ),
+                            ),
+                          ),
+                          // Selection handles.
+                          _buildTrimHandle(
+                            left: startHandleLeft,
+                            top: thumbTop - 3,
+                            height: thumbHeight + 6,
+                            width: handleWidth,
+                            onStart: () {
+                              _draggingStart = true;
+                              _draggingEnd = false;
+                              _dragTrimStart = trimStart;
+                              _dragTrimEnd = trimEnd;
+                              _dragValue = trimStart;
+                            },
+                            onUpdate: (delta) {
+                              if (!_draggingStart) return;
+                              _dragValue = (_dragValue + delta / _pps).clamp(0.0, math.max(0.0, _dragTrimEnd - 0.05)).toDouble();
+                              widget.onTrimChanged(_dragValue, _dragTrimEnd);
+                            },
+                            onEnd: () {
+                              _draggingStart = false;
+                            },
+                          ),
+                          _buildTrimHandle(
+                            left: endHandleLeft,
+                            top: thumbTop - 3,
+                            height: thumbHeight + 6,
+                            width: handleWidth,
+                            onStart: () {
+                              _draggingEnd = true;
+                              _draggingStart = false;
+                              _dragTrimStart = trimStart;
+                              _dragTrimEnd = trimEnd;
+                              _dragValue = trimEnd;
+                            },
+                            onUpdate: (delta) {
+                              if (!_draggingEnd) return;
+                              _dragValue = (_dragValue + delta / _pps).clamp(math.min(_duration, _dragTrimStart + 0.05), _duration).toDouble();
+                              widget.onTrimChanged(_dragTrimStart, _dragValue);
+                            },
+                            onEnd: () {
+                              _draggingEnd = false;
+                            },
+                          ),
+                          // Playhead line + knob.
+                          Positioned(
+                            left: playX - 1,
+                            top: 0,
+                            width: 2,
+                            height: contentHeight,
+                            child: const IgnorePointer(child: ColoredBox(color: Color(0xFFE5484D))),
+                          ),
+                          Positioned(
+                            left: (playX - 8).clamp(0.0, math.max(0.0, contentWidth - 16)).toDouble(),
+                            top: 0,
+                            child: const IgnorePointer(
+                              child: Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFFE5484D)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrimHandle({
+    required double left,
+    required double top,
+    required double height,
+    required double width,
+    required VoidCallback onStart,
+    required ValueChanged<double> onUpdate,
+    required VoidCallback onEnd,
+  }) {
+    return Positioned(
+      left: left,
+      top: top,
+      width: width,
+      height: height,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.resizeLeftRight,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (_) => onStart(),
+          onPanUpdate: (details) => onUpdate(details.delta.dx),
+          onPanEnd: (_) => onEnd(),
+          onPanCancel: onEnd,
+          child: Container(
+            decoration: BoxDecoration(
+              color: ClipColors.accent,
+              borderRadius: BorderRadius.circular(2),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.75), width: 1),
+            ),
+            alignment: Alignment.center,
+            child: Container(
+              width: 2,
+              height: math.min(26.0, height * 0.45),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundIconButton extends StatelessWidget {
+  const _RoundIconButton({required this.icon, required this.tooltip, required this.onTap});
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 450),
+      child: Material(
+        color: ClipColors.accent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: Colors.white.withValues(alpha: 0.12),
+          child: SizedBox(
+            width: 30,
+            height: 28,
+            child: Icon(icon, size: 19, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RulerPainter extends CustomPainter {
+  const _RulerPainter({required this.duration, required this.pps, required this.step});
+
+  final double duration;
+  final double pps;
+  final double step;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFFFAFBFC));
+    canvas.drawLine(
+      Offset(0, size.height - 0.5),
+      Offset(size.width, size.height - 0.5),
+      Paint()
+        ..color = ClipColors.border
+        ..strokeWidth = 1,
+    );
+    final tickPaint = Paint()
+      ..color = const Color(0xFF9AA4B5)
+      ..strokeWidth = 1;
+    final labelStyle = const TextStyle(fontSize: 9.2, color: ClipColors.muted, fontWeight: FontWeight.w600);
+    var t = 0.0;
+    var guard = 0;
+    while (t <= duration + 0.0001 && guard < 5000) {
+      guard++;
+      final x = t * pps;
+      canvas.drawLine(Offset(x, size.height - 8), Offset(x, size.height), tickPaint);
+      final tp = TextPainter(
+        text: TextSpan(text: formatEditClock(t), style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(x + 3, 5));
+      t += step;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RulerPainter oldDelegate) =>
+      oldDelegate.duration != duration || oldDelegate.pps != pps || oldDelegate.step != step;
+}
+
+class _TimelineThumb extends StatefulWidget {
+  const _TimelineThumb({
+    super.key,
+    required this.controller,
+    required this.path,
+    required this.time,
+    required this.width,
+    required this.height,
+  });
+
+  final AppController controller;
+  final String path;
+  final double time;
+  final double width;
+  final double height;
+
+  @override
+  State<_TimelineThumb> createState() => _TimelineThumbState();
+}
+
+class _TimelineThumbState extends State<_TimelineThumb> {
+  late Future<Uint8List?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<Uint8List?> _load() =>
+      widget.controller.frameAt(widget.path, widget.time, maxWidth: 192, priority: false);
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Color(0xFF1B2230),
+        border: Border(right: BorderSide(color: Color(0x33000000))),
+      ),
+      child: FutureBuilder<Uint8List?>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.hasData && snapshot.data != null) {
+            return Image.memory(
+              snapshot.data!,
+              width: widget.width,
+              height: widget.height,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.low,
+            );
+          }
+          final waiting = snapshot.connectionState == ConnectionState.waiting;
+          return Center(
+            child: waiting
+                ? const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 1.5, color: Color(0xFF7F8DA8)),
+                  )
+                : const Icon(Icons.movie_outlined, size: 17, color: Color(0xFF7F8DA8)),
+          );
+        },
+      ),
+    );
+  }
+}
