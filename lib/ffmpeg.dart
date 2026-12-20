@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 
 import 'cancellation.dart';
+import 'config_store.dart';
 import 'formatting.dart';
 import 'l10n.dart';
 import 'logger.dart';
@@ -18,6 +19,14 @@ class FfmpegTools {
 }
 
 class FfmpegLocator {
+  /// On Android the executables are bundled as native libraries and live in
+  /// applicationInfo.nativeLibraryDir, where the OS allows executing them.
+  static String? androidNativeLibraryDir;
+
+  static void setAndroidNativeLibraryDir(String? dir) {
+    androidNativeLibraryDir = (dir == null || dir.trim().isEmpty) ? null : dir.trim();
+  }
+
   /// Finds an executable either by path or by scanning PATH.
   static String? findExecutable(String configured) {
     var candidate = configured.trim();
@@ -63,6 +72,14 @@ class FfmpegLocator {
   }
 
   static FfmpegTools resolve(AppConfig config) {
+    if (Platform.isAndroid && androidNativeLibraryDir != null) {
+      final dir = androidNativeLibraryDir!;
+      final bundledFfmpeg = p.join(dir, 'libvcffmpeg.so');
+      final bundledProbe = p.join(dir, 'libvcffprobe.so');
+      if (File(bundledFfmpeg).existsSync() && File(bundledProbe).existsSync()) {
+        return FfmpegTools(ffmpeg: bundledFfmpeg, ffprobe: bundledProbe);
+      }
+    }
     final ffmpeg = findExecutable(config.ffmpegPath);
     if (ffmpeg == null) {
       throw Clip8Exception(S.ffmpegNotFound(config.ffmpegPath));
@@ -495,7 +512,8 @@ class CompressionService {
     token.throwIfCancelled();
 
     await Directory(outputDir).create(recursive: true);
-    final tempDir = await Directory.systemTemp.createTemp('videocompressor_pass_');
+    await Directory(AppRuntimePaths.tempPath).create(recursive: true);
+    final tempDir = await Directory(AppRuntimePaths.tempPath).createTemp('videocompressor_pass_');
     final nonce = '${DateTime.now().microsecondsSinceEpoch}_${math.Random().nextInt(0x7fffffff)}';
     final tempOut = p.join(outputDir, '.videocompressor_tmp_$nonce.mp4');
 

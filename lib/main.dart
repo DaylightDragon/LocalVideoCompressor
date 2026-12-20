@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
@@ -12,8 +14,10 @@ import 'desktop/autostart_service.dart';
 import 'desktop/hotkey_service.dart';
 import 'desktop/single_instance.dart';
 import 'desktop/tray_service.dart';
+import 'ffmpeg.dart';
 import 'l10n.dart';
 import 'logger.dart';
+import 'platform/android_native.dart';
 
 class _MainWindowListener with WindowListener {
   _MainWindowListener(this.onClose);
@@ -39,6 +43,11 @@ Future<void> main(List<String> args) async {
           ? override!
           : resolveLanguageCode(systemLocale);
   S = AppStrings.forLanguageCode(languageCode);
+
+  if (Platform.isAndroid) {
+    await _runAndroid(args, systemLocale);
+    return;
+  }
 
   final paths = AppPaths.resolve();
   final log = Clip8Log(paths.logFile);
@@ -211,5 +220,45 @@ Future<void> main(List<String> args) async {
     }
   });
 
+  runApp(Clip8App(controller: controller));
+}
+
+/// Mobile bootstrap: no desktop window/tray/hotkey/autostart services, app
+/// files live in path_provider directories and FFmpeg comes from the bundled
+/// native libraries extracted into nativeLibraryDir.
+Future<void> _runAndroid(List<String> args, Locale systemLocale) async {
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Color(0xFFF1F2F4),
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
+
+  final support = await getApplicationSupportDirectory();
+  final temp = await getTemporaryDirectory();
+  Directory? external;
+  try {
+    external = await getExternalStorageDirectory();
+  } catch (_) {}
+  AppRuntimePaths.supportDir = support;
+  AppRuntimePaths.tempDir = temp;
+  AppRuntimePaths.externalFilesDir = external;
+
+  final nativeLibraryDir = await AndroidNative.init();
+  FfmpegLocator.setAndroidNativeLibraryDir(nativeLibraryDir);
+
+  final paths = AppPaths.resolve();
+  final log = Clip8Log(paths.logFile);
+  log.info(
+    '--- VideoCompressor Android startup (${Platform.operatingSystem} '
+    '${Platform.version.split(' ').first}, locale=${systemLocale.toLanguageTag()}, '
+    'ui=${S.languageCode}, nativeLib=$nativeLibraryDir) ---',
+  );
+
+  final controller = AppController(paths: paths, log: log);
+  await controller.init();
   runApp(Clip8App(controller: controller));
 }

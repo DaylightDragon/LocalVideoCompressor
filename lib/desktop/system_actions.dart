@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../logger.dart';
+import '../platform/android_native.dart';
 
 /// OS integration that does not need a plugin: opening folders, revealing the
 /// result, launching Discord via its URI scheme.
@@ -14,6 +15,7 @@ class SystemActions {
 
   Future<void> openFolder(String folder) async {
     await Directory(folder).create(recursive: true);
+    if (Platform.isAndroid) return;
     if (Platform.isWindows) {
       await Process.start('explorer.exe', [folder.replaceAll('/', '\\')], mode: ProcessStartMode.detached);
     } else if (Platform.isMacOS) {
@@ -26,6 +28,10 @@ class SystemActions {
   Future<void> revealFile(String filePath) async {
     if (!await File(filePath).exists()) {
       await openFolder(p.dirname(filePath));
+      return;
+    }
+    if (Platform.isAndroid) {
+      await AndroidNative.shareFile(filePath);
       return;
     }
     if (Platform.isWindows) {
@@ -48,6 +54,10 @@ class SystemActions {
   /// Opens any file with the OS-default application (for videos — the system
   /// media player). Never blocks the UI; the player runs as its own process.
   Future<void> openFile(String filePath) async {
+    if (Platform.isAndroid) {
+      await AndroidNative.openFile(filePath);
+      return;
+    }
     if (Platform.isWindows) {
       await Process.start(
         'explorer.exe',
@@ -70,6 +80,7 @@ class SystemActions {
     } catch (error) {
       _log?.error('launchUrl($url) failed', error);
     }
+    if (Platform.isAndroid) return;
     if (Platform.isWindows) {
       await Process.start('explorer.exe', [url], mode: ProcessStartMode.detached);
     } else if (Platform.isMacOS) {
@@ -88,6 +99,7 @@ class SystemActions {
     } catch (error) {
       _log?.error('launchUrl(discord) failed', error);
     }
+    if (Platform.isAndroid) return false;
     // Fallback for setups where url_launcher does not dispatch custom schemes.
     try {
       if (Platform.isWindows) {

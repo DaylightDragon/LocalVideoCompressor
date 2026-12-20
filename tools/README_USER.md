@@ -4,6 +4,31 @@ Portable Windows x64 build. VideoCompressor compresses a video into an MP4
 (H.264 + AAC) that fits a chosen size limit (20 MB by default) — convenient
 for Discord and other messengers. **Originals are never modified.**
 
+## Android notes
+
+The Android build uses the same app with a touch-friendly layout: Files and
+YouTube / Shorts tabs, pinned folders (Camera and Downloads by default, "Add"
+picks more), compact settings, editor, progress and result screens.
+
+- **Files tab permission:** browsing all device videos requires "All files
+  access" (Android 11+ system settings screen; storage permission on older
+  versions). Without it the browser frame stays in place and shows "Allow
+  access" plus "Pick file" — the system picker still lets you choose a
+  single video (it is copied into app storage) and compress/edit it normally.
+- **YouTube / Shorts:** works without storage permission. Downloads are kept
+  inside the app's private folder and listed under "Downloaded".
+- **Result screen:** "Copy file" puts a file URI on the system clipboard
+  (Android 13+ shows the clipboard preview); "Share" opens the system share
+  sheet; "Save to Pictures" writes to `Pictures/VideoCompressor` via
+  MediaStore (no permission needed on Android 10+).
+- **Editor playback on emulators:** video preview falls back to refreshed
+  FFmpeg frames while audio/timeline are driven by the player; real phones
+  use hardware video output.
+- **Bundled tools:** FFmpeg/ffprobe and yt-dlp (with Python) are included in
+  the APK; no separate FFmpeg or yt-dlp installation is needed. An internet
+  connection is required for YouTube metadata/download (yt-dlp may update
+  itself on first use).
+
 ## Linux package notes
 
 This Linux bundle is built with `tools/build_linux.sh` on a Linux host.

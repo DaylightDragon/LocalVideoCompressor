@@ -9,6 +9,7 @@ import 'formatting.dart';
 import 'l10n.dart';
 import 'logger.dart';
 import 'models.dart';
+import 'platform/android_native.dart';
 
 /// YouTube URL helpers. Supports watch, youtu.be, Shorts, live, embed, v,
 /// m.youtube.com, music.youtube.com and youtube-nocookie.com links, including
@@ -1311,8 +1312,12 @@ double? _asDouble(dynamic value) {
 
 /// Locates yt-dlp: configured path/PATH first, then the executable shipped
 /// next to VideoCompressor.exe (and a few development/build fallbacks).
+/// On Android the in-process youtubedl library backs the same code paths.
+const String kAndroidYtDlpSentinel = 'android:youtubedl';
+
 class YtDlpLocator {
   static String? find(AppConfig config) {
+    if (Platform.isAndroid) return kAndroidYtDlpSentinel;
     final configured = config.ytDlpPath.trim().isEmpty ? 'yt-dlp' : config.ytDlpPath.trim();
     final direct = FfmpegLocator.findExecutable(configured);
     if (direct != null) return direct;
@@ -1458,6 +1463,7 @@ class YouTubeDownloadProgress {
 
 class YouTubeDownloadTask {
   Process? _process;
+  String? _androidTaskId;
   bool _cancelled = false;
 
   bool get cancelled => _cancelled;
@@ -1467,6 +1473,10 @@ class YouTubeDownloadTask {
     try {
       _process?.kill();
     } catch (_) {}
+    final androidTaskId = _androidTaskId;
+    if (androidTaskId != null) {
+      unawaited(AndroidNative.ytDlpCancel(androidTaskId));
+    }
   }
 
   void _bind(Process process) {
@@ -1476,6 +1486,11 @@ class YouTubeDownloadTask {
         process.kill();
       } catch (_) {}
     }
+  }
+
+  void _bindAndroid(String taskId) {
+    _androidTaskId = taskId;
+    if (_cancelled) unawaited(AndroidNative.ytDlpCancel(taskId));
   }
 }
 
@@ -2088,32 +2103,48 @@ class YtDlpService {
     Directory? watchDir,
     bool multiPiece = false,
   }) async {
-    Process process;
-    try {
-      process = await Process.start(executable, args, runInShell: false);
-    } catch (error) {
-      return _DownloadOutcome(-1, null, '$error');
-    }
-    task._bind(process);
-
+    Process? process;
+    Future<AndroidYtDlpResult>? androidRun;
+    Future<void>? stdoutDone;
+    Future<void>? stderrDone;
     final errorBuffer = StringBuffer();
     String? finalPath;
     final lineController = StreamController<String>();
-    final stdoutDone = process.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(lineController.add)
-        .asFuture<void>();
-    final stderrDone = process.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-      if (line.contains('VC_PROGRESS|') || line.contains('VC_FILE|')) {
-        lineController.add(line);
-      } else if (line.trim().isNotEmpty) {
-        errorBuffer.writeln(line);
+
+    if (Platform.isAndroid) {
+      try {
+        await AndroidNative.initYtDlp();
+      } catch (error) {
+        return _DownloadOutcome(-1, null, '$error');
       }
-    }).asFuture<void>();
+      final taskId = 'dl_${DateTime.now().microsecondsSinceEpoch}';
+      task._bindAndroid(taskId);
+      androidRun = AndroidNative.ytDlpExecute(args, taskId: taskId, onLine: (line) {
+        if (!lineController.isClosed) lineController.add(line);
+      });
+    } else {
+      try {
+        process = await Process.start(executable, args, runInShell: false);
+      } catch (error) {
+        return _DownloadOutcome(-1, null, '$error');
+      }
+      task._bind(process);
+      stdoutDone = process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(lineController.add)
+          .asFuture<void>();
+      stderrDone = process.stderr
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+        if (line.contains('VC_PROGRESS|') || line.contains('VC_FILE|')) {
+          lineController.add(line);
+        } else if (line.trim().isNotEmpty) {
+          errorBuffer.writeln(line);
+        }
+      }).asFuture<void>();
+    }
 
     var baseBytes = 0.0;
     var baseExact = true;
@@ -2294,8 +2325,19 @@ class YtDlpService {
 
     int exitCode;
     try {
-      exitCode = await process.exitCode;
-      await Future.wait([stdoutDone, stderrDone]);
+      if (Platform.isAndroid) {
+        final result = await androidRun!;
+        exitCode = result.exitCode;
+        if (result.stderr.trim().isNotEmpty) errorBuffer.writeln(result.stderr);
+        if (result.exitCode != 0 && result.stderr.trim().isEmpty) {
+          errorBuffer.writeln(result.stdout);
+        }
+        // Let queued line callbacks reach lineController before closing it.
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      } else {
+        exitCode = await process!.exitCode;
+        await Future.wait([stdoutDone!, stderrDone!]);
+      }
     } catch (_) {
       exitCode = -1;
     } finally {
@@ -2310,6 +2352,27 @@ class YtDlpService {
     List<String> args, {
     required Duration timeout,
   }) async {
+    if (Platform.isAndroid) {
+      final taskId = 'info_${DateTime.now().microsecondsSinceEpoch}';
+      var timedOut = false;
+      try {
+        await AndroidNative.initYtDlp();
+        final result = await AndroidNative.ytDlpExecute(args, taskId: taskId)
+            .timeout(timeout, onTimeout: () async {
+          timedOut = true;
+          await AndroidNative.ytDlpCancel(taskId);
+          return const AndroidYtDlpResult(-1, '', 'timeout');
+        });
+        return _CapturedProcess(
+          result.exitCode,
+          result.stdout,
+          result.stderr,
+          timedOut: timedOut,
+        );
+      } catch (error) {
+        return _CapturedProcess(-1, '', '$error', timedOut: timedOut);
+      }
+    }
     Process process;
     try {
       process = await Process.start(executable, args, runInShell: false);

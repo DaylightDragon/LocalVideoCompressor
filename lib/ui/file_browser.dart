@@ -92,7 +92,7 @@ class FileBrowserState extends State<FileBrowser> {
   String? _highlightedPath;
   bool _loading = true;
   String? _error;
-  bool _onlyVideos = false;
+  bool _onlyVideos = Platform.isAndroid;
   bool _gridView = false;
   bool _youTubeMode = false;
 
@@ -115,6 +115,7 @@ class FileBrowserState extends State<FileBrowser> {
   double _gridMainExtent = 140;
 
   AppController get c => widget.controller;
+  bool get _mobile => Platform.isAndroid;
 
   @override
   void initState() {
@@ -227,6 +228,15 @@ class FileBrowserState extends State<FileBrowser> {
     } catch (_) {
       normalized = path;
     }
+    if (Platform.isAndroid) {
+      final root = p.normalize(AppRuntimePaths.androidSharedRoot);
+      if (_samePath(normalized, p.join(root, 'DCIM', 'Camera'))) {
+        return S.mobileCameraFolder;
+      }
+      if (_samePath(normalized, p.join(root, 'Download'))) {
+        return S.mobileDownloadsFolder;
+      }
+    }
     final base = p.basename(normalized);
     if (base.isEmpty) return path;
     var sameBase = 0;
@@ -310,7 +320,7 @@ class FileBrowserState extends State<FileBrowser> {
       unawaited(_navigateToDirectory(c.startFolder, recordHistory: true));
       return;
     }
-    if (c.youtubeNavigateToken != _lastYouTubeToken) {
+    if (!_mobile && c.youtubeNavigateToken != _lastYouTubeToken) {
       _lastYouTubeToken = c.youtubeNavigateToken;
       if (widget.enabled && mounted) {
         setState(() {
@@ -600,6 +610,12 @@ class FileBrowserState extends State<FileBrowser> {
           crumbs.add(_Crumb(segment, accumulated));
         }
       }
+    } else if (Platform.isAndroid) {
+      var accumulated = '';
+      for (final segment in _currentDir!.split('/').where((s) => s.isNotEmpty)) {
+        accumulated = '$accumulated/$segment';
+        crumbs.add(_Crumb(segment, accumulated));
+      }
     } else {
       crumbs.add(_Crumb(S.browserComputer, '/'));
       var accumulated = '';
@@ -615,6 +631,14 @@ class FileBrowserState extends State<FileBrowser> {
 
   void _handleTap(_BrowserEntry entry) {
     if (!widget.enabled) return;
+    if (_mobile) {
+      if (entry.isFolderLike) {
+        unawaited(_navigateToDirectory(entry.path));
+      } else {
+        _selectEntry(entry);
+      }
+      return;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final isDouble = _lastTapPath != null &&
         p.equals(_lastTapPath!, entry.path) &&
@@ -844,11 +868,12 @@ class FileBrowserState extends State<FileBrowser> {
       focusNode: _focusNode,
       onKeyEvent: _handleKey,
       child: Container(
-        decoration: cardDecoration(radius: 4, elevated: true),
+        decoration: cardDecoration(radius: _mobile ? 8 : 4, elevated: true),
         clipBehavior: Clip.antiAlias,
         child: Column(
           children: [
             _buildToolbar(),
+            if (_mobile && !_youTubeMode) _buildMobileFavoritesBar(),
             if (external != null)
               _ExternalSelectionBar(
                 entry: external,
@@ -862,7 +887,7 @@ class FileBrowserState extends State<FileBrowser> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildSidebar(),
+                  if (!_mobile) _buildSidebar(),
                   Expanded(
                     child: Opacity(
                       opacity: widget.enabled ? 1 : 0.55,
@@ -885,6 +910,7 @@ class FileBrowserState extends State<FileBrowser> {
   }
 
   Widget _buildToolbar() {
+    if (_mobile && !_youTubeMode) return _buildMobileToolbar();
     if (_youTubeMode) {
       return Container(
         height: 40,
@@ -1013,6 +1039,181 @@ class FileBrowserState extends State<FileBrowser> {
     );
   }
 
+  Widget _buildMobileFavoritesBar() {
+    final favorites = c.config.favoriteFolders;
+    final editable = widget.enabled && !_loading;
+    return Container(
+      height: 48,
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7F8FA),
+        border: Border(bottom: BorderSide(color: ClipColors.border)),
+      ),
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        children: [
+          for (final favorite in favorites)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: _MobilePinnedFolderChip(
+                label: _favoriteLabel(favorite),
+                active: _currentDir != null && _samePath(_currentDir!, favorite),
+                onTap: editable ? () => unawaited(_navigateToDirectory(favorite)) : null,
+                onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
+              ),
+            ),
+          _MobileAddFolderChip(
+            label: S.mobileAddFolder,
+            onTap: editable ? () => unawaited(_addFavoriteFolder()) : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileToolbar() {
+    final editable = widget.enabled && !_loading;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7F8FA),
+        border: Border(bottom: BorderSide(color: ClipColors.border)),
+      ),
+      child: Row(
+        children: [
+          IconAction(
+            icon: Icons.menu_rounded,
+            tooltip: S.browserPlacesHeading,
+            size: 36,
+            iconSize: 21,
+            onPressed: widget.enabled ? () => unawaited(_showPlacesSheet()) : null,
+          ),
+          IconAction(
+            icon: Icons.arrow_back_rounded,
+            tooltip: S.browserBackTooltip,
+            size: 36,
+            iconSize: 18,
+            onPressed: editable && _canGoBack ? () => unawaited(_goBack()) : null,
+          ),
+          IconAction(
+            icon: Icons.arrow_upward_rounded,
+            tooltip: S.browserUpTooltip,
+            size: 36,
+            iconSize: 18,
+            onPressed: editable && _canGoUp ? () => unawaited(_goUp()) : null,
+          ),
+          const SizedBox(width: 4),
+          Expanded(child: _buildBreadcrumb()),
+          IconAction(
+            icon: Icons.refresh_rounded,
+            tooltip: S.browserRefreshTooltip,
+            size: 36,
+            iconSize: 18,
+            onPressed: widget.enabled && !_loading ? () => unawaited(reload()) : null,
+          ),
+          PopupMenuButton<String>(
+            tooltip: '',
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.more_vert_rounded, size: 21, color: ClipColors.textSecondary),
+            onSelected: (value) {
+              switch (value) {
+                case 'open':
+                  if (_currentDir != null) unawaited(c.openFolderExternally(_currentDir!));
+                case 'copy':
+                  if (_currentDir != null) unawaited(_copyCurrentPath());
+                case 'filter':
+                  if (editable) {
+                    setState(() => _onlyVideos = !_onlyVideos);
+                  }
+                case 'view':
+                  if (widget.enabled) _changeView(!_gridView);
+              }
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'open',
+                enabled: editable && _currentDir != null,
+                height: 38,
+                child: Row(
+                  children: [
+                    const Icon(Icons.folder_open_rounded, size: 17, color: ClipColors.textSecondary),
+                    const SizedBox(width: 8),
+                    Text(S.browserOpenInFileManagerTooltip, style: _menuStyle),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'copy',
+                enabled: editable && _currentDir != null,
+                height: 38,
+                child: Row(
+                  children: [
+                    const Icon(Icons.content_copy_rounded, size: 16, color: ClipColors.textSecondary),
+                    const SizedBox(width: 8),
+                    Text(S.browserCopyPathTooltip, style: _menuStyle),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'filter',
+                enabled: widget.enabled && !_loading,
+                height: 38,
+                child: Row(
+                  children: [
+                    Icon(
+                      _onlyVideos ? Icons.filter_alt_rounded : Icons.filter_alt_off_outlined,
+                      size: 17,
+                      color: _onlyVideos ? ClipColors.accent : ClipColors.textSecondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(S.browserFilterVideos, style: _menuStyle),
+                    const Spacer(),
+                    if (_onlyVideos) const Icon(Icons.check_rounded, size: 16, color: ClipColors.accent),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'view',
+                enabled: editable,
+                height: 38,
+                child: Row(
+                  children: [
+                    Icon(_gridView ? Icons.view_list_rounded : Icons.grid_view_rounded, size: 17, color: ClipColors.textSecondary),
+                    const SizedBox(width: 8),
+                    Text(_gridView ? S.browserViewList : S.browserViewGrid, style: _menuStyle),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  static const TextStyle _menuStyle = TextStyle(
+    fontSize: 12.5,
+    fontWeight: FontWeight.w500,
+    color: ClipColors.text,
+  );
+
+  Future<void> _showPlacesSheet() async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFFF7F8FA),
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: SizedBox(
+          height: 420,
+          child: _buildSidebar(width: null, border: false, closeSheet: true),
+        ),
+      ),
+    );
+    if (mounted) _focusNode.requestFocus();
+  }
+
   Future<void> _copyCurrentPath() async {
     final path = _currentDir;
     if (path == null) return;
@@ -1034,7 +1235,7 @@ class FileBrowserState extends State<FileBrowser> {
   Widget _buildBreadcrumb() {
     final crumbs = _buildCrumbs();
     return Container(
-      height: 28,
+      height: _mobile ? 32 : 28,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(3),
@@ -1071,7 +1272,7 @@ class FileBrowserState extends State<FileBrowser> {
     );
   }
 
-  Widget _buildSidebar() {
+  Widget _buildSidebar({double? width = 172, bool border = true, bool closeSheet = false}) {
     final disabled = !widget.enabled || _loading;
     final favorites = c.config.favoriteFolders;
     const headingStyle = TextStyle(
@@ -1080,6 +1281,11 @@ class FileBrowserState extends State<FileBrowser> {
       letterSpacing: 0.9,
       color: ClipColors.muted,
     );
+
+    void runFromSheet(VoidCallback action) {
+      if (closeSheet) Navigator.of(context).pop();
+      action();
+    }
 
     Widget heading(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(11, 10, 10, 5),
@@ -1096,15 +1302,15 @@ class FileBrowserState extends State<FileBrowser> {
     }
 
     return Container(
-      width: 172,
-      decoration: const BoxDecoration(
-        color: Color(0xFFF7F8FA),
-        border: Border(right: BorderSide(color: ClipColors.border)),
+      width: width,
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F8FA),
+        border: border ? const Border(right: BorderSide(color: ClipColors.border)) : null,
       ),
       child: ListView(
         // Reserve a gutter on the right for the overlay scrollbar so sidebar
         // labels and the remove-favorite button never sit underneath it.
-        padding: const EdgeInsets.only(right: 12, bottom: 8),
+        padding: EdgeInsets.only(right: border ? 12 : 0, bottom: 8),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(11, 5, 4, 1),
@@ -1116,7 +1322,7 @@ class FileBrowserState extends State<FileBrowser> {
                   tooltip: S.browserAddFavoriteTooltip,
                   size: 22,
                   iconSize: 16,
-                  onPressed: disabled ? null : () => unawaited(_addFavoriteFolder()),
+                  onPressed: disabled ? null : () => runFromSheet(() => unawaited(_addFavoriteFolder())),
                 ),
               ],
             ),
@@ -1140,7 +1346,9 @@ class FileBrowserState extends State<FileBrowser> {
                 label: _favoriteLabel(favorite),
                 path: favorite,
                 active: !_youTubeMode && _currentDir != null && _samePath(_currentDir!, favorite),
-                onTap: disabled ? null : () => unawaited(_navigateToDirectory(favorite)),
+                onTap: disabled
+                    ? null
+                    : () => runFromSheet(() => unawaited(_navigateToDirectory(favorite))),
                 onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
               ),
           const SizedBox(height: 2),
@@ -1153,15 +1361,16 @@ class FileBrowserState extends State<FileBrowser> {
               onTap: disabled
                   ? null
                   : () {
-                      unawaited(_navigateToDirectory(place.path));
+                      runFromSheet(() => unawaited(_navigateToDirectory(place.path)));
                     },
             ),
-          placeItem(
-            label: S.browserPlaceYouTube,
-            icon: Icons.smart_display_rounded,
-            active: _youTubeMode,
-            onTap: widget.enabled && !_loading ? openYouTubeTab : null,
-          ),
+          if (!_mobile)
+            placeItem(
+              label: S.browserPlaceYouTube,
+              icon: Icons.smart_display_rounded,
+              active: _youTubeMode,
+              onTap: widget.enabled && !_loading ? openYouTubeTab : null,
+            ),
           if (_drives.isNotEmpty) ...[
             const SizedBox(height: 4),
             heading(Platform.isWindows ? S.browserDrivesHeading : S.browserVolumesHeading),
@@ -1173,7 +1382,7 @@ class FileBrowserState extends State<FileBrowser> {
                 onTap: disabled
                     ? null
                     : () {
-                        unawaited(_navigateToDirectory(root));
+                        runFromSheet(() => unawaited(_navigateToDirectory(root)));
                       },
               ),
           ],
@@ -1192,7 +1401,8 @@ class FileBrowserState extends State<FileBrowser> {
 
   Widget _buildStatusBar(List<_BrowserEntry> visible) {
     String leftText;
-    String rightText = S.browserModeHint(gridView: _gridView);
+    String rightText =
+        _mobile ? (_gridView ? S.browserViewGrid : S.browserViewList) : S.browserModeHint(gridView: _gridView);
     if (_youTubeMode) {
       if (c.youtubeDownloading) {
         leftText = c.youtubeDownloadMerging ? S.youtubeMerging : S.youtubeDownloadingTitle;
@@ -1220,18 +1430,21 @@ class FileBrowserState extends State<FileBrowser> {
       final videos = _entries.where((e) => e.isVideo).length;
       final folders = _entries.where((e) => e.isFolderLike).length;
       final other = _entries.where((e) => !e.isVideo && !e.isFolderLike).length;
-      leftText = S.browserStatusBarText(
-        videos: videos,
-        other: other,
-        folders: folders,
-        onlyVideos: _onlyVideos,
-      );
-      rightText = S.browserModeHint(gridView: _gridView);
+      leftText = _mobile
+          ? S.browserMobileStatus(videos, folders)
+          : S.browserStatusBarText(
+              videos: videos,
+              other: other,
+              folders: folders,
+              onlyVideos: _onlyVideos,
+            );
+      rightText =
+          _mobile ? (_gridView ? S.browserViewGrid : S.browserViewList) : S.browserModeHint(gridView: _gridView);
     }
 
     return Container(
-      height: 26,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: _mobile ? 28 : 26,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: const BoxDecoration(
         color: Color(0xFFF7F8FA),
         border: Border(top: BorderSide(color: ClipColors.border)),
@@ -1252,19 +1465,21 @@ class FileBrowserState extends State<FileBrowser> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: _mobile ? 11.4 : 11,
                 color: _error != null ? ClipColors.danger : ClipColors.muted,
                 fontWeight: FontWeight.w500,
               ),
             ),
           ),
-          const SizedBox(width: 12),
-          Text(
-            rightText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10.7, color: ClipColors.muted, fontWeight: FontWeight.w500),
-          ),
+          if (!_mobile) ...[
+            const SizedBox(width: 12),
+            Text(
+              rightText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 10.7, color: ClipColors.muted, fontWeight: FontWeight.w500),
+            ),
+          ],
         ],
       ),
     );
@@ -1364,18 +1579,22 @@ class FileBrowserState extends State<FileBrowser> {
 
   Widget _buildList(List<_BrowserEntry> visible) {
     final sort = _sort;
+    final showDate = !_mobile;
+    final sizeWidth = _mobile ? 74.0 : _listSizeColumn;
+    final thumbWidth = _mobile ? 58.0 : _listThumbWidth;
+    final gap = _mobile ? 8.0 : _listGap;
     return Column(
       children: [
         Container(
-          height: 28,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
+          height: _mobile ? 30 : 28,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: const BoxDecoration(
             color: Color(0xFFFAFBFC),
             border: Border(bottom: BorderSide(color: ClipColors.divider)),
           ),
           child: Row(
             children: [
-              const SizedBox(width: _listThumbWidth + _listGap),
+              SizedBox(width: thumbWidth + gap),
               Expanded(
                 child: _ListHeaderLabel(
                   S.browserColName,
@@ -1385,7 +1604,7 @@ class FileBrowserState extends State<FileBrowser> {
                 ),
               ),
               SizedBox(
-                width: _listSizeColumn,
+                width: sizeWidth,
                 child: _ListHeaderLabel(
                   S.browserColSize,
                   alignRight: true,
@@ -1394,16 +1613,17 @@ class FileBrowserState extends State<FileBrowser> {
                   onTap: () => _changeSort(BrowserSortColumn.size),
                 ),
               ),
-              SizedBox(
-                width: _listDateColumn,
-                child: _ListHeaderLabel(
-                  S.browserColModified,
-                  alignRight: true,
-                  active: sort.column == BrowserSortColumn.modified,
-                  descending: sort.descending,
-                  onTap: () => _changeSort(BrowserSortColumn.modified),
+              if (showDate)
+                SizedBox(
+                  width: _listDateColumn,
+                  child: _ListHeaderLabel(
+                    S.browserColModified,
+                    alignRight: true,
+                    active: sort.column == BrowserSortColumn.modified,
+                    descending: sort.descending,
+                    onTap: () => _changeSort(BrowserSortColumn.modified),
+                  ),
                 ),
-              ),
             ],
           ),
         ),
@@ -1411,7 +1631,7 @@ class FileBrowserState extends State<FileBrowser> {
           child: ListView.builder(
             controller: _listScroll,
             padding: EdgeInsets.zero,
-            itemExtent: _listRowExtent,
+            itemExtent: _mobile ? 58 : _listRowExtent,
             itemCount: visible.length,
             itemBuilder: (context, index) => _buildListRow(visible[index]),
           ),
@@ -1432,6 +1652,10 @@ class FileBrowserState extends State<FileBrowser> {
 
     final sizeText = entry.isFolderLike ? '—' : formatBytes(entry.sizeBytes);
     final dateText = entry.modified == null ? '—' : formatModified(entry.modified!);
+    final thumbWidth = _mobile ? 62.0 : _listThumbWidth;
+    final thumbHeight = _mobile ? 35.0 : _listThumbHeight;
+    final gap = _mobile ? 10.0 : _listGap;
+    final sizeWidth = _mobile ? 76.0 : _listSizeColumn;
 
     return Material(
       color: background,
@@ -1446,7 +1670,7 @@ class FileBrowserState extends State<FileBrowser> {
               bottom: const BorderSide(color: ClipColors.divider, width: 0.5),
             ),
           ),
-          padding: const EdgeInsets.only(left: 8, right: 10),
+          padding: EdgeInsets.only(left: _mobile ? 12 : 8, right: 12),
           child: Row(
             children: [
               _actionableThumb(
@@ -1454,13 +1678,13 @@ class FileBrowserState extends State<FileBrowser> {
                 _EntryThumb(
                   controller: c,
                   entry: entry,
-                  width: _listThumbWidth,
-                  height: _listThumbHeight,
+                  width: thumbWidth,
+                  height: thumbHeight,
                   compact: true,
                 ),
                 compact: true,
               ),
-              const SizedBox(width: _listGap),
+              SizedBox(width: gap),
               Expanded(
                 child: Tooltip(
                   message: entry.path,
@@ -1473,7 +1697,7 @@ class FileBrowserState extends State<FileBrowser> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: _mobile ? 13.2 : 12.5,
                             fontWeight: videoSelected ? FontWeight.w700 : FontWeight.w600,
                             color: entry.kind == _EntryKind.other ? ClipColors.textSecondary : ClipColors.text,
                             height: 1.2,
@@ -1497,35 +1721,36 @@ class FileBrowserState extends State<FileBrowser> {
                 ),
               ),
               SizedBox(
-                width: _listSizeColumn,
+                width: sizeWidth,
                 child: Text(
                   sizeText,
                   textAlign: TextAlign.right,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11.5,
+                    fontSize: _mobile ? 10.8 : 11.5,
                     color: entry.isVideo ? ClipColors.textSecondary : ClipColors.muted,
                     fontWeight: FontWeight.w500,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
-              SizedBox(
-                width: _listDateColumn,
-                child: Text(
-                  dateText,
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: ClipColors.muted,
-                    fontWeight: FontWeight.w500,
-                    fontFeatures: [FontFeature.tabularFigures()],
+              if (!_mobile)
+                SizedBox(
+                  width: _listDateColumn,
+                  child: Text(
+                    dateText,
+                    textAlign: TextAlign.right,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: ClipColors.muted,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
@@ -1871,6 +2096,125 @@ class _CrumbButton extends StatelessWidget {
               fontWeight: isLast ? FontWeight.w700 : FontWeight.w500,
               color: isLast ? ClipColors.text : ClipColors.textSecondary,
               height: 1.1,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobilePinnedFolderChip extends StatelessWidget {
+  const _MobilePinnedFolderChip({
+    required this.label,
+    required this.active,
+    required this.onTap,
+    required this.onRemove,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback? onTap;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active ? ClipColors.accentSoft : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: active ? ClipColors.accentBorder : ClipColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 34,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 9),
+                child: Icon(
+                  Icons.folder_outlined,
+                  size: 15,
+                  color: active ? ClipColors.accentDark : ClipColors.folder,
+                ),
+              ),
+              const SizedBox(width: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: active ? ClipColors.accentDark : ClipColors.text,
+                    height: 1.1,
+                  ),
+                ),
+              ),
+              if (onRemove != null)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onRemove,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(5, 6, 6, 6),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 13,
+                      color: active ? ClipColors.accentDark : ClipColors.muted,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox(width: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileAddFolderChip extends StatelessWidget {
+  const _MobileAddFolderChip({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: const BorderSide(color: ClipColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.add_rounded, size: 17, color: ClipColors.accent),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: ClipColors.accentDark,
+                    height: 1.1,
+                  ),
+                ),
+              ],
             ),
           ),
         ),

@@ -15,10 +15,13 @@ import '../desktop/hotkey_service.dart';
 import '../formatting.dart';
 import '../l10n.dart';
 import '../models.dart';
+import '../platform/android_native.dart';
+import '../version.dart';
 import '../youtube.dart';
 import 'file_browser.dart';
 import 'video_editor.dart';
 import 'widgets.dart';
+import 'youtube_panel.dart';
 
 class Clip8Page extends StatefulWidget {
   const Clip8Page({super.key, required this.controller});
@@ -29,15 +32,52 @@ class Clip8Page extends StatefulWidget {
   State<Clip8Page> createState() => _VideoCompressorPageState();
 }
 
-class _VideoCompressorPageState extends State<Clip8Page> {
+class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObserver {
   final FocusNode _rootFocus = FocusNode(debugLabel: 'clip8-root');
   final GlobalKey<FileBrowserState> _browserKey = GlobalKey<FileBrowserState>();
   bool _hotkeyDialogOpen = false;
   bool _customLimitDialogOpen = false;
   bool _draggingFiles = false;
   bool _editing = false;
+  bool _mobilePicking = false;
+  int _mobileTab = 0;
+  int _lastMobileYouTubeToken = 0;
+  bool _mobileStorageDenied = false;
 
   AppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _lastMobileYouTubeToken = c.youtubeNavigateToken;
+    c.addListener(_onControllerChanged);
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    if (c.youtubeNavigateToken != _lastMobileYouTubeToken) {
+      _lastMobileYouTubeToken = c.youtubeNavigateToken;
+      if (_mobileTab != 1) setState(() => _mobileTab = 1);
+    }
+    if (c.storageAccessGranted && _mobileStorageDenied) {
+      setState(() => _mobileStorageDenied = false);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(c.refreshStorageAccess());
+    }
+  }
+
+  Future<void> _requestStorageAccess() async {
+    final granted = await c.requestStorageAccess();
+    if (!mounted) return;
+    setState(() => _mobileStorageDenied = !granted);
+    if (!granted) _showSnack(S.mobileStorageDenied, error: true);
+  }
 
   void _openEditor() {
     if (c.phase != AppPhase.idle) return;
@@ -58,6 +98,8 @@ class _VideoCompressorPageState extends State<Clip8Page> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    c.removeListener(_onControllerChanged);
     _rootFocus.dispose();
     super.dispose();
   }
@@ -374,8 +416,985 @@ class _VideoCompressorPageState extends State<Clip8Page> {
     );
   }
 
+  /// Android: system document picker copies the chosen video into the app
+  /// cache and returns a normal file path usable by FFmpeg/ffprobe.
+  Future<void> _pickMobileVideo() async {
+    if (c.isBusy || _editing || _mobilePicking) return;
+    setState(() => _mobilePicking = true);
+    try {
+      final path = await AndroidNative.pickVideo();
+      if (!mounted) return;
+      if (path == null || path.isEmpty) return;
+      if (c.phase == AppPhase.result) c.resetToIdleAndRefresh();
+      await c.selectFile(path, ready: true);
+    } catch (error) {
+      c.reportExternalError('${S.mobileChooseFileFailed}: $error');
+    } finally {
+      if (mounted) setState(() => _mobilePicking = false);
+    }
+  }
+
+  Widget _mobileCard({required Widget child, EdgeInsets padding = const EdgeInsets.all(16)}) {
+    return Container(
+      width: double.infinity,
+      decoration: cardDecoration(radius: 8, elevated: false),
+      padding: padding,
+      child: child,
+    );
+  }
+
+  Widget _mobileHeader() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: ClipColors.headerStart,
+        border: Border(bottom: BorderSide(color: Color(0xFF2B3244))),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 52,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Image.asset(
+                    'assets/icons/app_icon.png',
+                    width: 30,
+                    height: 30,
+                    filterQuality: FilterQuality.high,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'VideoCompressor',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+                Text(
+                  'v$kAppVersion',
+                  style: const TextStyle(
+                    color: Color(0xFF8C96AA),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobile(BuildContext context) {
+    final resultOrBusy = c.phase == AppPhase.result ||
+        c.phase == AppPhase.encoding ||
+        c.phase == AppPhase.waitingRender;
+    return PopScope(
+      canPop: !_editing && _mobileTab == 0 && !resultOrBusy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_editing) {
+          _closeEditor();
+        } else if (resultOrBusy) {
+          if (c.phase == AppPhase.result) c.resetToIdleAndRefresh();
+        } else if (_mobileTab != 0) {
+          setState(() => _mobileTab = 0);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: ClipColors.bgTop,
+        resizeToAvoidBottomInset: false,
+        body: AnimatedBuilder(
+          animation: c,
+          builder: (context, _) {
+            final editingActive = _editing &&
+                c.phase == AppPhase.idle &&
+                c.ffmpegAvailable &&
+                c.selectedPath != null &&
+                c.selectedMedia != null &&
+                c.selectedFile != null;
+            return SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  _mobileHeader(),
+                  if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
+                  Expanded(
+                    child: editingActive
+                        ? VideoEditor(
+                            key: ValueKey('editor-${c.selectedPath}'),
+                            controller: c,
+                            path: c.selectedPath!,
+                            media: c.selectedMedia!,
+                            onClose: _closeEditor,
+                          )
+                        : _buildMobileBody(),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileBody() {
+    if (c.phase == AppPhase.encoding || c.phase == AppPhase.waitingRender) {
+      return _buildMobileProgress();
+    }
+    if (c.phase == AppPhase.result && c.result != null) {
+      return _buildMobileResult();
+    }
+    return _buildMobileIdle();
+  }
+
+  Widget _buildMobileSourceTabs() {
+    return Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: ClipColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: [
+          Expanded(
+            child: _MobileSourceTab(
+              label: S.mobileFilesTab,
+              icon: Icons.folder_outlined,
+              active: _mobileTab == 0,
+              onTap: () => setState(() => _mobileTab = 0),
+            ),
+          ),
+          Expanded(
+            child: _MobileSourceTab(
+              label: S.mobileYoutubeTab,
+              icon: Icons.smart_display_rounded,
+              active: _mobileTab == 1,
+              onTap: () => setState(() => _mobileTab = 1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileIdle() {
+    final notice = c.systemNotice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (notice != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: ClipColors.warningBg,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: ClipColors.warningBorder),
+              ),
+              child: Text(
+                notice,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.4,
+                  color: ClipColors.warning,
+                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+                decoration: cardDecoration(radius: 8, elevated: false),
+                child: Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _LimitDropdown(
+                      controller: c,
+                      onRefocus: _refocus,
+                      onDialogVisibility: _setCustomLimitDialogOpen,
+                      compact: true,
+                    ),
+                    _CeilingDropdown(controller: c, onRefocus: _refocus, compact: true),
+                    _AudioDropdown(controller: c, onRefocus: _refocus, compact: true),
+                    SecondaryButton(
+                      label: _mobilePicking ? '…' : S.fileButton,
+                      icon: Icons.video_file_outlined,
+                      height: 36,
+                      fontSize: 12.2,
+                      iconSize: 15,
+                      horizontalPadding: 10,
+                      radius: 8,
+                      tooltip: S.fileButtonTooltip,
+                      onPressed: c.canEdit && !_mobilePicking ? () => unawaited(_pickMobileVideo()) : null,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              _buildMobileSourceTabs(),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: IndexedStack(
+              index: _mobileTab,
+              children: [
+                _buildMobileFilesSource(),
+                Container(
+                  decoration: cardDecoration(radius: 8, elevated: true),
+                  clipBehavior: Clip.antiAlias,
+                  child: YouTubePanel(controller: c),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          child: _buildMobileBottomPanel(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMobileFilesSource() {
+    if (!c.storageAccessGranted) return _buildMobileStorageGate();
+    return FileBrowser(
+      key: _browserKey,
+      controller: c,
+      enabled: c.canEdit,
+    );
+  }
+
+  Widget _buildMobileStorageGate() {
+    return Container(
+      decoration: cardDecoration(radius: 8, elevated: true),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF7F8FA),
+              border: Border(bottom: BorderSide(color: ClipColors.border)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.menu_rounded, size: 21, color: ClipColors.faint),
+                const SizedBox(width: 8),
+                const Icon(Icons.arrow_back_rounded, size: 18, color: ClipColors.faint),
+                const SizedBox(width: 8),
+                const Icon(Icons.arrow_upward_rounded, size: 18, color: ClipColors.faint),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    alignment: Alignment.centerLeft,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(3),
+                      border: Border.all(color: ClipColors.border),
+                    ),
+                    child: Text(
+                      S.browserPlaceVideos,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.2,
+                        color: ClipColors.faint,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.refresh_rounded, size: 18, color: ClipColors.faint),
+                const SizedBox(width: 6),
+                const Icon(Icons.more_vert_rounded, size: 19, color: ClipColors.faint),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: ClipColors.accentSoft,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: ClipColors.accentBorder),
+                      ),
+                      child: const Icon(Icons.folder_shared_outlined, size: 27, color: ClipColors.accent),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      S.mobileStorageTitle,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: ClipColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      S.mobileStorageBody,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.2,
+                        color: ClipColors.textSecondary,
+                        height: 1.38,
+                      ),
+                    ),
+                    if (_mobileStorageDenied) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        S.mobileStorageDenied,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 11.4,
+                          color: ClipColors.warning,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: PrimaryButton(
+                        label: c.storageAccessRequesting ? S.mobileStorageRequesting : S.mobileStorageGrant,
+                        icon: Icons.folder_open_rounded,
+                        height: 46,
+                        fontSize: 13.4,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        radius: 8,
+                        onPressed: c.storageAccessRequesting
+                            ? null
+                            : () => unawaited(_requestStorageAccess()),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      S.mobileStorageSingleFileHint,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11.4,
+                        color: ClipColors.muted,
+                        fontWeight: FontWeight.w500,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SecondaryButton(
+                        label: _mobilePicking ? '…' : S.mobilePickSingleFile,
+                        icon: Icons.video_file_outlined,
+                        height: 44,
+                        fontSize: 13.0,
+                        horizontalPadding: 12,
+                        radius: 8,
+                        onPressed: _mobilePicking || !c.canEdit ? null : () => unawaited(_pickMobileVideo()),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileBottomPanel() {
+    final file = c.selectedFile;
+    final media = c.selectedMedia;
+    final plan = c.selectedPlan;
+    final hasSelection = file != null && c.selectedPath != null;
+    final targetLabel = formatTargetLabel(c.targetMB);
+
+    String? summary;
+    if (hasSelection) {
+      if (c.detailsError != null) {
+        summary = c.detailsError;
+      } else if (media == null || plan == null) {
+        summary = c.detailsLoading ? S.readingFileDetails : S.detailsUnknown;
+      } else if (c.selectedFitsLimit) {
+        summary = '${formatBytes(file.sizeBytes)} ≤ $targetLabel · '
+            '${formatDuration(media.durationSeconds)} · ${media.width}×${media.height} @ ${formatFps(media.fps)} fps · '
+            '${S.noCompressionNeededSuffix}';
+      } else {
+        final resolution = plan.resize
+            ? '${media.width}×${media.height} → ${plan.outputWidth}×${plan.outputHeight}'
+            : '${plan.outputWidth}×${plan.outputHeight}';
+        summary = '${formatBytes(file.sizeBytes)} → ≈ ${formatMegabytes(plan.budgetBytes)} · '
+            '${formatDuration(media.durationSeconds)} · $resolution @ ${formatFps(plan.outputFps)} fps · '
+            '~${plan.videoKbps} ${S.kbpsUnit}${plan.hasAudio ? ' + ${plan.audioKbps} ${S.kbpsUnit}' : ''}';
+      }
+    }
+
+    final canCompress = c.canEdit &&
+        hasSelection &&
+        media != null &&
+        !c.selectedIsWriting &&
+        !c.isScanning;
+    final canEditVideo = c.canEdit &&
+        hasSelection &&
+        media != null &&
+        c.ffmpegAvailable &&
+        !c.selectedIsWriting &&
+        !c.isScanning;
+
+    return Container(
+      decoration: cardDecoration(radius: 8, elevated: false),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!hasSelection) ...[
+            Row(
+              children: [
+                const Icon(Icons.info_outline_rounded, size: 15, color: ClipColors.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    S.mobileSelectSourceHint,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.8,
+                      color: ClipColors.muted,
+                      fontWeight: FontWeight.w500,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+          ] else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    file.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13.2,
+                      fontWeight: FontWeight.w700,
+                      color: ClipColors.text,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                if (c.selectedHasEdit) ...[
+                  const SizedBox(width: 6),
+                  const Icon(Icons.content_cut_rounded, size: 14, color: ClipColors.accent),
+                ],
+                const SizedBox(width: 4),
+                if (c.phase == AppPhase.idle)
+                  IconAction(
+                    icon: Icons.close_rounded,
+                    tooltip: S.browserClearSelectionTooltip,
+                    size: 26,
+                    iconSize: 15,
+                    onPressed: c.canEdit ? () => unawaited(c.clearSelection()) : null,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              summary ?? '',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.2,
+                color: c.detailsError != null ? ClipColors.danger : ClipColors.textSecondary,
+                fontWeight: FontWeight.w500,
+                height: 1.28,
+              ),
+            ),
+            const SizedBox(height: 7),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: PrimaryButton(
+                  label: hasSelection && c.selectedFitsLimit
+                      ? S.copyToDiscordLabel
+                      : S.compressToLabel(targetLabel),
+                  icon: hasSelection && c.selectedFitsLimit
+                      ? Icons.content_copy_rounded
+                      : Icons.bolt_rounded,
+                  height: 44,
+                  fontSize: 13.0,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  radius: 8,
+                  onPressed: canCompress ? () => unawaited(c.compressSelected()) : null,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SecondaryButton(
+                  label: c.selectedHasEdit ? S.editButtonModified : S.editButton,
+                  icon: Icons.content_cut_rounded,
+                  height: 44,
+                  fontSize: 12.2,
+                  iconSize: 15,
+                  horizontalPadding: 10,
+                  radius: 8,
+                  onPressed: canEditVideo ? _openEditor : null,
+                ),
+              ),
+              if (c.editCount > 0) ...[
+                const SizedBox(width: 4),
+                IconAction(
+                  icon: Icons.restart_alt_rounded,
+                  tooltip: S.editResetAllCount(c.editCount),
+                  size: 34,
+                  iconSize: 18,
+                  onPressed: c.resetAllEdits,
+                ),
+              ],
+            ],
+          ),
+          if (c.actionError != null) ...[
+            const SizedBox(height: 8),
+            _InlineMessage(
+              icon: Icons.error_outline_rounded,
+              text: c.actionError!,
+              foreground: ClipColors.danger,
+              background: ClipColors.dangerBg,
+              border: ClipColors.dangerBorder,
+              maxLines: 3,
+            ),
+          ] else if (c.idleInfoMessage != null) ...[
+            const SizedBox(height: 8),
+            _InlineMessage(
+              icon: Icons.info_outline_rounded,
+              text: c.idleInfoMessage!,
+              foreground: ClipColors.textSecondary,
+              background: ClipColors.field,
+              border: ClipColors.divider,
+              maxLines: 2,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileProgress() {
+    final waiting = c.phase == AppPhase.waitingRender;
+    final progress = c.progress;
+    final plan = c.selectedPlan;
+    final overall = (progress?.overallFraction ?? 0).clamp(0.0, 1.0).toDouble();
+    final pass = progress?.pass ?? 1;
+    final attempt = progress?.attempt ?? 1;
+    final speed = progress?.speed ?? 0;
+    final eta = progress?.eta;
+    final elapsed = progress?.elapsed ?? Duration.zero;
+    final percent = (overall * 100).clamp(0, 100).toStringAsFixed(0);
+    final etaText = eta == null ? S.etaEstimating : S.etaLeft(formatDuration(eta.inSeconds));
+    final speedText = speed <= 0 ? S.speedUnknown : S.speedValue(_formatSpeed(speed));
+    final name = c.activeInputName ?? S.fileFallbackName;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+      child: _mobileCard(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              waiting ? S.waitingTitle : S.pillCompressing,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: ClipColors.text,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.2, color: ClipColors.textSecondary, height: 1.3),
+            ),
+            const SizedBox(height: 16),
+            if (waiting) ...[
+              Row(
+                children: [
+                  const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.5, color: ClipColors.warning),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      c.cancelling ? S.waitingStopping : S.waitingDescription(name),
+                      style: const TextStyle(fontSize: 12.5, color: ClipColors.textSecondary, height: 1.35),
+                    ),
+                  ),
+                ],
+              ),
+            ] else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: ClipColors.accent),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                S.passTitle(pass),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.4,
+                                  fontWeight: FontWeight.w700,
+                                  color: ClipColors.text,
+                                  height: 1.25,
+                                ),
+                              ),
+                            ),
+                            if (attempt > 1) ...[
+                              const SizedBox(width: 6),
+                              StatusPill(
+                                text: S.attemptOf(attempt, 3),
+                                foreground: ClipColors.warning,
+                                background: ClipColors.warningBg,
+                                border: ClipColors.warningBorder,
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ProgressBarFlat(value: overall, height: 10),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 5,
+                          children: [
+                            MetaItem(icon: Icons.speed_rounded, text: speedText),
+                            MetaItem(icon: Icons.timer_outlined, text: etaText),
+                            MetaItem(
+                              icon: Icons.schedule_rounded,
+                              text: S.elapsedTime(formatDuration(elapsed.inSeconds)),
+                            ),
+                            if (plan != null)
+                              MetaItem(
+                                icon: Icons.hd_outlined,
+                                text: '${plan.outputWidth}×${plan.outputHeight} · ~${plan.totalKbps} ${S.kbpsUnit}',
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    '$percent%',
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      color: ClipColors.accent,
+                      height: 0.95,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                ],
+              ),
+              if (c.cancelling) ...[
+                const SizedBox(height: 10),
+                Text(
+                  S.stoppingFfmpegNote,
+                  style: const TextStyle(fontSize: 11.5, color: ClipColors.muted),
+                ),
+              ],
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: SecondaryButton(
+                label: c.cancelling ? S.stoppingButton : S.cancel,
+                icon: Icons.close_rounded,
+                height: 44,
+                fontSize: 13,
+                radius: 8,
+                onPressed: c.cancelling ? null : c.cancelCurrent,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileResult() {
+    final r = c.result!;
+    final plan = r.plan;
+    final skipped = r.skipped;
+    final saved = (r.savedFraction * 100).round();
+    final title = skipped ? S.resultFitsTitle : S.resultDoneTitle(formatBytes(r.outputBytes), saved);
+    final outName = p.basename(r.outputPath);
+    final details = skipped
+        ? S.resultFitsDetails(outName, formatBytes(r.outputBytes), formatTargetLabel(r.limitMB))
+        : '$outName  ·  ${plan!.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps  ·  '
+            '${formatDuration(plan.durationSeconds)}  ·  ${formatBytes(r.inputBytes)} → ${formatBytes(r.outputBytes)}'
+            '${r.attempts > 1 ? S.resultAttemptsSuffix(r.attempts) : ''}';
+
+    final busy = c.copyingResult || c.savingResult;
+
+    String statusText;
+    IconData statusIcon;
+    Color statusFg;
+    Color statusBg;
+    Color statusBorder;
+    if (c.savingResult) {
+      statusText = S.resultSavingFile;
+      statusIcon = Icons.save_alt_rounded;
+      statusFg = ClipColors.accentDark;
+      statusBg = ClipColors.accentSoft;
+      statusBorder = ClipColors.accentBorder;
+    } else if (c.resultSaveError != null) {
+      statusText = c.resultSaveError!;
+      statusIcon = Icons.error_outline_rounded;
+      statusFg = ClipColors.danger;
+      statusBg = ClipColors.dangerBg;
+      statusBorder = ClipColors.dangerBorder;
+    } else if (c.resultSaved) {
+      statusText = c.resultSavedLocation != null
+          ? S.mobileSavedPictures(c.resultSavedLocation!)
+          : S.resultSavedButton;
+      statusIcon = Icons.check_circle_outline_rounded;
+      statusFg = ClipColors.success;
+      statusBg = ClipColors.successBg;
+      statusBorder = ClipColors.successBorder;
+    } else if (c.copyingResult) {
+      statusText = S.resultCopyingClipboard;
+      statusIcon = Icons.sync_rounded;
+      statusFg = ClipColors.accentDark;
+      statusBg = ClipColors.accentSoft;
+      statusBorder = ClipColors.accentBorder;
+    } else if (c.clipboardHasResult) {
+      statusText = S.mobileClipboardCopied;
+      statusIcon = Icons.check_circle_outline_rounded;
+      statusFg = ClipColors.success;
+      statusBg = ClipColors.successBg;
+      statusBorder = ClipColors.successBorder;
+    } else {
+      statusText = S.mobileClipboardFailed;
+      statusIcon = Icons.info_outline_rounded;
+      statusFg = ClipColors.warning;
+      statusBg = ClipColors.warningBg;
+      statusBorder = ClipColors.warningBorder;
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _mobileCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: ClipColors.success,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        skipped ? Icons.verified_rounded : Icons.check_rounded,
+                        color: Colors.white,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w800,
+                              color: ClipColors.success,
+                              height: 1.2,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            details,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: ClipColors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: statusBg,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: statusBorder),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 0.5),
+                        child: Icon(statusIcon, size: 16, color: statusFg),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          statusText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: statusFg,
+                            fontWeight: FontWeight.w600,
+                            height: 1.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: PrimaryButton(
+                    label: S.mobileShare,
+                    icon: Icons.share_rounded,
+                    height: 48,
+                    fontSize: 14.2,
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    radius: 8,
+                    onPressed: busy ? null : () => unawaited(c.shareResult()),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SecondaryButton(
+                        label: c.copyingResult ? S.copyingButton : S.copyFile,
+                        icon: Icons.content_copy_rounded,
+                        height: 44,
+                        fontSize: 12.6,
+                        horizontalPadding: 8,
+                        radius: 8,
+                        onPressed: busy
+                            ? null
+                            : () => unawaited(c.copyResultAgain()),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: SecondaryButton(
+                        label: c.savingResult
+                            ? S.resultSavingButton
+                            : (c.resultSaved ? S.resultSavedButton : S.mobileSavePictures),
+                        icon: c.resultSaved ? Icons.check_rounded : Icons.save_alt_rounded,
+                        height: 44,
+                        fontSize: 12.6,
+                        horizontalPadding: 8,
+                        radius: 8,
+                        onPressed: busy || c.resultSaved
+                            ? null
+                            : () => unawaited(c.saveResult()),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: SecondaryButton(
+                    label: S.mobilePickAnother,
+                    icon: Icons.video_library_outlined,
+                    height: 44,
+                    fontSize: 13.0,
+                    radius: 8,
+                    onPressed: busy ? null : () => unawaited(_pickMobileVideo()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) return _buildMobile(context);
     return DropTarget(
       // Drop stays active in edit mode too so a YouTube/Shorts link can be
       // dragged anywhere in the window; files are handled after closing the
@@ -555,6 +1574,65 @@ class _VideoCompressorPageState extends State<Clip8Page> {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Mobile source tab button
+// ---------------------------------------------------------------------------
+
+class _MobileSourceTab extends StatelessWidget {
+  const _MobileSourceTab({
+    required this.label,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: active ? ClipColors.accentSoft : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: active
+                ? const Border(bottom: BorderSide(color: ClipColors.accent, width: 2))
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 17,
+                color: active ? ClipColors.accentDark : ClipColors.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.0,
+                    fontWeight: FontWeight.w700,
+                    color: active ? ClipColors.accentDark : ClipColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1291,10 +2369,12 @@ class _LimitDropdown extends StatelessWidget {
     required this.controller,
     required this.onRefocus,
     required this.onDialogVisibility,
+    this.compact = false,
   });
   final AppController controller;
   final VoidCallback onRefocus;
   final ValueChanged<bool> onDialogVisibility;
+  final bool compact;
 
   static const double _customSizeValue = -1;
 
@@ -1337,6 +2417,7 @@ class _LimitDropdown extends StatelessWidget {
         _DropdownOption<double>(_customSizeValue, S.customSizeOption),
       ],
       onSelected: (value) => unawaited(_handleSelected(context, value)),
+      compact: compact,
     );
   }
 }
@@ -1513,9 +2594,14 @@ class _CustomLimitDialogState extends State<_CustomLimitDialog> {
 }
 
 class _CeilingDropdown extends StatelessWidget {
-  const _CeilingDropdown({required this.controller, required this.onRefocus});
+  const _CeilingDropdown({
+    required this.controller,
+    required this.onRefocus,
+    this.compact = false,
+  });
   final AppController controller;
   final VoidCallback onRefocus;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1535,15 +2621,21 @@ class _CeilingDropdown extends StatelessWidget {
         unawaited(c.setMaxHeight(value));
         onRefocus();
       },
+      compact: compact,
     );
   }
 }
 
 class _AudioDropdown extends StatelessWidget {
-  const _AudioDropdown({required this.controller, required this.onRefocus});
+  const _AudioDropdown({
+    required this.controller,
+    required this.onRefocus,
+    this.compact = false,
+  });
 
   final AppController controller;
   final VoidCallback onRefocus;
+  final bool compact;
 
   String _valueLabel() {
     final c = controller;
@@ -1551,10 +2643,10 @@ class _AudioDropdown extends StatelessWidget {
       case AudioQualityMode.auto:
         return S.audioAutoOption;
       case AudioQualityMode.source:
-        return S.audioSourceOption;
+        return compact ? S.audioSourceCompact : S.audioSourceOption;
       case AudioQualityMode.bitrate:
         final plan = c.selectedPlan;
-        if (plan != null && plan.audioCappedBySource) {
+        if (plan != null && plan.audioCappedBySource && !compact) {
           return '${c.config.audioKbps} → ${plan.audioKbps} ${S.kbpsUnit}';
         }
         return '${c.config.audioKbps} ${S.kbpsUnit}';
@@ -1607,6 +2699,7 @@ class _AudioDropdown extends StatelessWidget {
         unawaited(c.setAudioOption(value));
         onRefocus();
       },
+      compact: compact,
     );
   }
 }
@@ -1621,6 +2714,7 @@ class _MenuDropdown<T> extends StatelessWidget {
     required this.selected,
     required this.options,
     required this.onSelected,
+    this.compact = false,
   });
 
   final IconData icon;
@@ -1631,6 +2725,7 @@ class _MenuDropdown<T> extends StatelessWidget {
   final T selected;
   final List<_DropdownOption<T>> options;
   final ValueChanged<T> onSelected;
+  final bool compact;
 
   bool _isSelected(T value) {
     if (value is double && selected is double) {
@@ -1676,42 +2771,70 @@ class _MenuDropdown<T> extends StatelessWidget {
         ],
         child: MouseRegion(
           cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-          child: Container(
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 9),
-            decoration: BoxDecoration(
-              color: enabled ? Colors.white : ClipColors.field,
-              borderRadius: BorderRadius.circular(3),
-              border: Border.all(color: enabled ? ClipColors.border : ClipColors.divider),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 14.5, color: enabled ? ClipColors.muted : ClipColors.faint),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11.2,
-                    fontWeight: FontWeight.w500,
-                    color: enabled ? ClipColors.muted : ClipColors.faint,
+          child: compact
+              ? Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  decoration: BoxDecoration(
+                    color: enabled ? Colors.white : ClipColors.field,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: enabled ? ClipColors.border : ClipColors.divider),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 15, color: enabled ? ClipColors.muted : ClipColors.faint),
+                      const SizedBox(width: 5),
+                      Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: 12.2,
+                          fontWeight: FontWeight.w700,
+                          color: enabled ? ClipColors.text : ClipColors.faint,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 1),
+                      Icon(Icons.expand_more_rounded, size: 17, color: enabled ? ClipColors.textSecondary : ClipColors.faint),
+                    ],
+                  ),
+                )
+              : Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  decoration: BoxDecoration(
+                    color: enabled ? Colors.white : ClipColors.field,
+                    borderRadius: BorderRadius.circular(3),
+                    border: Border.all(color: enabled ? ClipColors.border : ClipColors.divider),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 14.5, color: enabled ? ClipColors.muted : ClipColors.faint),
+                      const SizedBox(width: 6),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 11.2,
+                          fontWeight: FontWeight.w500,
+                          color: enabled ? ClipColors.muted : ClipColors.faint,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        value,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: enabled ? ClipColors.text : ClipColors.faint,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 1),
+                      Icon(Icons.expand_more_rounded, size: 16, color: enabled ? ClipColors.textSecondary : ClipColors.faint),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  value,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: enabled ? ClipColors.text : ClipColors.faint,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 1),
-                Icon(Icons.expand_more_rounded, size: 16, color: enabled ? ClipColors.textSecondary : ClipColors.faint),
-              ],
-            ),
-          ),
         ),
       ),
     );

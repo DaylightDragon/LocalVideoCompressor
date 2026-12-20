@@ -305,6 +305,14 @@ class AppStrings {
         'Вставьте ссылку на видео или Shorts. Ctrl+V работает в любом месте окна, ссылку также можно перетащить в окно.',
         'Paste a video or Shorts link. Ctrl+V works anywhere in the window, and a link can also be dragged into the window.',
       );
+  String get youtubeTabHintMobile => _t(
+    'Вставьте ссылку на видео или Shorts и нажмите «Проверить». Скачанные файлы хранятся внутри приложения.',
+    'Paste a video or Shorts link and tap Check. Downloaded files are stored inside the app.',
+  );
+  String get youtubeLibraryHintMobile => _t(
+    'Нажмите, чтобы выбрать; затем нажмите «Сжать».',
+    'Tap to select, then tap Compress.',
+  );
   String get youtubeUrlHint => _t(
         'https://www.youtube.com/watch?v=… или https://youtube.com/shorts/…',
         'https://www.youtube.com/watch?v=… or https://youtube.com/shorts/…',
@@ -561,6 +569,10 @@ class AppStrings {
     return '$videos $videoWord · $other $otherWord · $folders $folderWord'
         '${onlyVideos ? ' · showing folders and videos only' : ''}';
   }
+
+  String browserMobileStatus(int videos, int folders) => isRu
+      ? '$videos ${_ruPlural(videos, 'видео', 'видео', 'видео')} · $folders ${_ruPlural(folders, 'папка', 'папки', 'папок')}'
+      : '$videos ${videos == 1 ? 'video' : 'videos'} · $folders ${folders == 1 ? 'folder' : 'folders'}';
 
   String browserDisksCount(int count) => isRu
       ? '$count ${_ruPlural(count, 'диск', 'диска', 'дисков')}'
@@ -991,6 +1003,64 @@ class AppStrings {
     final text = value.toStringAsFixed(digits);
     return isRu ? text.replaceAll('.', ',') : text;
   }
+
+  // ---- Android / mobile UI ------------------------------------------------
+
+  String get mobilePickVideo => _t('Выбрать видео', 'Choose video');
+  String get mobilePickAnother => _t('Другое видео', 'Choose another');
+  String get mobileIntroTitle => _t('Сжать видео под лимит', 'Compress a video to fit');
+  String get mobileIntroBody => _t(
+    'Выберите ролик из памяти телефона. Оригинал не изменится. Готовый файл можно скопировать в буфер обмена, отправить в другое приложение или сохранить в Pictures/VideoCompressor.',
+    'Pick a video from your phone. The original is never changed. The result can be copied to the clipboard, shared to another app, or saved to Pictures/VideoCompressor.',
+  );
+  String get mobileFilesTab => _t('Файлы', 'Files');
+  String get mobileYoutubeTab => _t('YouTube / Shorts', 'YouTube / Shorts');
+  String get mobileStorageTitle => _t('Доступ к файлам', 'File access');
+  String get mobileStorageBody => _t(
+    'Чтобы просматривать видео на устройстве, разрешите приложению доступ ко всем файлам. Скачивание с YouTube, выбор отдельного файла и сохранение результата работают и без этого разрешения.',
+    'To browse videos on this device, allow the app access to all files. YouTube downloads, picking a single file and saving the result work without this permission.',
+  );
+  String get mobileStorageGrant => _t('Разрешить доступ', 'Allow access');
+  String get mobileStorageRequesting => _t('Открываем настройки…', 'Opening settings…');
+  String get mobileStorageSingleFileHint =>
+      _t('Или выберите один файл вручную:', 'Or pick a single file manually:');
+  String get mobileStorageDenied => _t(
+    'Доступ не предоставлен. Полный список файлов недоступен, но можно выбрать отдельный файл вручную.',
+    'Access was not granted. The full file list is unavailable, but you can still pick a single file manually.',
+  );
+  String get mobilePickSingleFile => _t('Выбрать файл', 'Pick file');
+  String get mobileSelectSourceHint => _t(
+    'Выберите видео в списке или скачайте с YouTube.',
+    'Select a video from the list or download one from YouTube.',
+  );
+  String get mobileAddFolder => _t('Добавить', 'Add');
+  String get mobileCameraFolder => _t('Камера', 'Camera');
+  String get mobileDownloadsFolder => _t('Загрузки', 'Downloads');
+  String get audioSourceCompact => _t('Источник', 'Source');
+  String get mobilePinFolderNoAccess => _t(
+    'Сначала разрешите доступ к файлам',
+    'Allow file access first',
+  );
+  String get mobileNoFile => _t('Видео не выбрано', 'No video selected');
+  String get mobileSourceTitle => _t('Исходное видео', 'Source video');
+  String get mobileSettingsTitle => _t('Параметры сжатия', 'Compression settings');
+  String get mobileShare => _t('Поделиться', 'Share');
+  String get mobileSavePictures => _t('Сохранить в Pictures', 'Save to Pictures');
+  String mobileSavedPictures(String location) =>
+      _t('Сохранено: $location', 'Saved to $location');
+  String get shareFailedPrefix =>
+      _t('Не удалось открыть меню «Поделиться»', 'Could not open the share sheet');
+  String get mobileChooseFileFailed =>
+      _t('Не удалось выбрать видео', 'Could not pick the video');
+  String get mobileClipboardCopied => _t(
+    'Файл скопирован в буфер обмена. Вставьте его в Discord или другое приложение.',
+    'File copied to the clipboard. Paste it into Discord or another app.',
+  );
+  String get mobileClipboardFailed => _t(
+    'Не удалось скопировать файл в буфер обмена — используйте «Поделиться» или «Сохранить в Pictures».',
+    'Could not copy the file to the clipboard — use Share or Save to Pictures instead.',
+  );
+  String get mobileNoEdits => _t('Без правок', 'No edits');
 
   String targetNumber(double mb) {
     final text = mb == mb.roundToDouble() ? mb.round().toString() : mb.toStringAsFixed(1);

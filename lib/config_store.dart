@@ -7,6 +7,21 @@ import 'models.dart';
 import 'file_activity.dart';
 import 'l10n.dart';
 
+/// Runtime directories supplied by platform bootstrap (Android uses
+/// path_provider because environment variables are unavailable there).
+class AppRuntimePaths {
+  AppRuntimePaths._();
+
+  static Directory? supportDir;
+  static Directory? tempDir;
+  static Directory? externalFilesDir;
+
+  /// Shared internal storage root on Android (`/storage/emulated/0`).
+  static String androidSharedRoot = '/storage/emulated/0';
+
+  static String get tempPath => tempDir?.path ?? Directory.systemTemp.path;
+}
+
 class AppPaths {
   AppPaths._(this.configDir, this.configFile, this.logFile);
 
@@ -30,7 +45,11 @@ class AppPaths {
 
     final Directory dir;
     Directory? legacyDir;
-    if (override != null && override.isNotEmpty) {
+    if (Platform.isAndroid) {
+      final base = AppRuntimePaths.supportDir ??
+          Directory(p.join(Directory.systemTemp.path, 'VideoCompressor'));
+      dir = Directory(p.normalize(p.absolute(base.path)));
+    } else if (override != null && override.isNotEmpty) {
       dir = Directory(p.normalize(p.absolute(override)));
     } else if (Platform.isWindows) {
       final appData = env['APPDATA'];
@@ -146,7 +165,10 @@ class ConfigStore {
   ConfigLoadResult loadOrCreate() {
     final defaultOutput = defaultOutputFolder();
 
-    AppConfig defaults() => AppConfig(outputFolder: defaultOutput);
+    AppConfig defaults() => AppConfig(
+          outputFolder: defaultOutput,
+          favoriteFolders: defaultFavoriteFolders(),
+        );
 
     try {
       if (!paths.configFile.existsSync()) {
@@ -222,12 +244,31 @@ class ConfigStore {
   }
 }
 
+/// Default pinned folders on Android (the file browser is gated behind
+/// storage access, and these are the most common camera/download locations).
+List<String> defaultFavoriteFolders() {
+  if (!Platform.isAndroid) return const [];
+  final root = AppRuntimePaths.androidSharedRoot;
+  return [
+    p.join(root, 'DCIM', 'Camera'),
+    p.join(root, 'Download'),
+  ];
+}
+
 /// Default results folder (never mixed with originals).
-String defaultOutputFolder() => p.join(_defaultVideosDir(), 'VideoCompressor', 'outbox');
+String defaultOutputFolder() {
+  if (Platform.isAndroid) {
+    return p.join(AppRuntimePaths.androidSharedRoot, 'Pictures', 'VideoCompressor');
+  }
+  return p.join(_defaultVideosDir(), 'VideoCompressor', 'outbox');
+}
 
 /// Platform "Videos" folder (XDG Videos on Linux, ~/Movies on macOS).
 /// Also used as the first fallback if the last opened folder is unavailable.
-String defaultVideosFolder() => _defaultVideosDir();
+String defaultVideosFolder() {
+  if (Platform.isAndroid) return AppRuntimePaths.androidSharedRoot;
+  return _defaultVideosDir();
+}
 
 /// User home folder, used as the next fallback after the Videos folder.
 String homeFolder() => _homeDir();
@@ -287,6 +328,7 @@ String resolveInitialFolder(
 }
 
 String _homeDir() {
+  if (Platform.isAndroid) return AppRuntimePaths.androidSharedRoot;
   final env = Platform.environment;
   if (Platform.isWindows) {
     return env['USERPROFILE'] ?? env['HOME'] ?? Directory.current.path;
@@ -295,6 +337,7 @@ String _homeDir() {
 }
 
 String _defaultVideosDir() {
+  if (Platform.isAndroid) return AppRuntimePaths.androidSharedRoot;
   if (Platform.isMacOS) return p.join(_homeDir(), 'Movies');
   if (Platform.isLinux) {
     final xdg = _readXdgVideosDir();

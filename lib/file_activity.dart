@@ -69,9 +69,30 @@ class FileActivity {
   /// - macOS: `/` and mounted volumes under `/Volumes/...`.
   static List<String> driveRoots() {
     if (Platform.isWindows) return _windowsDriveRoots();
+    if (Platform.isAndroid) return _androidStorageRoots();
     if (Platform.isLinux) return _linuxMountRoots();
     if (Platform.isMacOS) return _macMountRoots();
     return const ['/'];
+  }
+
+  static List<String> _androidStorageRoots() {
+    final roots = <String>{};
+    const primary = '/storage/emulated/0';
+    try {
+      if (Directory(primary).existsSync()) roots.add(primary);
+    } catch (_) {}
+    try {
+      for (final entity in Directory('/storage').listSync(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final name = entity.path.split('/').where((s) => s.isNotEmpty).last;
+        if (name == 'emulated' || name == 'self' || name == 'sdcard') continue;
+        roots.add(entity.path);
+      }
+    } catch (_) {}
+    if (roots.isEmpty) roots.add(primary);
+    final list = roots.toList();
+    list.sort();
+    return list;
   }
 
   static List<String> _windowsDriveRoots() {

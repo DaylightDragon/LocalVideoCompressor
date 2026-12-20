@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -10,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../app_controller.dart';
 import '../l10n.dart';
 import '../models.dart';
+import '../platform/android_native.dart';
 import 'widgets.dart';
 
 /// A frame shown while paused is considered in sync when it matches the
@@ -85,7 +87,7 @@ class VideoEditor extends StatefulWidget {
   State<VideoEditor> createState() => _VideoEditorState();
 }
 
-class _VideoEditorState extends State<VideoEditor> {
+class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   late VideoEdit _edit;
   late final Player _player;
   late final VideoController _videoController;
@@ -146,6 +148,7 @@ class _VideoEditorState extends State<VideoEditor> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _edit = widget.controller.editFor(widget.path) ?? VideoEdit.empty;
     final range = _edit.trimRange(_duration);
     _playhead = range.$1.clamp(0.0, _duration).toDouble();
@@ -158,7 +161,6 @@ class _VideoEditorState extends State<VideoEditor> {
     _videoController = VideoController(
       _player,
       configuration: VideoControllerConfiguration(
-        hwdec: 'auto',
         width: output.$1,
         height: output.$2,
       ),
@@ -182,6 +184,16 @@ class _VideoEditorState extends State<VideoEditor> {
     if (_playing) {
       widget.controller.log.info('editor playback paused: window hidden to tray');
       _pausePlayback();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      if (_playing) {
+        widget.controller.log.info('editor playback paused: app lifecycle $state');
+        _pausePlayback();
+      }
     }
   }
 
@@ -229,6 +241,7 @@ class _VideoEditorState extends State<VideoEditor> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_onControllerChanged);
     _volumeSaveTimer?.cancel();
     _volumeSaveTimer = null;
@@ -237,6 +250,7 @@ class _VideoEditorState extends State<VideoEditor> {
     }
     _editorFocus.dispose();
     _startTimeout?.cancel();
+    _stopAndroidFramePreview();
     for (final sub in _playerSubs) {
       unawaited(sub.cancel());
     }
@@ -268,8 +282,48 @@ class _VideoEditorState extends State<VideoEditor> {
   /// preview frame at the paused playhead has been decoded and painted.
   /// While (re)starting playback, keep showing the static preview: mpv still
   /// holds the frame from the previous position until the start seek lands.
+  /// Android emulators cannot render media_kit's GPU video surface
+  /// (EGL_BAD_ATTRIBUTE); there the live preview uses periodically refreshed
+  /// FFmpeg frames while mpv still plays audio and drives the timeline.
+  bool get _liveVideoSupported => !(Platform.isAndroid && AndroidNative.isEmulator);
+
   bool get _showVideoLayer =>
-      (_playing && !_playbackStarting) || _holdLastVideoFrame;
+      _liveVideoSupported && ((_playing && !_playbackStarting) || _holdLastVideoFrame);
+
+  Timer? _androidFrameTimer;
+  bool _androidFrameRequestBusy = false;
+
+  void _startAndroidFramePreview() {
+    if (_liveVideoSupported) return;
+    _androidFrameTimer?.cancel();
+    _androidFrameTimer = Timer.periodic(const Duration(milliseconds: 180), (_) {
+      if (!mounted || !_playing || _androidFrameRequestBusy) return;
+      final target = _frameTime(_playhead);
+      if (_previewBytes != null && (_displayedFrameTime - target).abs() < 0.04) return;
+      _androidFrameRequestBusy = true;
+      widget.controller
+          .frameAt(
+            widget.path,
+            target,
+            maxWidth: math.min(_previewMaxWidth, 720),
+            priority: true,
+          )
+          .then((bytes) {
+        _androidFrameRequestBusy = false;
+        if (!mounted || bytes == null || !_playing) return;
+        setState(() {
+          _previewBytes = bytes;
+          _displayedFrameTime = target;
+        });
+      });
+    });
+  }
+
+  void _stopAndroidFramePreview() {
+    _androidFrameTimer?.cancel();
+    _androidFrameTimer = null;
+    _androidFrameRequestBusy = false;
+  }
 
   String get _syncOverlayText {
     if (!_playing) return S.editSyncingFrame;
@@ -464,9 +518,10 @@ class _VideoEditorState extends State<VideoEditor> {
   void _pausePlayback() {
     if (!_playing) return;
     _cancelStartTimeout();
+    _stopAndroidFramePreview();
     _playbackAttempt++;
     _scrubResumePlayback = false;
-    final hadLiveFrame = !_playbackStarting;
+    final hadLiveFrame = _liveVideoSupported && !_playbackStarting;
     widget.controller.log.info(
       'editor pause: playerPlaying=$_playerPlaying playbackStarting=$_playbackStarting '
       'previewLoading=$_previewLoading displayed=${_displayedFrameTime.toStringAsFixed(3)} '
@@ -500,6 +555,7 @@ class _VideoEditorState extends State<VideoEditor> {
   void _finishPlayback() {
     if (!mounted) return;
     _cancelStartTimeout();
+    _stopAndroidFramePreview();
     _playbackAttempt++;
     _scrubResumePlayback = false;
     unawaited(_player.pause());
@@ -518,7 +574,7 @@ class _VideoEditorState extends State<VideoEditor> {
       _awaitingStartPosition = false;
       _startSeekIssued = false;
       _playIssued = false;
-      _holdLastVideoFrame = true;
+      _holdLastVideoFrame = _liveVideoSupported;
       _reachedEnd = true;
       _playhead = _duration;
     });
@@ -581,6 +637,7 @@ class _VideoEditorState extends State<VideoEditor> {
     setState(() {
       _playerPlaying = value;
     });
+    if (value && _playing) _startAndroidFramePreview();
   }
 
   void _onPlayerBuffering(bool value) {
@@ -991,6 +1048,7 @@ class _VideoEditorState extends State<VideoEditor> {
   @override
   Widget build(BuildContext context) {
     final media = widget.media;
+    final mobile = Platform.isAndroid;
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.space, includeRepeats: false): _togglePlayback,
@@ -1002,56 +1060,202 @@ class _VideoEditorState extends State<VideoEditor> {
       child: Focus(
         focusNode: _editorFocus,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildTopBar(),
-              const SizedBox(height: 10),
-              Expanded(
-                child: Row(
+          padding: mobile
+              ? const EdgeInsets.fromLTRB(10, 8, 10, 8)
+              : const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: mobile
+              ? _buildMobileLayout(media)
+              : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(child: _buildPreviewPane()),
-                    const SizedBox(width: 12),
-                    SizedBox(width: 252, child: _buildSidePanel()),
+                    _buildTopBar(),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _buildPreviewPane()),
+                          const SizedBox(width: 12),
+                          SizedBox(width: 252, child: _buildSidePanel()),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 188,
+                      child: _TimelineEditor(
+                        controller: widget.controller,
+                        path: widget.path,
+                        media: media,
+                        playhead: _playhead,
+                        trimStart: _edit.trimRange(_duration).$1,
+                        trimEnd: _edit.trimRange(_duration).$2,
+                        playing: _playing,
+                        volume: _volume,
+                        onPlayhead: _setPlayhead,
+                        onPlayheadStart: _onPlayheadScrubStart,
+                        onPlayheadEnd: _onPlayheadScrubEnd,
+                        onTrimChanged: _setTrimRange,
+                        onTogglePlay: _togglePlayback,
+                        onSetStartHere: _setStartHere,
+                        onSetEndHere: _setEndHere,
+                        onGoSegmentStart: _goToSegmentStart,
+                        onGoSegmentEnd: _goToSegmentEnd,
+                        onVolumeChanged: _onVolumeChanged,
+                        onVolumeChangeEnd: _onVolumeChangeEnd,
+                      ),
+                    ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 188,
-                child: _TimelineEditor(
-                  controller: widget.controller,
-                  path: widget.path,
-                  media: media,
-                  playhead: _playhead,
-                  trimStart: _edit.trimRange(_duration).$1,
-                  trimEnd: _edit.trimRange(_duration).$2,
-                  playing: _playing,
-                  volume: _volume,
-                  onPlayhead: _setPlayhead,
-                  onPlayheadStart: _onPlayheadScrubStart,
-                  onPlayheadEnd: _onPlayheadScrubEnd,
-                  onTrimChanged: _setTrimRange,
-                  onTogglePlay: _togglePlayback,
-                  onSetStartHere: _setStartHere,
-                  onSetEndHere: _setEndHere,
-                  onGoSegmentStart: _goToSegmentStart,
-                  onGoSegmentEnd: _goToSegmentEnd,
-                  onVolumeChanged: _onVolumeChanged,
-                  onVolumeChangeEnd: _onVolumeChangeEnd,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );
   }
 
-  Widget _buildTopBar() {
+  Widget _buildMobileLayout(MediaInfo media) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final aspect = media.width > 0 && media.height > 0 ? media.width / media.height : 16 / 9;
+        final maxPreviewH = math.min(constraints.maxHeight * 0.42, 320.0);
+        var previewH = constraints.maxWidth / aspect;
+        if (previewH > maxPreviewH) previewH = maxPreviewH;
+        previewH = previewH.clamp(150.0, 340.0).toDouble();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildTopBar(mobile: true),
+            const SizedBox(height: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(height: previewH, child: _buildPreviewPane()),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 196,
+                      child: _TimelineEditor(
+                        controller: widget.controller,
+                        path: widget.path,
+                        media: media,
+                        playhead: _playhead,
+                        trimStart: _edit.trimRange(_duration).$1,
+                        trimEnd: _edit.trimRange(_duration).$2,
+                        playing: _playing,
+                        volume: _volume,
+                        onPlayhead: _setPlayhead,
+                        onPlayheadStart: _onPlayheadScrubStart,
+                        onPlayheadEnd: _onPlayheadScrubEnd,
+                        onTrimChanged: _setTrimRange,
+                        onTogglePlay: _togglePlayback,
+                        onSetStartHere: _setStartHere,
+                        onSetEndHere: _setEndHere,
+                        onGoSegmentStart: _goToSegmentStart,
+                        onGoSegmentEnd: _goToSegmentEnd,
+                        onVolumeChanged: _onVolumeChanged,
+                        onVolumeChangeEnd: _onVolumeChangeEnd,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildSidePanel(scrollable: false),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildTopBar({bool mobile = false}) {
     final modified = !_edit.isDefault;
+    if (mobile) {
+      return Row(
+        children: [
+          SecondaryButton(
+            label: S.editBackToCompress,
+            icon: Icons.arrow_back_rounded,
+            height: 36,
+            fontSize: 12.6,
+            horizontalPadding: 10,
+            onPressed: _close,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        S.editModeTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: ClipColors.text,
+                          height: 1.1,
+                        ),
+                      ),
+                    ),
+                    if (modified) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: ClipColors.accentSoft,
+                          borderRadius: BorderRadius.circular(3),
+                          border: Border.all(color: ClipColors.accentBorder),
+                        ),
+                        child: Text(
+                          S.editButtonModified,
+                          style: const TextStyle(
+                            fontSize: 9.6,
+                            fontWeight: FontWeight.w700,
+                            color: ClipColors.accentDark,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  widget.path,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.6,
+                    color: ClipColors.muted,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconAction(
+            icon: Icons.restart_alt_rounded,
+            tooltip: S.editResetFile,
+            size: 34,
+            iconSize: 18,
+            onPressed: _edit.isDefault ? null : _resetFileEdit,
+          ),
+          if (widget.controller.editCount > 0)
+            IconAction(
+              icon: Icons.delete_sweep_outlined,
+              tooltip: S.editResetAllCount(widget.controller.editCount),
+              size: 34,
+              iconSize: 18,
+              onPressed: _resetAllEdits,
+            ),
+        ],
+      );
+    }
     return Row(
       children: [
         SecondaryButton(
@@ -1435,7 +1639,7 @@ class _VideoEditorState extends State<VideoEditor> {
     );
   }
 
-  Widget _buildSidePanel() {
+  Widget _buildSidePanel({bool scrollable = true}) {
     final media = widget.media;
     final crop = _edit.cropPixels(media.width, media.height);
     final cropSummary = _edit.hasCrop
@@ -1444,13 +1648,9 @@ class _VideoEditorState extends State<VideoEditor> {
     final range = _edit.trimRange(_duration);
     final segmentSummary =
         '${formatEditTime(range.$1)} – ${formatEditTime(range.$2)} (${formatEditTime(range.$2 - range.$1)})';
-    return Container(
-      decoration: cardDecoration(radius: 4, elevated: true),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
             Text(
               S.editCropTitle,
               style: const TextStyle(fontSize: 12.8, fontWeight: FontWeight.w800, color: ClipColors.text, height: 1.1),
@@ -1536,9 +1736,12 @@ class _VideoEditorState extends State<VideoEditor> {
               S.editEditsSessionHint,
               style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, height: 1.32, fontWeight: FontWeight.w500),
             ),
-          ],
-        ),
-      ),
+      ],
+    );
+    return Container(
+      decoration: cardDecoration(radius: 4, elevated: true),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      child: scrollable ? SingleChildScrollView(child: content) : content,
     );
   }
 }
@@ -1850,6 +2053,153 @@ class _TimelineEditorState extends State<_TimelineEditor> {
     if (_scrollbarPointer == event.pointer) _scrollbarPointer = null;
   }
 
+  Widget _buildMobileTimelineControls(BuildContext context, double playhead) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            _RoundIconButton(
+              icon: widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              tooltip: widget.playing ? S.editPause : S.editPlay,
+              onTap: widget.onTogglePlay,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${formatEditTime(playhead)} / ${formatEditTime(_duration)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.8,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.text,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            IconAction(
+              icon: Icons.skip_previous_rounded,
+              tooltip: S.editGoSegmentStart,
+              size: 30,
+              iconSize: 18,
+              onPressed: widget.onGoSegmentStart,
+            ),
+            IconAction(
+              icon: Icons.skip_next_rounded,
+              tooltip: S.editGoSegmentEnd,
+              size: 30,
+              iconSize: 18,
+              onPressed: widget.onGoSegmentEnd,
+            ),
+            IconAction(
+              icon: Icons.zoom_out_rounded,
+              tooltip: S.editZoomOut,
+              size: 30,
+              iconSize: 18,
+              onPressed: () => _applyZoom(_pps / 1.5),
+            ),
+            IconAction(
+              icon: Icons.zoom_in_rounded,
+              tooltip: S.editZoomIn,
+              size: 30,
+              iconSize: 18,
+              onPressed: () => _applyZoom(_pps * 1.5),
+            ),
+            IconAction(
+              icon: Icons.fit_screen_rounded,
+              tooltip: S.editZoomFit,
+              size: 30,
+              iconSize: 18,
+              onPressed: _fitToWidth,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: SecondaryButton(
+                label: S.editSegmentStart,
+                icon: Icons.first_page_rounded,
+                height: 32,
+                fontSize: 11.4,
+                iconSize: 14,
+                horizontalPadding: 6,
+                onPressed: widget.onSetStartHere,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: SecondaryButton(
+                label: S.editSegmentEnd,
+                icon: Icons.last_page_rounded,
+                height: 32,
+                fontSize: 11.4,
+                iconSize: 14,
+                horizontalPadding: 6,
+                onPressed: widget.onSetEndHere,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 24,
+          child: Row(
+            children: [
+              Icon(
+                widget.volume <= 0.0001
+                    ? Icons.volume_off_rounded
+                    : (widget.volume < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
+                size: 17,
+                color: ClipColors.muted,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: ExcludeFocus(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      activeTrackColor: ClipColors.accent,
+                      inactiveTrackColor: ClipColors.border,
+                      thumbColor: ClipColors.accent,
+                      overlayColor: ClipColors.accent.withValues(alpha: 0.14),
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                      trackShape: const RectangularSliderTrackShape(),
+                    ),
+                    child: Slider(
+                      value: widget.volume.clamp(0.0, 1.0).toDouble(),
+                      min: 0,
+                      max: 1,
+                      divisions: 100,
+                      onChanged: widget.onVolumeChanged,
+                      onChangeEnd: widget.onVolumeChangeEnd,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: 36,
+                child: Text(
+                  '${(widget.volume.clamp(0.0, 1.0) * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 11.0,
+                    fontWeight: FontWeight.w700,
+                    color: ClipColors.textSecondary,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final trimStart = widget.trimStart.clamp(0.0, _duration).toDouble();
@@ -1860,7 +2210,10 @@ class _TimelineEditorState extends State<_TimelineEditor> {
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
       child: Column(
         children: [
-          Row(
+          if (Platform.isAndroid)
+            _buildMobileTimelineControls(context, playhead)
+          else
+            Row(
             children: [
               _RoundIconButton(
                 icon: widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,

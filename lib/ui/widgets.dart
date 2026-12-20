@@ -76,6 +76,7 @@ class PrimaryButton extends StatelessWidget {
     this.height = 42,
     this.fontSize = 13.2,
     this.padding = const EdgeInsets.symmetric(horizontal: 16),
+    this.radius = 3,
   });
 
   final String label;
@@ -84,12 +85,13 @@ class PrimaryButton extends StatelessWidget {
   final double height;
   final double fontSize;
   final EdgeInsetsGeometry padding;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     final foreground = enabled ? Colors.white : const Color(0xFF99A1AF);
-    final radius = BorderRadius.circular(3);
+    final radius = BorderRadius.circular(this.radius);
     return Semantics(
       button: true,
       enabled: enabled,
@@ -154,6 +156,7 @@ class SecondaryButton extends StatelessWidget {
     this.background,
     this.borderColor,
     this.tooltip,
+    this.radius = 3,
   });
 
   final String label;
@@ -167,12 +170,13 @@ class SecondaryButton extends StatelessWidget {
   final Color? background;
   final Color? borderColor;
   final String? tooltip;
+  final double radius;
 
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     final fg = enabled ? (foreground ?? ClipColors.text) : const Color(0xFF9EA5B3);
-    final radius = BorderRadius.circular(3);
+    final radius = BorderRadius.circular(this.radius);
     final button = Material(
       color: enabled ? (background ?? Colors.white) : const Color(0xFFF2F3F6),
       shape: RoundedRectangleBorder(

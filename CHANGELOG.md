@@ -5,6 +5,70 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.0] - 2026-12-21
+
+### Added
+- Android application (`android/` Flutter runner, application id
+  `dev.videocompressor.app`, minSdk 24, compileSdk 36, arm64-v8a + x86_64)
+  with a dedicated touch/mobile layout that keeps the desktop feature set:
+  settings chips (limit / ceiling / audio / file picker), Files and
+  YouTube / Shorts tabs, details + actions panel, progress, result and the
+  full editor (timeline, trim, crop, playback).
+- Bundled Android FFmpeg/ffprobe executables with libx264 (`libvcffmpeg.so`,
+  `libvcffprobe.so`, lean build ~24 MB for both ABIs) and
+  `tools/build_android_ffmpeg.sh` (NDK r26d, FFmpeg 8.1.4 + x264) to
+  reproduce them.
+- In-process yt-dlp on Android via `youtubedl-android` (bundled Python +
+  QuickJS + FFmpeg, auto-update on first use), reusing the existing
+  metadata, fallback strategy, range, progress, manifest and library code.
+  YouTube downloads live inside app storage and need no storage permission.
+- Android file access gate: the built-in browser asks for "All files
+  access" (`MANAGE_EXTERNAL_STORAGE`; legacy read/write on Android 7-10);
+  visually the browser frame stays in place. Without the permission the
+  single-file system picker still works and cached files can be compressed.
+- Pinned folders on mobile: default Camera and Downloads, horizontal pinned
+  chips bar with per-folder remove and an Add chip using the system folder
+  picker; hamburger sheet with favorites/places/volumes.
+- Android clipboard and result flow: FileProvider content URI placed in the
+  system clipboard (Android 13+ preview overlay), system share sheet button,
+  Save to `Pictures/VideoCompressor` through MediaStore (no permission on
+  Android 10+), MediaStore/FileProvider FilePaths compatible with previews.
+- Mobile editor: compact top bar and controls, stacked preview/timeline/crop
+  layout, frame-based live preview fallback on Android emulators (mpv GPU
+  surface fails there with `EGL_BAD_ATTRIBUTE`) while mpv still drives audio
+  and timeline; real devices use the regular media_kit GPU path. Natural end
+  of playback keeps the last frame without the sync overlay; app lifecycle
+  pause stops playback.
+- Launch logo/background, Android launcher icons from the app icon, README
+  and user-guide Android notes.
+- Release builds with per-ABI APK splitting (`--split-per-abi
+  --target-platform android-arm64,android-x64`, ~70-74 MB each) and R8 keep
+  rules for youtubedl-android (Python zip extraction via commons-compress and
+  JNI/reflection code); debug is ~216 MB with both ABIs.
+
+### Changed
+- `PrimaryButton`/`SecondaryButton` accept an optional corner `radius`
+  (default 3, desktop unchanged); mobile screens use 8px corners.
+- `AppPaths`/`AppRuntimePaths` support path_provider directories and Android
+  shared storage; config defaults on Android use `Pictures/VideoCompressor`
+  as output folder and Camera/Downloads as pinned folders.
+- `AppController`: Android skips renderer-write waiting and auto-refreshes
+  storage access on resume; hotkey notices are hidden on Android.
+- `FileBrowser`: Android hides the desktop sidebar in favor of pinned chips
+  and a places sheet, removes the modified column, filters to videos by
+  default, uses single-tap folder navigation, compact status bar and
+  mobile toolbar.
+
+### Known limitations
+- Android builds tested on the x86_64 API 36 emulator; arm64-v8a and real
+  devices were not available for live testing.
+- YouTube downloads stay in app-private storage (not public Downloads);
+  share/save from the result screen exports the compressed result.
+- `media_kit` GPU video surface does not render on Android emulators;
+  emulator playback uses FFmpeg frame refreshing (~5 fps preview).
+- Full device file browser requires granting All files access; without it
+  only the system single-file picker is available.
+
 ## [1.8.7] - 2026-12-20
 
 ### Added

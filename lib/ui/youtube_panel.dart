@@ -195,8 +195,8 @@ class _YouTubePanelState extends State<YouTubePanel> {
               ),
               const SizedBox(height: 2),
               Text(
-                S.youtubeTabHint,
-                maxLines: 2,
+                Platform.isAndroid ? S.youtubeTabHintMobile : S.youtubeTabHint,
+                maxLines: Platform.isAndroid ? 3 : 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 10.2,
@@ -1166,25 +1166,27 @@ class _YouTubePanelState extends State<YouTubePanel> {
             children: [
               Expanded(
                 child: Text(
-                  S.youtubeLibraryHint,
+                  Platform.isAndroid ? S.youtubeLibraryHintMobile : S.youtubeLibraryHint,
                   style: const TextStyle(
-                    fontSize: 10.4,
+                    fontSize: 11.4,
                     fontWeight: FontWeight.w500,
                     color: ClipColors.muted,
                     height: 1.25,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              SecondaryButton(
-                label: S.youtubeLibraryOpenFolder,
-                icon: Icons.folder_open_rounded,
-                height: 28,
-                fontSize: 10.6,
-                iconSize: 13.5,
-                horizontalPadding: 8,
-                onPressed: () => unawaited(c.openYouTubeLibraryFolder()),
-              ),
+              if (!Platform.isAndroid) ...[
+                const SizedBox(width: 8),
+                SecondaryButton(
+                  label: S.youtubeLibraryOpenFolder,
+                  icon: Icons.folder_open_rounded,
+                  height: 28,
+                  fontSize: 10.6,
+                  iconSize: 13.5,
+                  horizontalPadding: 8,
+                  onPressed: () => unawaited(c.openYouTubeLibraryFolder()),
+                ),
+              ],
             ],
           ),
         ),

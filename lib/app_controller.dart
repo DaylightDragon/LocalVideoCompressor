@@ -18,6 +18,7 @@ import 'l10n.dart';
 import 'logger.dart';
 import 'media_frames.dart';
 import 'models.dart';
+import 'platform/android_native.dart';
 import 'thumbnails.dart';
 import 'youtube.dart';
 
@@ -75,6 +76,10 @@ class AppController extends ChangeNotifier {
   // ---- FFmpeg availability (startup check + in-app setup help) -------------
   bool ffmpegAvailable = true;
   String? ffmpegError;
+
+  // ---- Android storage access (full device browser only) -------------------
+  bool storageAccessGranted = true;
+  bool storageAccessRequesting = false;
 
   // ---- yt-dlp / YouTube sources -------------------------------------------
   bool ytDlpAvailable = false;
@@ -175,6 +180,7 @@ class AppController extends ChangeNotifier {
   bool resultSaved = false;
   bool savingResult = false;
   String? resultSaveError;
+  String? resultSavedLocation;
 
   /// Per-session folder under the system temp directory for compressed
   /// results. Nothing is written to the user's outbox until they press Save.
@@ -187,6 +193,14 @@ class AppController extends ChangeNotifier {
     config = loaded.config;
     configWarning = loaded.warning;
     if (loaded.warning != null) log.error('config', loaded.warning);
+    if (Platform.isAndroid) {
+      storageAccessGranted = await AndroidNative.hasAllFilesAccess();
+      if (storageAccessGranted) {
+        try {
+          await Directory(config.outputFolder).create(recursive: true);
+        } catch (_) {}
+      }
+    }
     _clipboardService = ClipboardService(log: log);
     _systemActions = SystemActions(log: log);
     _detectFfmpeg();
@@ -199,12 +213,20 @@ class AppController extends ChangeNotifier {
       log: log,
     );
     _cleanupOldTempResults();
-    await refreshFiles(selectNewest: true, folder: resolveInitialFolder(config));
+    if (Platform.isAndroid) {
+      files = [];
+      totalVideos = 0;
+      isScanning = false;
+      selectedPath = null;
+      selectedFile = null;
+    } else {
+      await refreshFiles(selectNewest: true, folder: resolveInitialFolder(config));
+    }
   }
 
   void _cleanupOldTempResults() {
     try {
-      final root = Directory(p.join(Directory.systemTemp.path, 'VideoCompressor', 'results'));
+      final root = Directory(p.join(AppRuntimePaths.tempPath, 'VideoCompressor', 'results'));
       if (root.existsSync()) root.deleteSync(recursive: true);
     } catch (error) {
       log.error('temp results cleanup failed', error);
@@ -222,7 +244,7 @@ class AppController extends ChangeNotifier {
       }
     }
     try {
-      final root = Directory(p.join(Directory.systemTemp.path, 'VideoCompressor', 'results'));
+      final root = Directory(p.join(AppRuntimePaths.tempPath, 'VideoCompressor', 'results'));
       final session = Directory(
         p.join(root.path, 'session_${DateTime.now().microsecondsSinceEpoch}'),
       )..createSync(recursive: true);
@@ -232,6 +254,51 @@ class AppController extends ChangeNotifier {
       log.error('temp results dir failed', error);
       return null;
     }
+  }
+
+  /// Asks for Android full-storage access (the system "All files access"
+  /// screen). Single-file picking, YouTube downloads and saving results work
+  /// without it; it only unlocks the built-in device file browser.
+  Future<bool> requestStorageAccess() async {
+    if (!Platform.isAndroid) return true;
+    if (storageAccessGranted) return true;
+    if (storageAccessRequesting) return false;
+    storageAccessRequesting = true;
+    notifyListeners();
+    try {
+      final granted = await AndroidNative.requestAllFilesAccess();
+      storageAccessGranted = granted;
+      if (granted) {
+        try {
+          await Directory(config.outputFolder).create(recursive: true);
+        } catch (_) {}
+      }
+      log.info('storage access: ${granted ? 'granted' : 'not granted'}');
+      return granted;
+    } catch (error) {
+      log.error('storage access request failed', error);
+      return false;
+    } finally {
+      storageAccessRequesting = false;
+      notifyListeners();
+    }
+  }
+
+  /// Re-checks permission after returning to the app (e.g. user changed it
+  /// in system settings manually).
+  Future<void> refreshStorageAccess() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final granted = await AndroidNative.hasAllFilesAccess();
+      if (granted == storageAccessGranted) return;
+      storageAccessGranted = granted;
+      if (granted) {
+        try {
+          await Directory(config.outputFolder).create(recursive: true);
+        } catch (_) {}
+      }
+      notifyListeners();
+    } catch (_) {}
   }
 
   void _detectFfmpeg() {
@@ -249,6 +316,13 @@ class AppController extends ChangeNotifier {
   }
 
   void _detectYtDlp() {
+    if (Platform.isAndroid) {
+      // In-process youtubedl-android backend (works without storage access).
+      ytDlpAvailable = true;
+      ytDlpPathResolved = kAndroidYtDlpSentinel;
+      ytDlpError = null;
+      return;
+    }
     final found = YtDlpLocator.find(config);
     if (found != null) {
       ytDlpAvailable = true;
@@ -1003,10 +1077,12 @@ class AppController extends ChangeNotifier {
 
   String? get systemNotice {
     final parts = <String>[];
-    if (!hotkeyRegistered) {
-      parts.add(S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
-    } else if (hotkeyFallbackUsed) {
-      parts.add(S.hotkeyConfigNotRecognized(formatHotkey(activeHotkeySpec)));
+    if (!Platform.isAndroid) {
+      if (!hotkeyRegistered) {
+        parts.add(S.hotkeyNotRegistered(formatHotkey(activeHotkeySpec)));
+      } else if (hotkeyFallbackUsed) {
+        parts.add(S.hotkeyConfigNotRecognized(formatHotkey(activeHotkeySpec)));
+      }
     }
     if (configWarning != null) parts.add(configWarning!);
     if (configSaveError != null) parts.add(S.settingsNotSaved(configSaveError!));
@@ -1285,6 +1361,7 @@ class AppController extends ChangeNotifier {
     resultSaved = false;
     savingResult = false;
     resultSaveError = null;
+    resultSavedLocation = null;
     detailsError = null;
     detailsLoading = false;
     _detailsGeneration++;
@@ -1579,6 +1656,14 @@ class AppController extends ChangeNotifier {
     _resetIdleMonitor();
     final path = selectedPath;
     if (path == null || phase != AppPhase.idle) return;
+    if (Platform.isAndroid) {
+      // Picked/browsed files are already complete; no renderer wait needed.
+      try {
+        final stat = File(path).statSync();
+        if (stat.type == FileSystemEntityType.file) _primeMonitorReady(path, stat);
+      } catch (_) {}
+      return;
+    }
 
     _monitorPath = path;
     try {
@@ -1792,6 +1877,7 @@ class AppController extends ChangeNotifier {
     resultSaved = false;
     savingResult = false;
     resultSaveError = null;
+    resultSavedLocation = null;
     cancelling = false;
     activeInputPath = path;
 
@@ -1809,8 +1895,12 @@ class AppController extends ChangeNotifier {
         throw Clip8Exception(S.fileNoLongerExists(p.basename(path)));
       }
 
-      await _waitUntilReady(path, token);
-      token.throwIfCancelled();
+      // Android picks an already completed file via the system picker; the
+      // desktop "renderer still writing" wait is not needed there.
+      if (!Platform.isAndroid) {
+        await _waitUntilReady(path, token);
+        token.throwIfCancelled();
+      }
 
       phase = AppPhase.encoding;
       waitStatus = null;
@@ -1913,6 +2003,7 @@ class AppController extends ChangeNotifier {
     resultSaved = false;
     savingResult = false;
     resultSaveError = null;
+    resultSavedLocation = null;
     actionError = error;
     idleInfoMessage = idleMessage;
     _restartIdleMonitor();
@@ -1979,6 +2070,10 @@ class AppController extends ChangeNotifier {
   Future<void> saveResult() async {
     final current = result;
     if (current == null || savingResult || resultSaved || isBusy || copyingResult) return;
+    if (Platform.isAndroid) {
+      await _saveResultToPictures(current);
+      return;
+    }
     savingResult = true;
     resultSaveError = null;
     notifyListeners();
@@ -2045,6 +2140,56 @@ class AppController extends ChangeNotifier {
       resultSaveError = S.resultSaveFailed('$error');
       log.error('save result failed', error);
       notifyListeners();
+    }
+  }
+
+  Future<void> _saveResultToPictures(CompressionResult current) async {
+    savingResult = true;
+    resultSaveError = null;
+    notifyListeners();
+    try {
+      final sourcePath = current.skipped ? current.inputPath : current.outputPath;
+      final source = File(sourcePath);
+      if (!await source.exists()) {
+        throw Clip8Exception(S.resultFileMissing);
+      }
+      final extension = current.skipped
+          ? (p.extension(current.inputPath).isEmpty ? '.mp4' : p.extension(current.inputPath))
+          : '.mp4';
+      final outputDir = config.outputFolder;
+      try {
+        await Directory(outputDir).create(recursive: true);
+      } catch (_) {}
+      final candidate = await OutputNaming.build(
+        current.inputPath,
+        outputDir,
+        current.limitMB,
+        extension: extension,
+      );
+      final displayName = p.basename(candidate);
+      final location = await AndroidNative.saveVideoToPictures(sourcePath, displayName);
+      resultSaved = true;
+      savingResult = false;
+      resultSaveError = null;
+      resultSavedLocation = location;
+      log.info('result saved to Pictures: $location (${current.outputBytes} B)');
+      notifyListeners();
+    } catch (error) {
+      savingResult = false;
+      resultSaveError = S.resultSaveFailed('$error');
+      log.error('save result to Pictures failed', error);
+      notifyListeners();
+    }
+  }
+
+  /// Opens the Android share sheet for the finished result.
+  Future<void> shareResult() async {
+    final current = result;
+    if (current == null) return;
+    final sourcePath = current.skipped ? current.inputPath : current.outputPath;
+    final ok = await AndroidNative.shareFile(sourcePath);
+    if (!ok) {
+      reportExternalError(S.shareFailedPrefix);
     }
   }
 
@@ -2132,6 +2277,7 @@ class AppController extends ChangeNotifier {
     resultSaved = false;
     savingResult = false;
     resultSaveError = null;
+    resultSavedLocation = null;
     _restartIdleMonitor();
     notifyListeners();
   }
@@ -2155,6 +2301,7 @@ class AppController extends ChangeNotifier {
       resultSaved = false;
       savingResult = false;
       resultSaveError = null;
+      resultSavedLocation = null;
       progress = null;
       waitStatus = null;
       actionError = null;

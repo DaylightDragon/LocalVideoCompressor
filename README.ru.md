@@ -249,7 +249,7 @@
 
 ## Кроссплатформенность
 
-- Один код на Flutter для Windows, Linux, macOS (структура с заделом под Android). Платформенные зависимости: `window_manager` (окно/трей), `tray_manager` (иконка в трее), `hotkey_manager` (глобальная клавиша), `file_selector` (диалоги), `pasteboard` (файловый буфер), `url_launcher` (Discord/браузер), `ffi` (Win32-проверка блокировки файла), `media_kit` / `media_kit_video` / `media_kit_libs_video` (потоковое воспроизведение через libmpv со звуком и аппаратным декодированием в редакторе), `desktop_drop` (локальный форк, передающий перетащенные файлы и текст/URL), а также yt-dlp для метаданных и скачивания YouTube/Shorts.
+- Один код на Flutter для Windows, Linux, macOS и Android. Платформенные зависимости: `window_manager` (окно/трей), `tray_manager` (иконка в трее), `hotkey_manager` (глобальная клавиша), `file_selector` (диалоги), `pasteboard` (файловый буфер), `url_launcher` (Discord/браузер), `ffi` (Win32-проверка блокировки файла), `media_kit` / `media_kit_video` / `media_kit_libs_video` (потоковое воспроизведение через libmpv со звуком и аппаратным декодированием в редакторе), `desktop_drop` (локальный форк, передающий перетащенные файлы и текст/URL), а также yt-dlp для метаданных и скачивания YouTube/Shorts.
 - **Windows-сборка собрана и проверена** на этой машине (см. выше).
 - **Linux/macOS:** исходники и нативные раннеры созданы (`linux/`, `macos/`), добавлен CI-workflow `.github/workflows/build.yml` для сборки под все три ОС. На этой машине их запуск не проверялся.
   - Linux-зависимости:
@@ -257,6 +257,7 @@
     - Сборка в Fedora: `clang cmake ninja-build pkgconf-pkg-config curl gtk3-devel xz-devel libepoxy-devel mpv-devel libayatana-appindicator-gtk3-devel keybinder3-devel`
     (libmpv/epoxy для воспроизведения `media_kit_video`, keybinder для `hotkey_manager`, appindicator для трея).
     Runtime: FFmpeg/ffprobe и системная libmpv (`libmpv2`/`mpv` в Ubuntu/Debian, `mpv-libs` в Fedora), а также AppIndicator и keybinder (`libayatana-appindicator3`/`libkeybinder-3.0` в Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` в Fedora). В Fedora ставьте полный `ffmpeg` из RPM Fusion: в `ffmpeg-free` нет части кодеков, включая libx264/AAC.
+  - Android-сборка: мобильный интерфейс с вкладками «Файлы» / «YouTube / Shorts», компактными чипами параметров, закреплёнными папками (по умолчанию Camera и Downloads, добавление через системный выбор папки), панелью деталей/действий, экранами прогресса/результата и редактором. Подробности — в разделе «Android» ниже.
   - macOS: `flutter build macos --release`; в `Runner/*.entitlements` **выключен App Sandbox**, иначе прототип не смог бы запускать пользовательский FFmpeg и читать произвольные папки. Для распространения понадобится подпись/нотаризация.
   - На Linux/macOS ожидание рендера опирается только на стабильность размера/mtime (см. выше).
 - Локальные форки плагинов лежат в `packages/` (подключены через `path` в `pubspec.yaml`, чтобы не зависеть от несовместимых версий с pub.dev):
@@ -267,10 +268,10 @@
 
 ## Версионирование
 
-- Текущая версия: **1.8.7** — хранится в `VERSION`, `pubspec.yaml` (`1.8.7+29`) и `lib/version.dart`, показывается в футере окна.
+- Текущая версия: **1.9.0** — хранится в `VERSION`, `pubspec.yaml` (`1.9.0+30`) и `lib/version.dart`, показывается в футере окна.
 - История изменений: `CHANGELOG.md` (формат Keep a Changelog, SemVer `MAJOR.MINOR.PATCH`: небольшие улучшения/исправления поднимают PATCH, новые возможности — MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
 - Поднять версию: `pwsh -File tools\bump_version.ps1 -NewVersion 1.5.1` — обновляет `VERSION`, `pubspec.yaml`, `lib/version.dart` и первую строку `tools\SHARE_README.txt`; затем дополните `CHANGELOG.md`, соберите релиз, закоммитьте и поставьте тег `v1.5.1`.
-- `tools\build_windows.ps1` сверяет `VERSION` с `pubspec.yaml` (при расхождении останавливает сборку) и печатает версию. В репозитории стоят теги `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6` и `v1.8.7`.
+- `tools\build_windows.ps1` сверяет `VERSION` с `pubspec.yaml` (при расхождении останавливает сборку) и печатает версию. В репозитории стоят теги `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6`, `v1.8.7` и `v1.9.0`.
 
 ## Сборка и разработка
 
@@ -317,6 +318,26 @@ sudo dnf install -y clang cmake ninja-build pkgconf-pkg-config curl \
 Скрипт проверяет версию/тулчейн/модули pkg-config, запускает `flutter build linux --release`, скачивает и сверяет SHA-256 официальный Linux-бинарник `yt-dlp` (`tools/fetch_ytdlp_linux.sh`, кэш в `tools/bin/`), копирует всё в `dist/linux/VideoCompressor/`, кладёт `README_USER.md` / `README_USER_RU.md` и упаковывает в `dist/VideoCompressor-linux-x64.tar.gz` (или `-arm64`). Если при копировании репозитория потерялись права на запуск — запускай как `bash tools/build_linux.sh` (или `chmod +x tools/*.sh`). Если зависимостей не хватает, скрипт определяет Fedora/RHEL-семейство (`dnf`) или Ubuntu/Debian (`apt-get`) и печатает подходящую команду установки (обе команды, если дистрибутив неизвестен).
 
 Runtime-зависимости на целевой машине: FFmpeg/ffprobe и системная libmpv (`libmpv2`/`mpv` в Ubuntu/Debian, `mpv-libs` в Fedora), а также AppIndicator и keybinder для трея/хоткеев (`libayatana-appindicator3`/`libkeybinder-3.0` в Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` в Fedora). В Fedora используйте полный `ffmpeg` из RPM Fusion (в `ffmpeg-free` нет части кодеков, включая libx264/AAC, необходимые VideoCompressor).
+
+## Android
+
+- Раннер: `android/` (Kotlin `MainActivity` с MethodChannel `videocompressor/native`, `minSdk 24`, `compileSdk 36`, arm64-v8a + x86_64). Мобильный UI включается автоматически при `Platform.isAndroid`; поведение desktop не меняется.
+- Встроенные инструменты:
+  - Исполняемые FFmpeg/ffprobe (FFmpeg 8.1.4 + libx264, облегчённая сборка) лежат как `libvcffmpeg.so` / `libvcffprobe.so` в `android/app/src/main/jniLibs/<abi>/` и запускаются из `applicationInfo.nativeLibraryDir`. Пересобрать: `ANDROID_NDK_HOME=/path/to/android-ndk-r26d ./tools/build_android_ffmpeg.sh` (Linux/WSL/Docker; NDK r26+ с Linux-тулчейном, `make gcc nasm bzip2 xz-utils curl pkg-config`); переменные `ABIS` (по умолчанию `x86_64 arm64-v8a`), `FFMPEG_VERSION=8.1.4`, `OUT_DIR` настраиваются.
+  - YouTube/Shorts — через `youtubedl-android` 0.18.1 (встроенные Python + FFmpeg + QuickJS + yt-dlp; `ytdlpInit` инициализирует и один раз пробует обновить yt-dlp). `YtDlpLocator` возвращает Android-сентинел, `YtDlpService` выполняет запросы через нативный канал и события, получая stdout/прогресс в реальном времени. Загрузки хранятся внутри приложения (`files/youtube/downloads`), не в публичной памяти.
+- Права и поведение:
+  - Вкладка «Файлы» сохраняет обычную рамку браузера. Без «Доступа ко всем файлам» (`MANAGE_EXTERNAL_STORAGE`, API 30+; runtime READ/WRITE на API 24–29) внутри рамки показывается запрос разрешения с кнопками «Разрешить доступ» и «Выбрать файл». Системный выбор одного файла (`ACTION_OPEN_DOCUMENT`, копируется в кэш приложения) работает без разрешений; выбранный файл можно редактировать и сжимать.
+  - «Разрешить доступ» открывает `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`; при возврате без разрешения остаётся заглушка. Доступ проверяется при возобновлении приложения (`refreshStorageAccess`).
+  - После выдачи доступа существующий сканер/браузер работает по `/storage/emulated/0` и томам `/storage`. Закреплённые папки по умолчанию — Camera (`DCIM/Camera`) и Downloads (`Download`) в `favoriteFolders`; добавление — чип «Добавить» (системный выбор папки), удаление — × или шторка мест. Папка результатов по умолчанию — `/storage/emulated/0/Pictures/VideoCompressor`.
+  - «Сохранить» пишет через MediaStore в `Pictures/VideoCompressor` (`IS_PENDING`), поэтому на Android 10+ не требует разрешений; «Копировать файл» кладёт FileProvider content URI в буфер (`ClipData.newUri`, на Android 13+ показывается системный предпросмотр); «Поделиться» открывает системный share sheet. FileProvider покрывает cache/files/external files/cache.
+  - Загрузки YouTube не требуют доступа к файлам (папка приложения); доступ нужен только полноценному браузеру файлов.
+- Редактор/воспроизведение: тот же `VideoEditor` со стековым мобильным layout и компактным таймлайном. На эмуляторах Android GPU-поверхность media_kit падает с `EGL_BAD_ATTRIBUTE`, поэтому `AndroidNative.isEmulator` переключает живой предпросмотр на периодические кадры FFmpeg (~180 мс, ширина до 720 px), пока mpv играет звук и ведёт таймлайн; на реальных устройствах используется штатный GPU-путь media_kit. Конец воспроизведения замораживает последний кадр без спиннера синхронизации; сворачивание/пауза жизненного цикла останавливает воспроизведение.
+- Сборка (нужны Android SDK platform 36, build-tools 36, Java 17/21):
+  ```bash
+  flutter pub get
+  flutter build apk --debug            # или: flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64
+  ```
+  Предупреждения плагинов про NDK 27.0.12077973 безвредны с установленным NDK 26.3.11579264 (либо укажите 27 в `ndkVersion`). Проверено на эмуляторе Android 16 x86_64; сборка arm64 и реальные устройства вживую пока не запускались. APK большой из-за youtubedl-android (Python) + media_kit (libmpv) + FFmpeg; для релиза лучше `--split-per-abi`.
 
 Структура:
 

@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:pasteboard/pasteboard.dart';
 
 import '../logger.dart';
+import '../platform/android_native.dart';
 
 /// Puts a file on the OS clipboard as a file list so Discord (and Explorer,
 /// Finder, Nautilus, ...) treats Ctrl+V as attaching that file.
@@ -12,6 +14,15 @@ class ClipboardService {
   final Clip8Log? _log;
 
   Future<bool> copyFile(String path, {String? debugLabel}) async {
+    if (Platform.isAndroid) {
+      final ok = await AndroidNative.copyFileToClipboard(path, name: _basename(path));
+      if (ok) {
+        _log?.info('clipboard: copied ${debugLabel ?? 'file'} (${_basename(path)})');
+      } else {
+        _log?.error('clipboard: failed to copy ${_basename(path)} on Android');
+      }
+      return ok;
+    }
     Object? lastError;
     for (var attempt = 0; attempt < 4; attempt++) {
       try {
