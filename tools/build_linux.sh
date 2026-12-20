@@ -6,11 +6,17 @@
 # Usage:
 #   tools/build_linux.sh
 #
-# Requirements (Ubuntu/Debian):
+# Requirements:
+# Ubuntu/Debian:
 #   sudo apt-get install -y clang cmake ninja-build pkg-config curl \
 #     libgtk-3-dev liblzma-dev libepoxy-dev libmpv-dev mpv \
 #     libayatana-appindicator3-dev libkeybinder-3.0-dev
-# plus Flutter stable with Linux desktop support and FFmpeg/ffprobe at runtime.
+# Fedora:
+#   sudo dnf install -y clang cmake ninja-build pkgconf-pkg-config curl \
+#     gtk3-devel xz-devel libepoxy-devel mpv-devel \
+#     libayatana-appindicator-gtk3-devel keybinder3-devel
+# plus Flutter stable with Linux desktop support, and FFmpeg/ffprobe/libmpv
+# at runtime.
 
 set -euo pipefail
 
@@ -58,11 +64,40 @@ fi
 if [ "${#MISSING[@]}" -gt 0 ]; then
     echo "Missing Linux build dependencies: ${MISSING[*]}" >&2
     echo "" >&2
-    echo "On Ubuntu/Debian install them with:" >&2
-    echo "  sudo apt-get update" >&2
-    echo "  sudo apt-get install -y clang cmake ninja-build pkg-config curl \\" >&2
-    echo "    libgtk-3-dev liblzma-dev libepoxy-dev libmpv-dev mpv \\" >&2
-    echo "    libayatana-appindicator3-dev libkeybinder-3.0-dev" >&2
+    DISTRO_ID=""
+    DISTRO_LIKE=""
+    if [ -r /etc/os-release ]; then
+        # shellcheck disable=SC1091
+        . /etc/os-release
+        DISTRO_ID="${ID:-}"
+        DISTRO_LIKE="${ID_LIKE:-}"
+    fi
+    print_ubuntu_deps() {
+        echo "On Ubuntu/Debian install them with:" >&2
+        echo "  sudo apt-get update" >&2
+        echo "  sudo apt-get install -y clang cmake ninja-build pkg-config curl \\" >&2
+        echo "    libgtk-3-dev liblzma-dev libepoxy-dev libmpv-dev mpv \\" >&2
+        echo "    libayatana-appindicator3-dev libkeybinder-3.0-dev" >&2
+    }
+    print_fedora_deps() {
+        echo "On Fedora install them with:" >&2
+        echo "  sudo dnf install -y clang cmake ninja-build pkgconf-pkg-config curl \\" >&2
+        echo "    gtk3-devel xz-devel libepoxy-devel mpv-devel \\" >&2
+        echo "    libayatana-appindicator-gtk3-devel keybinder3-devel" >&2
+    }
+    case " $DISTRO_ID $DISTRO_LIKE " in
+        *" fedora "*|*" rhel "*|*" centos "*)
+            print_fedora_deps
+            ;;
+        *" debian "*|*" ubuntu "*)
+            print_ubuntu_deps
+            ;;
+        *)
+            print_ubuntu_deps
+            echo "" >&2
+            print_fedora_deps
+            ;;
+    esac
     exit 1
 fi
 

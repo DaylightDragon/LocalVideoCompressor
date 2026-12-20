@@ -255,7 +255,11 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 - One Flutter codebase for Windows, Linux and macOS (Android-friendly structure). Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord/browser), `ffi` (Win32 file lock check), `media_kit` / `media_kit_video` / `media_kit_libs_video` (libmpv streaming playback with audio and hardware decoding in the editor), `desktop_drop` (local fork forwarding dragged files and text/URLs), and yt-dlp for YouTube/Shorts metadata and downloads.
 - **Windows build is built and tested** on this machine (see above).
 - **Linux/macOS:** sources and native runners exist (`linux/`, `macos/`), and a CI workflow `.github/workflows/build.yml` builds for all three OSes. They have not been run on this machine.
-  - Linux dependencies: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (libmpv/epoxy for `media_kit_video` playback, keybinder for `hotkey_manager`, appindicator for the tray).
+  - Linux dependencies:
+    - Ubuntu/Debian build: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev`;
+    - Fedora build: `clang cmake ninja-build pkgconf-pkg-config curl gtk3-devel xz-devel libepoxy-devel mpv-devel libayatana-appindicator-gtk3-devel keybinder3-devel`
+    (libmpv/epoxy for `media_kit_video` playback, keybinder for `hotkey_manager`, appindicator for the tray).
+    Runtime: FFmpeg/ffprobe and system libmpv (`libmpv2`/`mpv` on Ubuntu/Debian, `mpv-libs` on Fedora), plus AppIndicator and keybinder (`libayatana-appindicator3`/`libkeybinder-3.0` on Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` on Fedora). On Fedora install the full `ffmpeg` from RPM Fusion: `ffmpeg-free` lacks some codecs such as libx264/AAC.
   - macOS: `flutter build macos --release`; in `Runner/*.entitlements` **App Sandbox is disabled**, otherwise the prototype could not launch the user's FFmpeg or read arbitrary folders. Distribution will require signing/notarization.
   - On Linux/macOS render waiting relies only on size/mtime stability (see above).
 - Local plugin forks live in `packages/` (wired via `path` in `pubspec.yaml` to avoid incompatible pub.dev versions):
@@ -266,10 +270,10 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Versioning
 
-- Current version: **1.8.6** — stored in `VERSION`, `pubspec.yaml` (`1.8.6+28`) and `lib/version.dart`, and shown in the window footer.
+- Current version: **1.8.7** — stored in `VERSION`, `pubspec.yaml` (`1.8.7+29`) and `lib/version.dart`, and shown in the window footer.
 - Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
 - Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.5.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.5.1`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` and `v1.8.6`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6` and `v1.8.7`.
 
 ## Building and development
 
@@ -305,6 +309,11 @@ sudo apt-get install -y clang cmake ninja-build pkg-config curl \
   libgtk-3-dev liblzma-dev libepoxy-dev libmpv-dev mpv \
   libayatana-appindicator3-dev libkeybinder-3.0-dev
 
+# Fedora build dependencies
+sudo dnf install -y clang cmake ninja-build pkgconf-pkg-config curl \
+  gtk3-devel xz-devel libepoxy-devel mpv-devel \
+  libayatana-appindicator-gtk3-devel keybinder3-devel
+
 ./tools/build_linux.sh
 ```
 
@@ -315,8 +324,16 @@ copies everything to `dist/linux/VideoCompressor/`, adds
 `README_USER.md` / `README_USER_RU.md`, and archives it as
 `dist/VideoCompressor-linux-x64.tar.gz` (or `-arm64`). If executable bits were
 lost when copying the repository, run it as `bash tools/build_linux.sh` (or
-`chmod +x tools/*.sh`). FFmpeg/ffprobe and system libmpv are runtime
-dependencies on the target machine.
+`chmod +x tools/*.sh`). When dependencies are missing, the script detects
+Fedora/RHEL-family (`dnf`) and Ubuntu/Debian (`apt-get`) and prints the matching
+install command (both commands if the distribution is unknown).
+
+Runtime dependencies on the target machine: FFmpeg/ffprobe and system libmpv
+(`libmpv2`/`mpv` on Ubuntu/Debian, `mpv-libs` on Fedora), plus AppIndicator and
+keybinder for tray/hotkeys (`libayatana-appindicator3`/`libkeybinder-3.0` on
+Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` on Fedora). On
+Fedora use the full `ffmpeg` from RPM Fusion (`ffmpeg-free` lacks some codecs,
+including libx264/AAC that VideoCompressor needs).
 
 Structure:
 

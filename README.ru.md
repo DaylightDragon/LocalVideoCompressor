@@ -252,7 +252,11 @@
 - Один код на Flutter для Windows, Linux, macOS (структура с заделом под Android). Платформенные зависимости: `window_manager` (окно/трей), `tray_manager` (иконка в трее), `hotkey_manager` (глобальная клавиша), `file_selector` (диалоги), `pasteboard` (файловый буфер), `url_launcher` (Discord/браузер), `ffi` (Win32-проверка блокировки файла), `media_kit` / `media_kit_video` / `media_kit_libs_video` (потоковое воспроизведение через libmpv со звуком и аппаратным декодированием в редакторе), `desktop_drop` (локальный форк, передающий перетащенные файлы и текст/URL), а также yt-dlp для метаданных и скачивания YouTube/Shorts.
 - **Windows-сборка собрана и проверена** на этой машине (см. выше).
 - **Linux/macOS:** исходники и нативные раннеры созданы (`linux/`, `macos/`), добавлен CI-workflow `.github/workflows/build.yml` для сборки под все три ОС. На этой машине их запуск не проверялся.
-  - Linux-зависимости: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (libmpv/epoxy для воспроизведения `media_kit_video`, keybinder для `hotkey_manager`, appindicator для трея).
+  - Linux-зависимости:
+    - Сборка в Ubuntu/Debian: `clang cmake ninja-build pkg-config curl libgtk-3-dev libepoxy-dev libmpv-dev mpv libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev`;
+    - Сборка в Fedora: `clang cmake ninja-build pkgconf-pkg-config curl gtk3-devel xz-devel libepoxy-devel mpv-devel libayatana-appindicator-gtk3-devel keybinder3-devel`
+    (libmpv/epoxy для воспроизведения `media_kit_video`, keybinder для `hotkey_manager`, appindicator для трея).
+    Runtime: FFmpeg/ffprobe и системная libmpv (`libmpv2`/`mpv` в Ubuntu/Debian, `mpv-libs` в Fedora), а также AppIndicator и keybinder (`libayatana-appindicator3`/`libkeybinder-3.0` в Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` в Fedora). В Fedora ставьте полный `ffmpeg` из RPM Fusion: в `ffmpeg-free` нет части кодеков, включая libx264/AAC.
   - macOS: `flutter build macos --release`; в `Runner/*.entitlements` **выключен App Sandbox**, иначе прототип не смог бы запускать пользовательский FFmpeg и читать произвольные папки. Для распространения понадобится подпись/нотаризация.
   - На Linux/macOS ожидание рендера опирается только на стабильность размера/mtime (см. выше).
 - Локальные форки плагинов лежат в `packages/` (подключены через `path` в `pubspec.yaml`, чтобы не зависеть от несовместимых версий с pub.dev):
@@ -263,10 +267,10 @@
 
 ## Версионирование
 
-- Текущая версия: **1.8.6** — хранится в `VERSION`, `pubspec.yaml` (`1.8.6+28`) и `lib/version.dart`, показывается в футере окна.
+- Текущая версия: **1.8.7** — хранится в `VERSION`, `pubspec.yaml` (`1.8.7+29`) и `lib/version.dart`, показывается в футере окна.
 - История изменений: `CHANGELOG.md` (формат Keep a Changelog, SemVer `MAJOR.MINOR.PATCH`: небольшие улучшения/исправления поднимают PATCH, новые возможности — MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
 - Поднять версию: `pwsh -File tools\bump_version.ps1 -NewVersion 1.5.1` — обновляет `VERSION`, `pubspec.yaml`, `lib/version.dart` и первую строку `tools\SHARE_README.txt`; затем дополните `CHANGELOG.md`, соберите релиз, закоммитьте и поставьте тег `v1.5.1`.
-- `tools\build_windows.ps1` сверяет `VERSION` с `pubspec.yaml` (при расхождении останавливает сборку) и печатает версию. В репозитории стоят теги `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` и `v1.8.6`.
+- `tools\build_windows.ps1` сверяет `VERSION` с `pubspec.yaml` (при расхождении останавливает сборку) и печатает версию. В репозитории стоят теги `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6` и `v1.8.7`.
 
 ## Сборка и разработка
 
@@ -302,10 +306,17 @@ sudo apt-get install -y clang cmake ninja-build pkg-config curl \
   libgtk-3-dev liblzma-dev libepoxy-dev libmpv-dev mpv \
   libayatana-appindicator3-dev libkeybinder-3.0-dev
 
+# Зависимости сборки (Fedora)
+sudo dnf install -y clang cmake ninja-build pkgconf-pkg-config curl \
+  gtk3-devel xz-devel libepoxy-devel mpv-devel \
+  libayatana-appindicator-gtk3-devel keybinder3-devel
+
 ./tools/build_linux.sh
 ```
 
-Скрипт проверяет версию/тулчейн/модули pkg-config, запускает `flutter build linux --release`, скачивает и сверяет SHA-256 официальный Linux-бинарник `yt-dlp` (`tools/fetch_ytdlp_linux.sh`, кэш в `tools/bin/`), копирует всё в `dist/linux/VideoCompressor/`, кладёт `README_USER.md` / `README_USER_RU.md` и упаковывает в `dist/VideoCompressor-linux-x64.tar.gz` (или `-arm64`). Если при копировании репозитория потерялись права на запуск — запускай как `bash tools/build_linux.sh` (или `chmod +x tools/*.sh`). FFmpeg/ffprobe и системная libmpv — runtime-зависимости на целевой машине.
+Скрипт проверяет версию/тулчейн/модули pkg-config, запускает `flutter build linux --release`, скачивает и сверяет SHA-256 официальный Linux-бинарник `yt-dlp` (`tools/fetch_ytdlp_linux.sh`, кэш в `tools/bin/`), копирует всё в `dist/linux/VideoCompressor/`, кладёт `README_USER.md` / `README_USER_RU.md` и упаковывает в `dist/VideoCompressor-linux-x64.tar.gz` (или `-arm64`). Если при копировании репозитория потерялись права на запуск — запускай как `bash tools/build_linux.sh` (или `chmod +x tools/*.sh`). Если зависимостей не хватает, скрипт определяет Fedora/RHEL-семейство (`dnf`) или Ubuntu/Debian (`apt-get`) и печатает подходящую команду установки (обе команды, если дистрибутив неизвестен).
+
+Runtime-зависимости на целевой машине: FFmpeg/ffprobe и системная libmpv (`libmpv2`/`mpv` в Ubuntu/Debian, `mpv-libs` в Fedora), а также AppIndicator и keybinder для трея/хоткеев (`libayatana-appindicator3`/`libkeybinder-3.0` в Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` в Fedora). В Fedora используйте полный `ffmpeg` из RPM Fusion (в `ffmpeg-free` нет части кодеков, включая libx264/AAC, необходимые VideoCompressor).
 
 Структура:
 

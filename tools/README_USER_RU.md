@@ -10,11 +10,14 @@ Linux-пакет собирается скриптом `tools/build_linux.sh` н
 
 - Исполняемый файл: `videocompressor` (запускать из папки сборки:
   `./videocompressor`). `yt-dlp` лежит рядом как `yt-dlp`.
-- Нужные пакеты на целевой машине: `ffmpeg` (вместе с `ffprobe`),
-  `libmpv2`/`mpv`, GTK 3, а для трея/хоткеев —
-  `libayatana-appindicator3-1` и `libkeybinder-3.0-0` (имена пакетов зависят
-  от дистрибутива). Без FFmpeg приложение показывает баннер настройки и не
-  читает/не сжимает видео.
+- Нужные пакеты на целевой машине (имена пакетов зависят от дистрибутива):
+  - Ubuntu/Debian: `ffmpeg` (вместе с `ffprobe`), `libmpv2`/`mpv`, GTK 3, а для
+    трея/хоткеев — `libayatana-appindicator3-1` и `libkeybinder-3.0-0`.
+  - Fedora: полный `ffmpeg` из RPM Fusion (вместе с `ffprobe`; в `ffmpeg-free`
+    нет части кодеков, включая libx264/AAC), `mpv-libs`, GTK 3, а для
+    трея/хоткеев — `libayatana-appindicator-gtk3` и `keybinder3`.
+  Без FFmpeg приложение показывает баннер настройки и не читает/не сжимает
+  видео.
 - Конфиг: `~/.config/videocompressor/config.json` (или
   `$XDG_CONFIG_HOME/videocompressor/config.json`); результаты по умолчанию:
   `~/Videos/VideoCompressor/outbox`; загрузки YouTube:

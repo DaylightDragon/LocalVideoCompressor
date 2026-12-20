@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.7] - 2026-12-20
+
+### Added
+- Fedora support in Linux build docs: `dnf` build-dependency lists in
+  `README.md`, `README.ru.md` and the `tools/build_linux.sh` header, plus a
+  distro-aware missing-dependency hint in `tools/build_linux.sh`
+  (Fedora/RHEL-family prints the `dnf` command, Ubuntu/Debian prints
+  `apt-get`, unknown distros print both).
+- Fedora runtime package notes (`ffmpeg` from RPM Fusion, `mpv-libs`,
+  `libayatana-appindicator-gtk3`, `keybinder3`, `nodejs` optional) in both
+  main READMEs and the bundled user guides (`tools/README_USER.md`,
+  `tools/README_USER_RU.md`), including the note that `ffmpeg-free` lacks
+  libx264/AAC.
+
 ## [1.8.6] - 2026-12-20
 
 ### Added

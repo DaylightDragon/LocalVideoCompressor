@@ -10,11 +10,14 @@ This Linux bundle is built with `tools/build_linux.sh` on a Linux host.
 
 - Executable: `videocompressor` (run it from the bundle folder:
   `./videocompressor`). `yt-dlp` is bundled next to it as `yt-dlp`.
-- Runtime packages needed on the target machine: `ffmpeg` (includes
-  `ffprobe`), `libmpv2`/`mpv`, GTK 3, and for tray/hotkeys
-  `libayatana-appindicator3-1` and `libkeybinder-3.0-0` (package names vary by
-  distribution). Without FFmpeg the app shows a setup banner and cannot
-  read/compress videos.
+- Runtime packages needed on the target machine (package names vary by
+  distribution):
+  - Ubuntu/Debian: `ffmpeg` (includes `ffprobe`), `libmpv2`/`mpv`, GTK 3, and
+    for tray/hotkeys `libayatana-appindicator3-1` and `libkeybinder-3.0-0`.
+  - Fedora: full `ffmpeg` from RPM Fusion (includes `ffprobe`; `ffmpeg-free`
+    lacks some codecs such as libx264/AAC), `mpv-libs`, GTK 3, and for
+    tray/hotkeys `libayatana-appindicator-gtk3` and `keybinder3`.
+  Without FFmpeg the app shows a setup banner and cannot read/compress videos.
 - Config: `~/.config/videocompressor/config.json` (or
   `$XDG_CONFIG_HOME/videocompressor/config.json`); default output:
   `~/Videos/VideoCompressor/outbox`; YouTube downloads:
