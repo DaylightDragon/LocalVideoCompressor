@@ -101,6 +101,10 @@ class _VideoEditorState extends State<VideoEditor> {
   bool _buffering = false;
   bool _playbackStarting = false;
   bool _awaitingStartPosition = false;
+  bool _startSeekIssued = false;
+  bool _holdLastVideoFrame = false;
+  bool _scrubResumePlayback = false;
+  int _playbackAttempt = 0;
   bool _mediaOpened = false;
   Future<void>? _openFuture;
   double _playStartTarget = 0;
@@ -257,6 +261,11 @@ class _VideoEditorState extends State<VideoEditor> {
 
   bool get _previewSynced => _playing ? _playingSynced : _pausedFrameSynced;
 
+  /// Keep showing the last live (mpv) frame after a pause until the static
+  /// preview frame at the paused playhead has been extracted and displayed.
+  bool get _showVideoLayer =>
+      _playing || (_holdLastVideoFrame && !_pausedFrameSynced);
+
   String get _syncOverlayText {
     if (!_playing) return S.editSyncingFrame;
     if (_playbackStarting || !_playerPlaying) return S.editPlaybackLoading;
@@ -292,6 +301,9 @@ class _VideoEditorState extends State<VideoEditor> {
     } else {
       _pendingPreviewTime = null;
       _previewLoading = false;
+      if ((_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold) {
+        _holdLastVideoFrame = false;
+      }
       setState(() {});
     }
   }
@@ -312,10 +324,28 @@ class _VideoEditorState extends State<VideoEditor> {
   Future<void> _ensureMediaOpened() async {
     if (_mediaOpened) return;
     _openFuture ??= () async {
+      StreamSubscription<Duration>? durationSub;
+      final loaded = Completer<void>();
+      void onDuration(Duration value) {
+        if (value > Duration.zero && !loaded.isCompleted) loaded.complete();
+      }
+
       try {
+        durationSub = _player.stream.duration.listen(onDuration);
         await _player.open(Media(Uri.file(widget.path).toString()), play: false);
+        onDuration(_player.state.duration);
+        // player.open() only queues loadlist/playlist-pos in mpv; wait until
+        // the file is actually loaded (duration known) so the first seek is
+        // not dropped while mpv is still opening the media.
+        await loaded.future.timeout(
+          const Duration(seconds: 5),
+          onTimeout: () {
+            widget.controller.log.info('editor media load wait timed out');
+          },
+        );
         _mediaOpened = true;
       } finally {
+        await durationSub?.cancel();
         _openFuture = null;
       }
     }();
@@ -331,41 +361,53 @@ class _VideoEditorState extends State<VideoEditor> {
     if (_duration <= 0.1) return;
     final startAt = _playhead >= _duration - 0.05 ? 0.0 : _playhead;
     _cancelStartTimeout();
+    final attempt = ++_playbackAttempt;
+    _scrubResumePlayback = false;
     setState(() {
       _playing = true;
       _playerPlaying = false;
       _buffering = false;
       _playbackStarting = true;
       _awaitingStartPosition = true;
+      _startSeekIssued = false;
       _playStartTarget = startAt;
       _playhead = startAt;
+      _holdLastVideoFrame = false;
       // Invalidate any in-flight static frame request; the live player takes
       // over the preview while playing.
       _previewRequestId++;
       _previewLoading = false;
       _pendingPreviewTime = null;
     });
-    _startTimeout = Timer(const Duration(seconds: 3), () {
-      _startTimeout = null;
-      if (!mounted || !_playing || !_playbackStarting) return;
-      setState(() {
-        _playbackStarting = false;
-        _awaitingStartPosition = false;
-      });
-    });
     try {
       await _ensureMediaOpened();
-      if (!mounted || !_playing) return;
+      if (!mounted || !_playing || attempt != _playbackAttempt) return;
       // Re-apply the chosen (usually quiet) volume before playback starts so
       // a new file can never blip at the player's default 100%.
       await _player.setVolume(_volume * 100);
-      if (!mounted || !_playing) return;
+      if (!mounted || !_playing || attempt != _playbackAttempt) return;
+      _startSeekIssued = true;
       await _player.seek(Duration(microseconds: (startAt * 1e6).round()));
-      if (!mounted || !_playing) return;
+      if (!mounted || !_playing || attempt != _playbackAttempt) return;
+      _startTimeout = Timer(const Duration(seconds: 3), () {
+        _startTimeout = null;
+        if (!mounted || !_playing || !_playbackStarting || attempt != _playbackAttempt) return;
+        setState(() {
+          _playbackStarting = false;
+          _awaitingStartPosition = false;
+        });
+        if ((_playerPosition - _playStartTarget).abs() > _playingSyncThreshold) {
+          widget.controller.log.info(
+            'editor playback start timeout: player at ${_playerPosition.toStringAsFixed(2)}s, '
+            're-seeking to ${_playStartTarget.toStringAsFixed(2)}s',
+          );
+          unawaited(_player.seek(Duration(microseconds: (_playStartTarget * 1e6).round())));
+        }
+      });
       await _player.play();
     } catch (error) {
+      if (!mounted || attempt != _playbackAttempt) return;
       widget.controller.log.error('playback start failed', error);
-      if (!mounted) return;
       _cancelStartTimeout();
       if (_playing) {
         setState(() {
@@ -374,6 +416,7 @@ class _VideoEditorState extends State<VideoEditor> {
           _buffering = false;
           _playbackStarting = false;
           _awaitingStartPosition = false;
+          _startSeekIssued = false;
         });
         _queuePreview(_playhead);
       }
@@ -383,6 +426,9 @@ class _VideoEditorState extends State<VideoEditor> {
   void _pausePlayback() {
     if (!_playing) return;
     _cancelStartTimeout();
+    _playbackAttempt++;
+    _scrubResumePlayback = false;
+    final hadLiveFrame = _playerPlaying;
     // Unconditional pause also covers a play() request that is still in
     // flight (e.g. playback started and the window was hidden immediately).
     unawaited(_player.pause());
@@ -392,6 +438,8 @@ class _VideoEditorState extends State<VideoEditor> {
       _buffering = false;
       _playbackStarting = false;
       _awaitingStartPosition = false;
+      _startSeekIssued = false;
+      _holdLastVideoFrame = hadLiveFrame;
     });
     _queuePreview(_playhead);
   }
@@ -407,6 +455,8 @@ class _VideoEditorState extends State<VideoEditor> {
   void _finishPlayback() {
     if (!mounted) return;
     _cancelStartTimeout();
+    _playbackAttempt++;
+    _scrubResumePlayback = false;
     unawaited(_player.pause());
     setState(() {
       _playing = false;
@@ -414,6 +464,8 @@ class _VideoEditorState extends State<VideoEditor> {
       _buffering = false;
       _playbackStarting = false;
       _awaitingStartPosition = false;
+      _startSeekIssued = false;
+      _holdLastVideoFrame = true;
       _playhead = _duration;
     });
     _queuePreview(_duration);
@@ -425,8 +477,13 @@ class _VideoEditorState extends State<VideoEditor> {
     _playerPosition = seconds;
     if (!_playing) return;
     if (_awaitingStartPosition) {
+      // Ignore every position event emitted before we issued the start seek
+      // (open()/stop() reset the position to zero and the old guard could
+      // mistake that zero for an accepted start position).
+      if (!_startSeekIssued) return;
       final target = _playStartTarget;
-      final nearTarget = (seconds - target).abs() <= 0.75;
+      // A stale zero emitted by open()/stop() must not sync a moved playhead.
+      final nearTarget = (seconds - target).abs() <= 0.75 && !(seconds <= 0.001 && target > 0.25);
       // Some backends emit an initial 0 from open() before the seek lands.
       final advancedFromZero = target > 0.75 && seconds > target + 0.05 && seconds < target + 3.0;
       if (!nearTarget && !advancedFromZero) return;
@@ -481,8 +538,9 @@ class _VideoEditorState extends State<VideoEditor> {
     final clamped = value.clamp(0.0, _duration).toDouble();
     if (_playing) {
       // Scrubbing on the timeline takes over the playhead, so leave live
-      // playback first; pressing Play resumes from the new position.
+      // playback first; _onPlayheadScrubEnd resumes if it was playing.
       _cancelStartTimeout();
+      _playbackAttempt++;
       unawaited(_player.pause());
     }
     setState(() {
@@ -491,9 +549,23 @@ class _VideoEditorState extends State<VideoEditor> {
       _buffering = false;
       _playbackStarting = false;
       _awaitingStartPosition = false;
+      _startSeekIssued = false;
+      _holdLastVideoFrame = false;
       _playhead = clamped;
     });
     _queuePreview(clamped);
+  }
+
+  void _onPlayheadScrubStart() {
+    _scrubResumePlayback = _playing;
+  }
+
+  void _onPlayheadScrubEnd() {
+    final resume = _scrubResumePlayback;
+    _scrubResumePlayback = false;
+    if (resume && mounted && !_playing) {
+      unawaited(_startPlayback());
+    }
   }
 
   void _goToSegmentStart() {
@@ -524,6 +596,8 @@ class _VideoEditorState extends State<VideoEditor> {
 
   void _close() {
     _cancelStartTimeout();
+    _playbackAttempt++;
+    _scrubResumePlayback = false;
     unawaited(_player.pause());
     widget.onClose();
   }
@@ -838,6 +912,8 @@ class _VideoEditorState extends State<VideoEditor> {
                   playing: _playing,
                   volume: _volume,
                   onPlayhead: _setPlayhead,
+                  onPlayheadStart: _onPlayheadScrubStart,
+                  onPlayheadEnd: _onPlayheadScrubEnd,
                   onTrimChanged: _setTrimRange,
                   onTogglePlay: _togglePlayback,
                   onSetStartHere: _setStartHere,
@@ -1043,7 +1119,7 @@ class _VideoEditorState extends State<VideoEditor> {
                               ),
                             IgnorePointer(
                               child: Opacity(
-                                opacity: _playing ? 1 : 0,
+                                opacity: _showVideoLayer ? 1 : 0,
                                 child: Video(
                                   controller: _videoController,
                                   controls: NoVideoControls,
@@ -1368,6 +1444,8 @@ class _TimelineEditor extends StatefulWidget {
     required this.playing,
     required this.volume,
     required this.onPlayhead,
+    required this.onPlayheadStart,
+    required this.onPlayheadEnd,
     required this.onTrimChanged,
     required this.onTogglePlay,
     required this.onSetStartHere,
@@ -1387,6 +1465,8 @@ class _TimelineEditor extends StatefulWidget {
   final bool playing;
   final double volume;
   final ValueChanged<double> onPlayhead;
+  final VoidCallback onPlayheadStart;
+  final VoidCallback onPlayheadEnd;
   final void Function(double start, double end) onTrimChanged;
   final VoidCallback onTogglePlay;
   final VoidCallback onSetStartHere;
@@ -1414,6 +1494,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
 
   int? _scrollbarPointer;
   double _scrollbarLastX = 0;
+  int? _rulerPointer;
 
   double get _duration => math.max(0.1, widget.media.durationSeconds);
   double get _minPps => _viewportWidth / _duration;
@@ -1827,13 +1908,35 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                             top: 0,
                             width: contentWidth,
                             height: rulerHeight,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapDown: (d) => widget.onPlayhead((d.localPosition.dx / _pps).clamp(0.0, _duration)),
-                              onPanStart: (d) => widget.onPlayhead((d.localPosition.dx / _pps).clamp(0.0, _duration)),
-                              onPanUpdate: (d) => widget.onPlayhead((d.localPosition.dx / _pps).clamp(0.0, _duration)),
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: Listener(
+                                behavior: HitTestBehavior.opaque,
+                                onPointerDown: (event) {
+                                  if ((event.buttons & kPrimaryButton) == 0) return;
+                                  if (_rulerPointer != null) return;
+                                  _rulerPointer = event.pointer;
+                                  widget.onPlayheadStart();
+                                  widget.onPlayhead(
+                                    (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
+                                  );
+                                },
+                                onPointerMove: (event) {
+                                  if (_rulerPointer != event.pointer) return;
+                                  widget.onPlayhead(
+                                    (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
+                                  );
+                                },
+                                onPointerUp: (event) {
+                                  if (_rulerPointer != event.pointer) return;
+                                  _rulerPointer = null;
+                                  widget.onPlayheadEnd();
+                                },
+                                onPointerCancel: (event) {
+                                  if (_rulerPointer != event.pointer) return;
+                                  _rulerPointer = null;
+                                  widget.onPlayheadEnd();
+                                },
                                 child: const SizedBox.expand(),
                               ),
                             ),

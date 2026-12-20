@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.5.1] - 2026-12-20
+
+### Fixed
+- Editor: moving the playhead before the first playback no longer makes the
+  first play start from the beginning / snap the playhead back to the start
+  when synchronization ends. The editor now waits until mpv has actually
+  loaded the media (duration known) before issuing the initial seek, ignores
+  position events emitted before that seek, and invalidates stale playback
+  start attempts.
+- Editor: pausing (or reaching the end) keeps showing the last live streaming
+  frame until the static preview frame for the paused position is ready,
+  instead of flashing the previous static frame.
+- Editor: scrubbing/clicking the timeline during playback now resumes playback
+  from the new position when the mouse button is released (only if playback
+  was running before the scrub).
+
 ## [1.5.0] - 2026-12-20
 
 ### Added
