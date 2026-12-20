@@ -6,9 +6,21 @@ for Discord and other messengers. **Originals are never modified.**
 
 ## Android notes
 
-The Android build uses the same app with a touch-friendly layout: Files and
-YouTube / Shorts tabs, pinned folders (Camera and Downloads by default, "Add"
-picks more), compact settings, editor, progress and result screens.
+The Android build uses the same app with a touch-friendly layout: Files,
+YouTube / Shorts and Settings tabs in the bottom navigation (a side rail with
+a quick-settings/actions sidebar on wide landscape screens), favorite folders
+(Camera and Downloads by default, "Add" picks more), compact settings, editor,
+progress and result screens.
+
+- **Favorite folders:** chips use a star-folder icon. Tap "Add" to open the
+  in-app folder picker (current path, Up, subfolder list, Pin) — it can pin any
+  folder including the storage or Download root, which Android's system folder
+  picker refuses to grant. Tap "Edit" or long-press a folder to open the
+  favorite-folders sheet; removing a folder asks for confirmation ("Remove
+  from favorites?"; the folder itself stays on the device).
+- **Settings tab:** detailed compression controls (limit, ceiling, audio) with
+  plain-language hints, plus where results are saved, where YouTube downloads
+  live, and the app version.
 
 - **Files tab permission:** browsing all device videos requires "All files
   access" (Android 11+ system settings screen; storage permission on older

@@ -523,6 +523,12 @@ class AppStrings {
         'This folder has no files or subfolders. Pick another section on the left, go up'
             '${hasFavorites ? ' or open a favorite folder' : ''}.',
       );
+  String browserFolderEmptyMessageMobile({required bool hasFavorites}) => _t(
+        'В этой папке нет файлов и вложенных папок. Поднимитесь выше или выберите другую папку сверху'
+            '${hasFavorites ? ' — например, из избранного' : ''}.',
+        'This folder has no files or subfolders. Go up or pick another folder above'
+            '${hasFavorites ? ' — for example, from favorites' : ''}.',
+      );
 
   String get browserColName => _t('ИМЯ', 'NAME');
   String get browserColSize => _t('РАЗМЕР', 'SIZE');
@@ -1034,6 +1040,55 @@ class AppStrings {
     'Select a video from the list or download one from YouTube.',
   );
   String get mobileAddFolder => _t('Добавить', 'Add');
+  String get mobileManageFolders => _t('Изменить', 'Edit');
+  String get mobileFavoriteFoldersTitle =>
+      _t('Избранные папки', 'Favorite folders');
+  String get mobileFavoriteFoldersHint => _t(
+    'Нажмите на папку, чтобы открыть её. Корзина убирает папку из избранного.',
+    'Tap a folder to open it. The trash icon removes it from favorites.',
+  );
+  String get mobilePinnedFolderHint => _t(
+    'Нажмите, чтобы открыть. Долгое нажатие — управление избранными папками.',
+    'Tap to open. Long press to manage favorite folders.',
+  );
+  String get favoriteRemoveTitle =>
+      _t('Убрать из избранного?', 'Remove from favorites?');
+  String get favoriteRemoveBody => _t(
+    'Папка останется на устройстве. Её можно снова добавить кнопкой «Добавить».',
+    'The folder stays on the device. You can pin it again with Add.',
+  );
+  String get favoriteRemoveConfirm => _t('Убрать', 'Remove');
+  String get mobileYoutubeNav => _t('YouTube', 'YouTube');
+  String get mobileSettingsTab => _t('Настройки', 'Settings');
+  String get mobileSettingLimitHint =>
+      _t('Целевой размер файла', 'Target file size');
+  String get mobileSettingCeilingHint =>
+      _t('Максимальное разрешение', 'Maximum resolution');
+  String get mobileSettingAudioHint =>
+      _t('Качество звука', 'Audio quality');
+  String get mobileSettingsStorageTitle =>
+      _t('Файлы и сохранение', 'Files and saving');
+  String get mobileSettingsResultTitle =>
+      _t('Сохранённый результат', 'Saved result');
+  String get mobileSettingsResultHint => _t(
+    'Pictures/VideoCompressor · кнопка «Сохранить в Pictures»',
+    'Pictures/VideoCompressor · via "Save to Pictures"',
+  );
+  String get mobileSettingsYoutubeTitle => _t('YouTube / Shorts', 'YouTube / Shorts');
+  String get mobileSettingsYoutubeHint => _t(
+    'Загрузки хранятся внутри приложения и не требуют доступа к памяти.',
+    'Downloads are stored inside the app and need no storage permission.',
+  );
+  String get mobileSettingsVersionTitle =>
+      _t('Версия приложения', 'App version');
+  String get mobileFolderPickerTitle => _t('Выберите папку', 'Choose a folder');
+  String get mobileFolderPickerHint => _t(
+    'Откройте нужную папку и нажмите «Закрепить».',
+    'Open the folder you want and tap Pin.',
+  );
+  String get mobileFolderPickerUse => _t('Закрепить', 'Pin');
+  String get mobileFolderPickerUp => _t('Наверх', 'Up');
+  String get mobileFolderPickerEmpty => _t('Вложенных папок нет', 'No subfolders');
   String get mobileCameraFolder => _t('Камера', 'Camera');
   String get mobileDownloadsFolder => _t('Загрузки', 'Downloads');
   String get audioSourceCompact => _t('Источник', 'Source');

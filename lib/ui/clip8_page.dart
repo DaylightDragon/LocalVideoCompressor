@@ -524,24 +524,39 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
                 c.selectedPath != null &&
                 c.selectedMedia != null &&
                 c.selectedFile != null;
+            final showNav = !editingActive && c.phase == AppPhase.idle;
+            final content = editingActive
+                ? VideoEditor(
+                    key: ValueKey('editor-${c.selectedPath}'),
+                    controller: c,
+                    path: c.selectedPath!,
+                    media: c.selectedMedia!,
+                    onClose: _closeEditor,
+                  )
+                : _buildMobileBody();
             return SafeArea(
               top: false,
-              child: Column(
-                children: [
-                  _mobileHeader(),
-                  if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
-                  Expanded(
-                    child: editingActive
-                        ? VideoEditor(
-                            key: ValueKey('editor-${c.selectedPath}'),
-                            controller: c,
-                            path: c.selectedPath!,
-                            media: c.selectedMedia!,
-                            onClose: _closeEditor,
-                          )
-                        : _buildMobileBody(),
-                  ),
-                ],
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 600;
+                  return Column(
+                    children: [
+                      _mobileHeader(),
+                      if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
+                      Expanded(
+                        child: showNav && wide
+                            ? Row(
+                                children: [
+                                  _mobileNavRail(),
+                                  Expanded(child: content),
+                                ],
+                              )
+                            : content,
+                      ),
+                      if (showNav && !wide) _buildMobileNavBar(),
+                    ],
+                  );
+                },
               ),
             );
           },
@@ -560,32 +575,173 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
     return _buildMobileIdle();
   }
 
-  Widget _buildMobileSourceTabs() {
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
+  Widget _buildMobileNavBar() {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: ClipColors.border),
+        border: Border(top: BorderSide(color: ClipColors.border)),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Row(
-        children: [
-          Expanded(
-            child: _MobileSourceTab(
-              label: S.mobileFilesTab,
-              icon: Icons.folder_outlined,
-              active: _mobileTab == 0,
-              onTap: () => setState(() => _mobileTab = 0),
+      child: NavigationBarTheme(
+        data: NavigationBarThemeData(
+          height: 62,
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          indicatorColor: ClipColors.accentSoft,
+          indicatorShape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              fontSize: 10.8,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w600,
+              color: states.contains(WidgetState.selected)
+                  ? ClipColors.accentDark
+                  : ClipColors.muted,
             ),
           ),
-          Expanded(
-            child: _MobileSourceTab(
-              label: S.mobileYoutubeTab,
-              icon: Icons.smart_display_rounded,
-              active: _mobileTab == 1,
-              onTap: () => setState(() => _mobileTab = 1),
+          iconTheme: WidgetStateProperty.resolveWith(
+            (states) => IconThemeData(
+              size: 22,
+              color: states.contains(WidgetState.selected)
+                  ? ClipColors.accent
+                  : ClipColors.muted,
             ),
+          ),
+        ),
+        child: NavigationBar(
+          selectedIndex: _mobileTab,
+          onDestinationSelected: (index) => setState(() => _mobileTab = index),
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.folder_outlined),
+              selectedIcon: const Icon(Icons.folder_rounded),
+              label: S.mobileFilesTab,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.smart_display_outlined),
+              selectedIcon: const Icon(Icons.smart_display_rounded),
+              label: S.mobileYoutubeNav,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.tune_rounded),
+              selectedIcon: const Icon(Icons.tune_rounded),
+              label: S.mobileSettingsTab,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _mobileNavRail() {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(right: BorderSide(color: ClipColors.border)),
+      ),
+      child: NavigationRailTheme(
+        data: NavigationRailThemeData(
+          backgroundColor: Colors.white,
+          indicatorColor: ClipColors.accentSoft,
+          selectedIconTheme:
+              const IconThemeData(color: ClipColors.accent, size: 24),
+          unselectedIconTheme:
+              const IconThemeData(color: ClipColors.muted, size: 22),
+          selectedLabelTextStyle: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: ClipColors.accentDark,
+          ),
+          unselectedLabelTextStyle: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: ClipColors.muted,
+          ),
+        ),
+        child: NavigationRail(
+          selectedIndex: _mobileTab,
+          onDestinationSelected: (index) => setState(() => _mobileTab = index),
+          labelType: NavigationRailLabelType.all,
+          destinations: [
+            NavigationRailDestination(
+              icon: const Icon(Icons.folder_outlined),
+              selectedIcon: const Icon(Icons.folder_rounded),
+              label: Text(S.mobileFilesTab),
+            ),
+            NavigationRailDestination(
+              icon: const Icon(Icons.smart_display_outlined),
+              selectedIcon: const Icon(Icons.smart_display_rounded),
+              label: Text(S.mobileYoutubeNav),
+            ),
+            NavigationRailDestination(
+              icon: const Icon(Icons.tune_rounded),
+              selectedIcon: const Icon(Icons.tune_rounded),
+              label: Text(S.mobileSettingsTab),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileNotice(String notice) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: ClipColors.warningBg,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: ClipColors.warningBorder),
+        ),
+        child: Text(
+          notice,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 11.4,
+            color: ClipColors.warning,
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileQuickSettingsCard() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+      decoration: cardDecoration(radius: 8, elevated: false),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 5,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _LimitDropdown(
+            controller: c,
+            onRefocus: _refocus,
+            onDialogVisibility: _setCustomLimitDialogOpen,
+            compact: true,
+          ),
+          _CeilingDropdown(controller: c, onRefocus: _refocus, compact: true),
+          _AudioDropdown(controller: c, onRefocus: _refocus, compact: true),
+          SecondaryButton(
+            label: _mobilePicking ? '…' : S.fileButton,
+            icon: Icons.video_file_outlined,
+            height: 36,
+            fontSize: 12.2,
+            iconSize: 15,
+            horizontalPadding: 10,
+            radius: 8,
+            tooltip: S.fileButtonTooltip,
+            onPressed: c.canEdit && !_mobilePicking
+                ? () => unawaited(_pickMobileVideo())
+                : null,
           ),
         ],
       ),
@@ -594,94 +750,312 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
 
   Widget _buildMobileIdle() {
     final notice = c.systemNotice;
+    final isSettings = _mobileTab == 2;
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    final sources = IndexedStack(
+      index: _mobileTab,
+      children: [
+        _buildMobileFilesSource(),
+        Container(
+          decoration: cardDecoration(radius: 8, elevated: true),
+          clipBehavior: Clip.antiAlias,
+          child: YouTubePanel(controller: c),
+        ),
+        _buildMobileSettings(),
+      ],
+    );
+
+    if (wide) {
+      // Landscape / tablet: rail on the left, content in the middle and a
+      // compact sidebar with quick settings + selected-file actions on the
+      // right instead of stacking bars vertically on a short screen.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (notice != null) _buildMobileNotice(notice),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      8,
+                      isSettings ? 10 : 0,
+                      8,
+                    ),
+                    child: sources,
+                  ),
+                ),
+                if (!isSettings)
+                  SizedBox(
+                    width: 256,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildMobileQuickSettingsCard(),
+                          const SizedBox(height: 8),
+                          _buildMobileBottomPanel(stacked: true),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (notice != null)
+        if (notice != null) _buildMobileNotice(notice),
+        if (!isSettings)
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: ClipColors.warningBg,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: ClipColors.warningBorder),
-              ),
-              child: Text(
-                notice,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 11.4,
-                  color: ClipColors.warning,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3,
-                ),
-              ),
-            ),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            child: _buildMobileQuickSettingsCard(),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                decoration: cardDecoration(radius: 8, elevated: false),
-                child: Wrap(
-                  spacing: 5,
-                  runSpacing: 5,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _LimitDropdown(
-                      controller: c,
-                      onRefocus: _refocus,
-                      onDialogVisibility: _setCustomLimitDialogOpen,
-                      compact: true,
-                    ),
-                    _CeilingDropdown(controller: c, onRefocus: _refocus, compact: true),
-                    _AudioDropdown(controller: c, onRefocus: _refocus, compact: true),
-                    SecondaryButton(
-                      label: _mobilePicking ? '…' : S.fileButton,
-                      icon: Icons.video_file_outlined,
-                      height: 36,
-                      fontSize: 12.2,
-                      iconSize: 15,
-                      horizontalPadding: 10,
-                      radius: 8,
-                      tooltip: S.fileButtonTooltip,
-                      onPressed: c.canEdit && !_mobilePicking ? () => unawaited(_pickMobileVideo()) : null,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              _buildMobileSourceTabs(),
-            ],
-          ),
-        ),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: IndexedStack(
-              index: _mobileTab,
+            padding: EdgeInsets.fromLTRB(10, isSettings ? 8 : 0, 10, 0),
+            child: sources,
+          ),
+        ),
+        if (!isSettings) ...[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+            child: _buildMobileBottomPanel(),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildMobileSettings() {
+    Widget settingRow({
+      required String title,
+      required String hint,
+      required Widget control,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13.4,
+                      fontWeight: FontWeight.w700,
+                      color: ClipColors.text,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hint,
+                    style: const TextStyle(
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w500,
+                      color: ClipColors.muted,
+                      height: 1.25,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            control,
+          ],
+        ),
+      );
+    }
+
+    Widget infoRow({
+      required IconData icon,
+      required String title,
+      required String hint,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(icon, size: 18, color: ClipColors.accent),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 13.2,
+                      fontWeight: FontWeight.w700,
+                      color: ClipColors.text,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    hint,
+                    style: const TextStyle(
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w500,
+                      color: ClipColors.muted,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            decoration: cardDecoration(radius: 8, elevated: true),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildMobileFilesSource(),
-                Container(
-                  decoration: cardDecoration(radius: 8, elevated: true),
-                  clipBehavior: Clip.antiAlias,
-                  child: YouTubePanel(controller: c),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 11, 12, 7),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.tune_rounded,
+                          size: 18, color: ClipColors.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          S.mobileSettingsTitle,
+                          style: const TextStyle(
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w700,
+                            color: ClipColors.text,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1, color: ClipColors.divider),
+                settingRow(
+                  title: S.limitLabel,
+                  hint: S.mobileSettingLimitHint,
+                  control: _LimitDropdown(
+                    controller: c,
+                    onRefocus: _refocus,
+                    onDialogVisibility: _setCustomLimitDialogOpen,
+                    compact: true,
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1, color: ClipColors.divider),
+                settingRow(
+                  title: S.ceilingLabel,
+                  hint: S.mobileSettingCeilingHint,
+                  control: _CeilingDropdown(
+                    controller: c,
+                    onRefocus: _refocus,
+                    compact: true,
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1, color: ClipColors.divider),
+                settingRow(
+                  title: S.audioLabel,
+                  hint: S.mobileSettingAudioHint,
+                  control: _AudioDropdown(
+                    controller: c,
+                    onRefocus: _refocus,
+                    compact: true,
+                  ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          Container(
+            decoration: cardDecoration(radius: 8, elevated: true),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 11, 12, 7),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.folder_outlined,
+                          size: 18, color: ClipColors.accent),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          S.mobileSettingsStorageTitle,
+                          style: const TextStyle(
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w700,
+                            color: ClipColors.text,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1, color: ClipColors.divider),
+                infoRow(
+                  icon: Icons.photo_library_outlined,
+                  title: S.mobileSettingsResultTitle,
+                  hint: S.mobileSettingsResultHint,
+                ),
+                const Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 40,
+                  color: ClipColors.divider,
+                ),
+                infoRow(
+                  icon: Icons.smart_display_outlined,
+                  title: S.mobileSettingsYoutubeTitle,
+                  hint: S.mobileSettingsYoutubeHint,
+                ),
+                const Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 40,
+                  color: ClipColors.divider,
+                ),
+                infoRow(
+                  icon: Icons.info_outline_rounded,
+                  title: S.mobileSettingsVersionTitle,
+                  hint: 'VideoCompressor v$kAppVersion',
+                ),
+              ],
+            ),
+          ),
+        ],
+          ),
         ),
-        const SizedBox(height: 8),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-          child: _buildMobileBottomPanel(),
-        ),
-      ],
+      ),
     );
   }
 
@@ -843,7 +1217,7 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
     );
   }
 
-  Widget _buildMobileBottomPanel() {
+  Widget _buildMobileBottomPanel({bool stacked = false}) {
     final file = c.selectedFile;
     final media = c.selectedMedia;
     final plan = c.selectedPlan;
@@ -881,6 +1255,39 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
         c.ffmpegAvailable &&
         !c.selectedIsWriting &&
         !c.isScanning;
+
+    final compressButton = PrimaryButton(
+      label: hasSelection && c.selectedFitsLimit
+          ? S.copyToDiscordLabel
+          : S.compressToLabel(targetLabel),
+      icon: hasSelection && c.selectedFitsLimit
+          ? Icons.content_copy_rounded
+          : Icons.bolt_rounded,
+      height: 44,
+      fontSize: 13.0,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      radius: 8,
+      onPressed: canCompress ? () => unawaited(c.compressSelected()) : null,
+    );
+    final editButton = SecondaryButton(
+      label: c.selectedHasEdit ? S.editButtonModified : S.editButton,
+      icon: Icons.content_cut_rounded,
+      height: 44,
+      fontSize: 12.2,
+      iconSize: 15,
+      horizontalPadding: 10,
+      radius: 8,
+      onPressed: canEditVideo ? _openEditor : null,
+    );
+    final resetEdits = c.editCount > 0
+        ? IconAction(
+            icon: Icons.restart_alt_rounded,
+            tooltip: S.editResetAllCount(c.editCount),
+            size: 34,
+            iconSize: 18,
+            onPressed: c.resetAllEdits,
+          )
+        : null;
 
     return Container(
       decoration: cardDecoration(radius: 8, elevated: false),
@@ -955,48 +1362,30 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
             ),
             const SizedBox(height: 7),
           ],
-          Row(
-            children: [
-              Expanded(
-                child: PrimaryButton(
-                  label: hasSelection && c.selectedFitsLimit
-                      ? S.copyToDiscordLabel
-                      : S.compressToLabel(targetLabel),
-                  icon: hasSelection && c.selectedFitsLimit
-                      ? Icons.content_copy_rounded
-                      : Icons.bolt_rounded,
-                  height: 44,
-                  fontSize: 13.0,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  radius: 8,
-                  onPressed: canCompress ? () => unawaited(c.compressSelected()) : null,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SecondaryButton(
-                  label: c.selectedHasEdit ? S.editButtonModified : S.editButton,
-                  icon: Icons.content_cut_rounded,
-                  height: 44,
-                  fontSize: 12.2,
-                  iconSize: 15,
-                  horizontalPadding: 10,
-                  radius: 8,
-                  onPressed: canEditVideo ? _openEditor : null,
-                ),
-              ),
-              if (c.editCount > 0) ...[
-                const SizedBox(width: 4),
-                IconAction(
-                  icon: Icons.restart_alt_rounded,
-                  tooltip: S.editResetAllCount(c.editCount),
-                  size: 34,
-                  iconSize: 18,
-                  onPressed: c.resetAllEdits,
-                ),
+          if (stacked) ...[
+            SizedBox(width: double.infinity, child: compressButton),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(child: editButton),
+                if (resetEdits != null) ...[
+                  const SizedBox(width: 4),
+                  resetEdits,
+                ],
               ],
-            ],
-          ),
+            ),
+          ] else
+            Row(
+              children: [
+                Expanded(child: compressButton),
+                const SizedBox(width: 8),
+                Expanded(child: editButton),
+                if (resetEdits != null) ...[
+                  const SizedBox(width: 4),
+                  resetEdits,
+                ],
+              ],
+            ),
           if (c.actionError != null) ...[
             const SizedBox(height: 8),
             _InlineMessage(
@@ -1582,61 +1971,6 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
 // ---------------------------------------------------------------------------
 // Mobile source tab button
 // ---------------------------------------------------------------------------
-
-class _MobileSourceTab extends StatelessWidget {
-  const _MobileSourceTab({
-    required this.label,
-    required this.icon,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: active ? ClipColors.accentSoft : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            border: active
-                ? const Border(bottom: BorderSide(color: ClipColors.accent, width: 2))
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 17,
-                color: active ? ClipColors.accentDark : ClipColors.textSecondary,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.0,
-                    fontWeight: FontWeight.w700,
-                    color: active ? ClipColors.accentDark : ClipColors.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Header

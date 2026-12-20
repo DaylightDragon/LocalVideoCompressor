@@ -206,19 +206,293 @@ class FileBrowserState extends State<FileBrowser> {
   Future<void> _addFavoriteFolder() async {
     if (!widget.enabled) return;
     String? picked;
-    try {
-      picked = await getDirectoryPath(
-        initialDirectory: _currentDir,
-        confirmButtonText: S.browserAddFavoriteDialog,
+    if (Platform.isAndroid) {
+      // Android's SAF folder picker (ACTION_OPEN_DOCUMENT_TREE) refuses to
+      // grant the root of internal storage or Download ("Can't use this
+      // folder"). The app already has All files access for the browser, so
+      // pick the directory in-app instead.
+      final current = _currentDir;
+      final start = current != null && Directory(current).existsSync()
+          ? current
+          : AppRuntimePaths.androidSharedRoot;
+      picked = await showDialog<String>(
+        context: context,
+        builder: (_) => _MobileFolderPickerDialog(initialDirectory: start),
       );
-    } catch (error) {
-      c.reportExternalError('${S.pickFolderDialogFailedPrefix}: $error');
-      return;
+    } else {
+      try {
+        picked = await getDirectoryPath(
+          initialDirectory: _currentDir,
+          confirmButtonText: S.browserAddFavoriteDialog,
+        );
+      } catch (error) {
+        c.reportExternalError('${S.pickFolderDialogFailedPrefix}: $error');
+        return;
+      }
     }
     if (picked == null || picked.trim().isEmpty) return;
     await c.addFavoriteFolder(picked);
     if (!mounted) return;
     await _navigateToDirectory(picked);
+  }
+
+  Future<bool> _confirmRemoveFavoriteFolder(String favorite) async {
+    final label = _favoriteLabel(favorite);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 4),
+        contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        title: Row(
+          children: [
+            const Icon(Icons.delete_outline_rounded,
+                size: 22, color: ClipColors.danger),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                S.favoriteRemoveTitle,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.text,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: ClipColors.field,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: ClipColors.border),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder_special_rounded,
+                      size: 20, color: Color(0xFFD99A1E)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.8,
+                            fontWeight: FontWeight.w700,
+                            color: ClipColors.text,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          favorite,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.6,
+                            fontWeight: FontWeight.w500,
+                            color: ClipColors.muted,
+                            height: 1.25,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              S.favoriteRemoveBody,
+              style: const TextStyle(
+                fontSize: 12.2,
+                fontWeight: FontWeight.w500,
+                color: ClipColors.textSecondary,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(
+              S.cancel,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                color: ClipColors.textSecondary,
+              ),
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: ClipColors.danger,
+              backgroundColor: ClipColors.dangerBg,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(
+              S.favoriteRemoveConfirm,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  Future<void> _removeFavoriteFolder(String favorite) async {
+    if (!await _confirmRemoveFavoriteFolder(favorite)) return;
+    await c.removeFavoriteFolder(favorite);
+  }
+
+  Future<void> _showFavoriteFoldersSheet() async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFFF7F8FA),
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final favorites = c.config.favoriteFolders;
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.62,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.folder_special_rounded,
+                            size: 21, color: Color(0xFFD99A1E)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            S.mobileFavoriteFoldersTitle,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              color: ClipColors.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      S.mobileFavoriteFoldersHint,
+                      style: const TextStyle(
+                        fontSize: 11.4,
+                        fontWeight: FontWeight.w500,
+                        color: ClipColors.muted,
+                        height: 1.3,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    if (favorites.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        child: Text(
+                          S.browserFavoritesEmpty,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: ClipColors.muted,
+                            height: 1.3,
+                          ),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          padding: EdgeInsets.zero,
+                          itemCount: favorites.length,
+                          separatorBuilder: (_, __) => const Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: ClipColors.divider,
+                          ),
+                          itemBuilder: (context, index) {
+                            final favorite = favorites[index];
+                            return ListTile(
+                              contentPadding:
+                                  const EdgeInsets.symmetric(horizontal: 2),
+                              dense: true,
+                              leading: const Icon(Icons.folder_special_rounded,
+                                  color: Color(0xFFD99A1E)),
+                              title: Text(
+                                _favoriteLabel(favorite),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.4,
+                                  fontWeight: FontWeight.w600,
+                                  color: ClipColors.text,
+                                ),
+                              ),
+                              subtitle: Text(
+                                favorite,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 10.6,
+                                  fontWeight: FontWeight.w500,
+                                  color: ClipColors.muted,
+                                ),
+                              ),
+                              onTap: () {
+                                Navigator.of(context).pop();
+                                unawaited(_navigateToDirectory(favorite));
+                              },
+                              trailing: IconButton(
+                                tooltip: S.browserRemoveFavoriteTooltip,
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    color: ClipColors.danger),
+                                onPressed: widget.enabled
+                                    ? () async {
+                                        final removed =
+                                            await _confirmRemoveFavoriteFolder(
+                                                favorite);
+                                        if (!removed) return;
+                                        await c.removeFavoriteFolder(favorite);
+                                        setSheetState(() {});
+                                      }
+                                    : null,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (mounted) _focusNode.requestFocus();
   }
 
   String _favoriteLabel(String path) {
@@ -1059,13 +1333,22 @@ class FileBrowserState extends State<FileBrowser> {
                 label: _favoriteLabel(favorite),
                 active: _currentDir != null && _samePath(_currentDir!, favorite),
                 onTap: editable ? () => unawaited(_navigateToDirectory(favorite)) : null,
-                onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
+                onLongPress: widget.enabled && !_loading
+                    ? () => unawaited(_showFavoriteFoldersSheet())
+                    : null,
               ),
             ),
           _MobileAddFolderChip(
             label: S.mobileAddFolder,
             onTap: editable ? () => unawaited(_addFavoriteFolder()) : null,
           ),
+          if (favorites.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            _MobileManageFoldersChip(
+              label: S.mobileManageFolders,
+              onTap: widget.enabled ? () => unawaited(_showFavoriteFoldersSheet()) : null,
+            ),
+          ],
         ],
       ),
     );
@@ -1234,6 +1517,15 @@ class FileBrowserState extends State<FileBrowser> {
 
   Widget _buildBreadcrumb() {
     final crumbs = _buildCrumbs();
+    final indices = <int>[];
+    if (_mobile && crumbs.length > 3) {
+      // Keep the current folder visible in the narrow mobile toolbar.
+      indices.addAll([-1, crumbs.length - 1]);
+    } else {
+      for (var i = 0; i < crumbs.length; i++) {
+        indices.add(i);
+      }
+    }
     return Container(
       height: _mobile ? 32 : 28,
       decoration: BoxDecoration(
@@ -1247,23 +1539,36 @@ class FileBrowserState extends State<FileBrowser> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (var i = 0; i < crumbs.length; i++) ...[
-                if (i > 0)
+              for (var slot = 0; slot < indices.length; slot++) ...[
+                if (slot > 0)
                   const Icon(Icons.chevron_right_rounded, size: 15, color: ClipColors.faint),
-                _CrumbButton(
-                  crumb: crumbs[i],
-                  isLast: i == crumbs.length - 1,
-                  onTap: widget.enabled
-                      ? () {
-                          final target = crumbs[i].path;
-                          if (i == crumbs.length - 1) {
-                            if (!_loading) unawaited(reload());
-                          } else {
-                            unawaited(_navigateToDirectory(target));
+                if (indices[slot] < 0)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6),
+                    child: Text(
+                      '…',
+                      style: TextStyle(
+                        fontSize: 11.6,
+                        fontWeight: FontWeight.w600,
+                        color: ClipColors.muted,
+                      ),
+                    ),
+                  )
+                else
+                  _CrumbButton(
+                    crumb: crumbs[indices[slot]],
+                    isLast: indices[slot] == crumbs.length - 1,
+                    onTap: widget.enabled
+                        ? () {
+                            final target = crumbs[indices[slot]].path;
+                            if (indices[slot] == crumbs.length - 1) {
+                              if (!_loading) unawaited(reload());
+                            } else {
+                              unawaited(_navigateToDirectory(target));
+                            }
                           }
-                        }
-                      : null,
-                ),
+                        : null,
+                  ),
               ],
             ],
           ),
@@ -1349,7 +1654,9 @@ class FileBrowserState extends State<FileBrowser> {
                 onTap: disabled
                     ? null
                     : () => runFromSheet(() => unawaited(_navigateToDirectory(favorite))),
-                onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
+                onRemove: widget.enabled
+                    ? () => runFromSheet(() => unawaited(_removeFavoriteFolder(favorite)))
+                    : null,
               ),
           const SizedBox(height: 2),
           heading(S.browserPlacesHeading),
@@ -1562,7 +1869,11 @@ class FileBrowserState extends State<FileBrowser> {
         title: _isDrivesView ? S.browserDisksNotFoundTitle : S.browserFolderEmptyTitle,
         message: _isDrivesView
             ? S.browserDisksUnavailable
-            : S.browserFolderEmptyMessage(hasFavorites: favoriteActions.isNotEmpty),
+            : (_mobile
+                ? S.browserFolderEmptyMessageMobile(
+                    hasFavorites: favoriteActions.isNotEmpty)
+                : S.browserFolderEmptyMessage(
+                    hasFavorites: favoriteActions.isNotEmpty)),
         actions: [
           if (_canGoUp)
             SecondaryButton(
@@ -2109,71 +2420,392 @@ class _MobilePinnedFolderChip extends StatelessWidget {
     required this.label,
     required this.active,
     required this.onTap,
-    required this.onRemove,
+    required this.onLongPress,
   });
 
   final String label;
   final bool active;
   final VoidCallback? onTap;
-  final VoidCallback? onRemove;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: active ? ClipColors.accentSoft : Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(color: active ? ClipColors.accentBorder : ClipColors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: 34,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 9),
-                child: Icon(
-                  Icons.folder_outlined,
-                  size: 15,
-                  color: active ? ClipColors.accentDark : ClipColors.folder,
-                ),
-              ),
-              const SizedBox(width: 5),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 150),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: active ? ClipColors.accentDark : ClipColors.text,
-                    height: 1.1,
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      hint: S.mobilePinnedFolderHint,
+      child: Material(
+        color: active ? ClipColors.accentSoft : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(
+            color: active ? ClipColors.accentBorder : ClipColors.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: SizedBox(
+            height: 34,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.folder_special_rounded,
+                    size: 17,
+                    color: active
+                        ? ClipColors.accentDark
+                        : const Color(0xFFD99A1E),
                   ),
-                ),
-              ),
-              if (onRemove != null)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onRemove,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(5, 6, 6, 6),
-                    child: Icon(
-                      Icons.close_rounded,
-                      size: 13,
-                      color: active ? ClipColors.accentDark : ClipColors.muted,
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 150),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight:
+                            active ? FontWeight.w700 : FontWeight.w600,
+                        color:
+                            active ? ClipColors.accentDark : ClipColors.text,
+                        height: 1.1,
+                      ),
                     ),
                   ),
-                )
-              else
-                const SizedBox(width: 8),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileFolderPickerDialog extends StatefulWidget {
+  const _MobileFolderPickerDialog({required this.initialDirectory});
+
+  final String initialDirectory;
+
+  @override
+  State<_MobileFolderPickerDialog> createState() =>
+      _MobileFolderPickerDialogState();
+}
+
+class _MobileFolderPickerDialogState extends State<_MobileFolderPickerDialog> {
+  late String _directory;
+  List<String> _folders = const [];
+  bool _loading = true;
+  String? _error;
+  int _loadGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _directory = p.normalize(widget.initialDirectory);
+    unawaited(_load(_directory, initial: true));
+  }
+
+  String? get _parentDirectory {
+    final parent = p.dirname(_directory);
+    if (parent == _directory || parent.isEmpty) return null;
+    return p.normalize(parent);
+  }
+
+  Future<void> _load(String directory, {bool initial = false}) async {
+    final generation = ++_loadGeneration;
+    final normalized = p.normalize(directory);
+    if (initial) {
+      _directory = normalized;
+    } else {
+      setState(() {
+        _directory = normalized;
+        _loading = true;
+        _error = null;
+        _folders = const [];
+      });
+    }
+    try {
+      final dir = Directory(normalized);
+      if (!await dir.exists()) {
+        if (!mounted || generation != _loadGeneration) return;
+        setState(() {
+          _loading = false;
+          _error = S.folderNotFound(normalized);
+        });
+        return;
+      }
+      final folders = <String>[];
+      await for (final entity in dir.list(followLinks: false)) {
+        if (generation != _loadGeneration) break;
+        if (entity is Directory) folders.add(entity.path);
+      }
+      folders.sort((a, b) => p
+          .basename(a)
+          .toLowerCase()
+          .compareTo(p.basename(b).toLowerCase()));
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _folders = folders;
+        _loading = false;
+      });
+    } on FileSystemException catch (error) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _loading = false;
+        _error = S.folderAccessDenied(error.message);
+      });
+    } catch (error) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _loading = false;
+        _error = S.folderReadFailed(error);
+      });
+    }
+  }
+
+  Widget _buildFolderList() {
+    if (_loading) {
+      return const Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(strokeWidth: 2.4),
+        ),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline_rounded,
+                  size: 26, color: ClipColors.muted),
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: ClipColors.textSecondary,
+                  height: 1.3,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SecondaryButton(
+                label: S.browserRetry,
+                icon: Icons.refresh_rounded,
+                height: 34,
+                fontSize: 11.8,
+                radius: 8,
+                onPressed: () => unawaited(_load(_directory)),
+              ),
             ],
           ),
         ),
+      );
+    }
+    if (_folders.isEmpty) {
+      return Center(
+        child: Text(
+          S.mobileFolderPickerEmpty,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: ClipColors.muted,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: EdgeInsets.zero,
+      itemCount: _folders.length,
+      separatorBuilder: (_, __) => const Divider(
+        height: 1,
+        thickness: 1,
+        indent: 45,
+        color: ClipColors.divider,
+      ),
+      itemBuilder: (context, index) {
+        final path = _folders[index];
+        return InkWell(
+          onTap: () => unawaited(_load(path)),
+          child: SizedBox(
+            height: 46,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: [
+                  const Icon(Icons.folder_rounded,
+                      size: 21, color: ClipColors.folder),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      p.basename(path),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.2,
+                        fontWeight: FontWeight.w600,
+                        color: ClipColors.text,
+                      ),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded,
+                      size: 20, color: ClipColors.muted),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parent = _parentDirectory;
+    final listHeight = math.max(
+      150.0,
+      math.min(270.0, MediaQuery.sizeOf(context).height * 0.34),
+    );
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+      backgroundColor: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 2),
+            child: Row(
+              children: [
+                const Icon(Icons.drive_folder_upload_rounded,
+                    size: 22, color: ClipColors.accent),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    S.mobileFolderPickerTitle,
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: ClipColors.text,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 36, height: 36),
+                  icon: const Icon(Icons.close_rounded,
+                      size: 20, color: ClipColors.muted),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+              S.mobileFolderPickerHint,
+              style: const TextStyle(
+                fontSize: 11.2,
+                fontWeight: FontWeight.w500,
+                color: ClipColors.muted,
+                height: 1.3,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: ClipColors.field,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: ClipColors.border),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(Icons.folder_outlined,
+                        size: 16, color: ClipColors.textSecondary),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      _directory,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.4,
+                        fontWeight: FontWeight.w600,
+                        color: ClipColors.text,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Container(
+            height: listHeight,
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: ClipColors.divider),
+                bottom: BorderSide(color: ClipColors.divider),
+              ),
+            ),
+            child: _buildFolderList(),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SecondaryButton(
+                    label: S.mobileFolderPickerUp,
+                    icon: Icons.arrow_upward_rounded,
+                    height: 42,
+                    fontSize: 12.4,
+                    radius: 8,
+                    onPressed: parent == null || _loading
+                        ? null
+                        : () => unawaited(_load(parent)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: PrimaryButton(
+                    label: S.mobileFolderPickerUse,
+                    icon: Icons.push_pin_rounded,
+                    height: 42,
+                    fontSize: 12.4,
+                    radius: 8,
+                    onPressed: _error == null
+                        ? () => Navigator.of(context).pop(_directory)
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2190,7 +2822,7 @@ class _MobileAddFolderChip extends StatelessWidget {
     return Material(
       color: Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         side: const BorderSide(color: ClipColors.border),
       ),
       clipBehavior: Clip.antiAlias,
@@ -2199,7 +2831,7 @@ class _MobileAddFolderChip extends StatelessWidget {
         child: SizedBox(
           height: 34,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2211,6 +2843,51 @@ class _MobileAddFolderChip extends StatelessWidget {
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     color: ClipColors.accentDark,
+                    height: 1.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileManageFoldersChip extends StatelessWidget {
+  const _MobileManageFoldersChip({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: ClipColors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 34,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.edit_outlined,
+                    size: 15, color: ClipColors.textSecondary),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: ClipColors.textSecondary,
                     height: 1.1,
                   ),
                 ),

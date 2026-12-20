@@ -260,7 +260,13 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
     - Fedora build: `clang cmake ninja-build pkgconf-pkg-config curl gtk3-devel xz-devel libepoxy-devel mpv-devel libayatana-appindicator-gtk3-devel keybinder3-devel`
     (libmpv/epoxy for `media_kit_video` playback, keybinder for `hotkey_manager`, appindicator for the tray).
     Runtime: FFmpeg/ffprobe and system libmpv (`libmpv2`/`mpv` on Ubuntu/Debian, `mpv-libs` on Fedora), plus AppIndicator and keybinder (`libayatana-appindicator3`/`libkeybinder-3.0` on Ubuntu/Debian, `libayatana-appindicator-gtk3`/`keybinder3` on Fedora). On Fedora install the full `ffmpeg` from RPM Fusion: `ffmpeg-free` lacks some codecs such as libx264/AAC.
-  - Android build: mobile layout with Files / YouTube tabs, compact settings chips, pinned folders (default Camera and Downloads, Add via system folder picker), details/actions panel, progress/result screens and the editor. State and behavior are described in the Android section below.
+  - Android build: mobile layout with a Files / YouTube / Settings bottom
+  navigation bar (or NavigationRail plus a quick-settings/actions sidebar on
+  wide/landscape screens), compact settings chips, favorite folders (default
+  Camera and Downloads, Add via in-app folder picker, Edit or long-press to
+  manage with removal confirmation), details/actions panel, progress/result
+  screens and the editor. State and behavior are described in the Android
+  section below.
   - macOS: `flutter build macos --release`; in `Runner/*.entitlements` **App Sandbox is disabled**, otherwise the prototype could not launch the user's FFmpeg or read arbitrary folders. Distribution will require signing/notarization.
   - On Linux/macOS render waiting relies only on size/mtime stability (see above).
 - Local plugin forks live in `packages/` (wired via `path` in `pubspec.yaml` to avoid incompatible pub.dev versions):
@@ -271,10 +277,10 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Versioning
 
-- Current version: **1.9.0** — stored in `VERSION`, `pubspec.yaml` (`1.9.0+30`) and `lib/version.dart`, and shown in the window footer.
+- Current version: **1.9.1** — stored in `VERSION`, `pubspec.yaml` (`1.9.1+31`) and `lib/version.dart`, and shown in the window footer.
 - Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
 - Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.5.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.5.1`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6`, `v1.8.7` and `v1.9.0`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1`, `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.5.2`, `v1.5.3`, `v1.5.4`, `v1.6.0`, `v1.7.0`, `v1.7.1`, `v1.7.2`, `v1.7.3`, `v1.8.0`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6`, `v1.8.7`, `v1.9.0` and `v1.9.1`.
 
 ## Building and development
 
@@ -338,7 +344,9 @@ including libx264/AAC that VideoCompressor needs).
 
 ## Android
 
-- Runner: `android/` (Kotlin `MainActivity` with a `videocompressor/native` method channel, `minSdk 24`, `compileSdk 36`, arm64-v8a + x86_64). Mobile UI is selected automatically on `Platform.isAndroid`; desktop behaviour is unchanged.
+- Runner: `android/` (Kotlin `MainActivity` with a `videocompressor/native` method channel, `minSdk 24`, `compileSdk 36`, arm64-v8a + x86_64). Mobile UI is selected automatically on `Platform.isAndroid`; desktop behaviour is unchanged. Main navigation uses Material `NavigationBar` (Files / YouTube / Settings) on phones; at width ≥ 600 dp it becomes a `NavigationRail` with a compact right sidebar for quick settings and selected-file actions on Files/YouTube, while Settings stays a scrollable two-card page.
+- Favorite folders on mobile: pinned chips show a star-folder icon, not a filter-style ×; `Edit` or long-press opens the favorite-folders sheet, and removal from favorites always asks for confirmation (also on desktop). Breadcrumbs compact to `… > current-folder` so the active folder stays visible in the toolbar.
+- Compose quick settings card (limit, ceiling, audio, File) remains above content on portrait; Settings tab repeats them with explanatory labels plus save-location, YouTube-storage and app-version info.
 - Bundled tools:
   - FFmpeg/ffprobe executables (FFmpeg 8.1.4 + libx264, lean build) are packaged as `libvcffmpeg.so` / `libvcffprobe.so` in `android/app/src/main/jniLibs/<abi>/` and executed from `applicationInfo.nativeLibraryDir`. Rebuild them with `tools/build_android_ffmpeg.sh` (Linux/WSL/Docker; needs Android NDK r26+ Linux toolchain plus `make gcc nasm bzip2 xz-utils curl pkg-config`):
     ```bash
@@ -349,7 +357,7 @@ including libx264/AAC that VideoCompressor needs).
 - Storage permissions and behaviour:
   - Files tab keeps the normal browser frame. Without "All files access" (`MANAGE_EXTERNAL_STORAGE`, API 30+; runtime READ/WRITE on API 24-29) the frame shows a permission gate with "Allow access" and "Pick file". The system single-file picker (`ACTION_OPEN_DOCUMENT`, copied into app cache) works without any storage permission; picked files can be edited and compressed normally.
   - "Allow access" opens `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION`; returning without granting keeps the gate. `hasAllFilesAccess` / `requestAllFilesAccess` bridge methods drive it; access is rechecked on resume.
-  - Once granted, the existing scanner/browser works on `/storage/emulated/0` and `/storage` volumes. Default pinned folders are Camera (`DCIM/Camera`) and Downloads (`Download`), stored in `favoriteFolders`; add more with the Add chip (system folder picker) or remove with × / the places sheet. The default output folder is `/storage/emulated/0/Pictures/VideoCompressor`.
+  - Once granted, the existing scanner/browser works on `/storage/emulated/0` and `/storage` volumes. Default pinned folders are Camera (`DCIM/Camera`) and Downloads (`Download`), stored in `favoriteFolders`; add more with the Add chip (in-app folder picker: current path, Up, subfolder list, Pin — avoids Android SAF's refusal to select storage/Download roots) or remove with × / the places sheet. The default output folder is `/storage/emulated/0/Pictures/VideoCompressor`.
   - Result Save uses MediaStore (`Pictures/VideoCompressor`, `IS_PENDING`), so it works on Android 10+ without permission; Copy puts a FileProvider content URI on the clipboard via `ClipData.newUri` (Android 13+ clipboard preview); Share opens the system share sheet. FileProvider paths cover cache/files/external files/cache.
   - YouTube downloads need no storage permission (app-private folder); only the full file browser is gated.
 - Editor/playback: the same `VideoEditor` with stacked mobile layout and compact timeline controls. On Android emulators media_kit's GPU surface fails with `EGL_BAD_ATTRIBUTE`, so `AndroidNative.isEmulator` switches the live preview to periodic FFmpeg frames (~180 ms requests, capped 720 px wide) while mpv still plays audio and drives the timeline; real devices use media_kit's default GPU path. Natural end keeps the last frame without the sync spinner; app lifecycle pause stops playback.

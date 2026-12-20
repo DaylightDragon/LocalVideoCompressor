@@ -5,6 +5,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.1] - 2026-12-21
+
+### Added
+- Mobile bottom navigation with three destinations: Files, YouTube and a new
+  Settings tab (detailed compression settings with labels/hints plus storage,
+  save location and app-version info). On wide screens (landscape/tablet,
+  width ≥ 600 dp) navigation switches to a Material NavigationRail side rail,
+  and the Files/YouTube views move quick settings and selected-file actions
+  into a right-hand sidebar instead of stacking bars on the short screen.
+- Favorite-folder management on mobile: pinned folder chips use the
+  folder-with-star icon (no inline × that looked like temporary filters); an
+  Edit chip and long-press open a "Favorite folders" bottom sheet with paths
+  and delete buttons. Removing a favorite now always asks for confirmation
+  ("Remove from favorites?"; the folder stays on the device) on mobile and
+  desktop.
+- Compact mobile breadcrumb that keeps the current folder visible
+  (`… > Download`) and mobile-specific empty-folder hint text.
+- Android in-app folder picker for the pinned-folder Add chip (current path,
+  Up navigation, subfolder list, Pin); avoids the system `ACTION_OPEN_DOCUMENT_TREE`
+  picker, which refuses to grant the storage or Download root on Android 11+
+  ("Can't use this folder. To protect your privacy, choose another folder").
+  Desktop keeps the native system folder dialog.
+- Short labels for the mobile YouTube destination and settings rows; l10n
+  coverage in `test/l10n_test.dart`.
+
 ## [1.9.0] - 2026-12-21
 
 ### Added
