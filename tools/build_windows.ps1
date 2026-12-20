@@ -69,10 +69,15 @@ if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item (Join-Path $built '*') $dest -Recurse -Force
 
-# Short instructions for people the portable folder is shared with.
-$shareReadme = Join-Path $root 'tools\SHARE_README.txt'
-if (Test-Path $shareReadme) {
-    Copy-Item $shareReadme (Join-Path $dest 'ПРОЧТИ_МЕНЯ.txt') -Force
+# Bundle the separate user-facing README files (English/Russian) in the
+# portable folder/zip. The repository's main README.md / README.ru.md are
+# developer documentation and are intentionally not shipped.
+foreach ($doc in @('README_USER.md', 'README_USER_RU.md')) {
+    $docPath = Join-Path $PSScriptRoot $doc
+    if (-not (Test-Path $docPath)) {
+        throw "Missing user README: $docPath"
+    }
+    Copy-Item $docPath (Join-Path $dest $doc) -Force
 }
 
 # Bundle the official yt-dlp.exe for YouTube/Shorts sources. The fetch script

@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.8.4] - 2026-12-20
+
+### Changed
+- Portable Windows build (`dist\windows\VideoCompressor` and the zip) now
+  bundles two separate **user-facing** guides, `README_USER.md` (English) and
+  `README_USER_RU.md` (Russian), instead of `ПРОЧТИ_МЕНЯ.txt`. They live in
+  `tools/` and cover usage, settings, editor, YouTube/Shorts ranges and file
+  locations for end users. The repository's main `README.md` / `README.ru.md`
+  developer documentation is untouched and not shipped.
+
 ## [1.8.3] - 2026-12-20
 
 ### Added
