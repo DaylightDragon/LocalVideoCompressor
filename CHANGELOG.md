@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.7.3] - 2026-12-20
+
+### Changed
+- Removed the "ОРИГИНАЛЫ НЕ ИЗМЕНЯЮТСЯ · FFMPEG · ЛОКАЛЬНО" tagline from
+  the bottom footer; only the version (`v1.7.3`) remains on the left next to
+  the keyboard hints on the right.
+
 ## [1.7.2] - 2026-12-20
 
 ### Fixed

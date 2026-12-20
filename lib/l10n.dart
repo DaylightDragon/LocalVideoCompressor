@@ -849,10 +849,7 @@ class AppStrings {
   String get nextFileTooltip =>
       _t('Вернуться к проводнику и выбрать следующий файл', 'Return to the browser and pick the next file');
 
-  String get footerLeft => _t(
-        'ОРИГИНАЛЫ НЕ ИЗМЕНЯЮТСЯ  ·  FFMPEG  ·  ЛОКАЛЬНО  ·  v$kAppVersion',
-        'ORIGINALS ARE NEVER MODIFIED  ·  FFMPEG  ·  LOCAL  ·  v$kAppVersion',
-      );
+  String get footerLeft => 'v$kAppVersion';
   String get footerRight => _t(
         'Enter — действие  ·  F5 — обновить  ·  Ctrl+O — файл  ·  Esc — в трей',
         'Enter — action  ·  F5 — refresh  ·  Ctrl+O — file  ·  Esc — to tray',
