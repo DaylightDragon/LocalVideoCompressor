@@ -177,6 +177,7 @@ Future<void> main(List<String> args) async {
 
   controller.hotkeyRegisterer = (spec, _, {bool forcePrompt = false}) =>
       hotkeyService.register(spec, () {
+        log.info('hotkey: activation received');
         unawaited(handleHotkeyToggle());
       }, forcePrompt: forcePrompt);
   controller.hotkeyUnregisterer = hotkeyService.unregister;

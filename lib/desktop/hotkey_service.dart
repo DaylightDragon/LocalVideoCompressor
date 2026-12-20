@@ -201,6 +201,11 @@ String? portalTriggerFromBinding(HotkeyBinding binding) {
   if (binding.modifiers.contains(HotKeyModifier.alt)) parts.add('ALT');
   if (binding.modifiers.contains(HotKeyModifier.shift)) parts.add('SHIFT');
   if (binding.modifiers.contains(HotKeyModifier.meta)) parts.add('LOGO');
+  // KDE's XDG shortcut parser turns KP_7 into the main-row key 7; the NUM
+  // modifier (Qt KeypadModifier) is what actually keeps it on the numpad.
+  if (keyName != null && keyName.toLowerCase().startsWith('numpad')) {
+    parts.add('NUM');
+  }
   parts.add(key);
   return parts.join('+');
 }

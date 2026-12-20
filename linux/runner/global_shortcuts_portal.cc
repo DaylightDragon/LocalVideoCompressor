@@ -323,9 +323,8 @@ void on_create_response(GDBusConnection*,
   state->session_handle = g_strdup(session);
   g_free(session);
   state->activated_sub = g_dbus_connection_signal_subscribe(
-      state->bus, kPortalDest, kGlobalShortcutsIface, "Activated", kPortalPath,
-      state->session_handle, G_DBUS_SIGNAL_FLAGS_NONE, on_activated, state,
-      nullptr);
+      state->bus, nullptr, kGlobalShortcutsIface, "Activated", kPortalPath,
+      nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_activated, state, nullptr);
 
   gchar* token = next_token(state);
   gchar* path = request_path_for_token(state, token);

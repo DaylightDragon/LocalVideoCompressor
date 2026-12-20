@@ -31,7 +31,7 @@ void main() {
 
   test('maps bindings to portal trigger and GNOME accelerator syntax', () {
     final numpad = HotkeyBinding.tryParse('Alt+Numpad7')!;
-    expect(portalTriggerFromBinding(numpad), 'ALT+KP_7');
+    expect(portalTriggerFromBinding(numpad), 'ALT+NUM+KP_7');
     expect(gnomeAcceleratorFromBinding(numpad), '<Alt>KP_7');
     final combo = HotkeyBinding.tryParse('Ctrl+Shift+V')!;
     expect(portalTriggerFromBinding(combo), 'CTRL+SHIFT+v');
