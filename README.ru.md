@@ -6,6 +6,43 @@
 Кроссплатформенный десктоп на **Flutter** (Windows / Linux / macOS): без браузера, очередей, загрузки на сторонние сервисы и без Qt.
 Интерфейс автоматически выбирает язык по языку системы: русский для русской системы и английский для всех остальных (подробнее — «Язык интерфейса»).
 
+## Где скачать готовую сборку (GitHub Actions)
+
+Готовые файлы для Windows, Linux, macOS и Android собираются прямо на GitHub — устанавливать Flutter и что-либо ещё не нужно. Сборка запускается вручную, сама по себе она не стартует.
+
+**Если сборка уже кем-то запускалась:**
+
+1. Открой страницу репозитория на GitHub: `https://github.com/DaylightDragon/LocalVideoCompressor`.
+2. В самом верху страницы, в строке вкладок (`Code`, `Issues`, `Pull requests`, …), нажми **Actions**.
+3. В списке запусков (посередине страницы) найди **самый верхний** запуск с зелёной галочкой и нажми на него.
+4. Прокрути страницу этого запуска в самый низ — там блок **Artifacts**. В нём лежат готовые архивы:
+   - **VideoCompressor-windows-x64** — для Windows;
+   - **VideoCompressor-linux-x64** — для Linux;
+   - **VideoCompressor-macos** — для macOS;
+   - **VideoCompressor-android-arm64-v8a** — для Android-телефона (внутри zip лежит один файл `VideoCompressor-android-arm64-v8a.apk`).
+5. Нажми на нужный архив — он скачается в виде zip-файла. Распакуй его:
+   - Windows: запусти `videocompressor.exe`;
+   - Linux: запусти `./videocompressor` из распакованной папки;
+   - macOS: открой `VideoCompressor.app`;
+   - Android: открой `.apk` на телефоне и разреши установку из неизвестных источников.
+
+**Если в Actions ещё нет ни одного запуска (или хочешь собрать свежую версию):**
+
+1. Открой репозиторий и нажми вкладку **Actions** (если GitHub попросит включить Actions — нажми **I understand my workflows, go ahead and enable them**).
+2. Слева в списке workflow нажми **build-desktop**.
+3. Справа нажми кнопку **Run workflow**, выбери ветку `master` и ещё раз нажми зелёную кнопку **Run workflow**.
+4. Подожди 10–20 минут и обнови страницу — появится запуск. Дождись зелёной галочки и скачивай архивы из блока **Artifacts** внизу страницы запуска так же, как описано выше.
+
+Архивы GitHub всегда отдаёт в zip. Сборка из **Artifacts** — базовая (без `yt-dlp` внутри и без `README_USER`); для Windows и Linux полностью портативные архивы с `yt-dlp` собираются локально скриптами `tools\build_windows.ps1` и `./tools/build_linux.sh` (см. раздел «Сборка и разработка»). ARMv7 (`armeabi-v7a`) для Android не собирается: в проекте нет нативных библиотек FFmpeg/libmpv под 32-битный ARM; x86_64 нужен только эмулятору.
+
+Если удобнее запускать из терминала и установлен [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh workflow run build.yml --ref master
+gh run watch
+gh run download -n VideoCompressor-linux-x64
+```
+
 ## Какую боль решает
 
 Раньше путь выглядел так: открыть папку с экспортами → открыть сайт-компрессор → перетащить файл → подождать очередь → скачать → переименовать → найти в загрузках → перетащить в Discord.
@@ -22,29 +59,6 @@
 6. Оригинал не изменяется. Готовый файл сначала лежит во временной папке сессии; чтобы сохранить его в `outbox`, нажми на экране результата кнопку **«Сохранить»**.
 
 Файл не обязательно искать в проводнике: его можно **перетащить мышкой из любой папки прямо в окно** — он сразу станет выбранным (с пометкой, что он из другой папки), останется нажать «Сжать».
-
-## Как собрать сборку под свою платформу через GitHub Actions (без установки Flutter)
-
-В репозитории есть ручной workflow, который собирает Windows, Linux, macOS и Android прямо на серверах GitHub. Запускать его нужно вручную — обычные `git push` сборку не запускают.
-
-1. Открой репозиторий на GitHub: `https://github.com/DaylightDragon/LocalVideoCompressor`.
-2. Нажми вкладку **Actions** (в верхнем меню репозитория). Если GitHub просит включить Actions — нажми **I understand my workflows, go ahead and enable them**.
-3. В списке слева выбери workflow **build-desktop**.
-4. Справа нажми кнопку **Run workflow**, в поле **Branch** выбери `master` и ещё раз нажми зелёную **Run workflow**.
-5. Обнови страницу через несколько секунд — появится новый запуск. Дождись, пока рядом с ним загорится зелёная галочка (обычно 10–20 минут; можно зайти внутрь запуска и следить за шагами).
-6. Прокрути страницу запуска вниз до блока **Artifacts** и скачай нужный архив:
-   - **VideoCompressor-windows-x64** — Windows x64: распакуй zip и запусти `videocompressor.exe` (для сжатия и YouTube нужны FFmpeg/ffprobe и `yt-dlp` в `PATH` или в `config.json`; полностью портативную сборку с `yt-dlp.exe` внутри делает `tools\build_windows.ps1` локально);
-   - **VideoCompressor-linux-x64** — Linux x64: распакуй zip и запусти `./videocompressor` из распакованной папки (нужны системные FFmpeg/ffprobe и libmpv; зависимости перечислены ниже). Полный портативный архив с `yt-dlp` и `README_USER` делает `./tools/build_linux.sh` локально;
-   - **VideoCompressor-macos** — macOS: распакуй zip с `VideoCompressor.app` (при первом запуске может понадобиться разрешить приложение в «Системных настройках → Конфиденциальность и безопасность»);
-   - **VideoCompressor-android-arm64-v8a** — Android: внутри zip один файл `VideoCompressor-android-arm64-v8a.apk`; распакуй и установи на телефон (разреши установку из неизвестных источников). ARMv7 (`armeabi-v7a`) не собирается, потому что в проекте нет нативных библиотек FFmpeg/libmpv под 32-битный ARM; x86_64 нужен только эмулятору и собирается локально командой `flutter build apk --release --split-per-abi --target-platform android-arm64,android-x64`.
-
-Все артефакты GitHub отдаёт в zip-архивах. Если удобнее запускать из терминала, с установленным [GitHub CLI](https://cli.github.com/) можно сделать так:
-
-```bash
-gh workflow run build.yml --ref master
-gh run watch
-gh run download -n VideoCompressor-linux-x64
-```
 
 ## Быстрый старт (Windows)
 
