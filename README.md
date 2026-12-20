@@ -18,7 +18,7 @@ Now:
 4. Press **Enter**.
    - If the file is still rendering, VideoCompressor waits for it to finish and only then starts compression.
    - If the file is already smaller than the limit, it is not re-encoded at all — it is simply copied to the clipboard.
-5. A few seconds later the finished file is **on the clipboard as a file**. Open Discord and press **Ctrl+V** (or click **Copy and open Discord** in VideoCompressor).
+5. A few seconds later the finished file is **on the clipboard as a file**. Open Discord and press **Ctrl+V** (if you copied something else in the meantime, click **Copy file** in VideoCompressor).
 6. The original is never modified: the result is written to a separate `outbox` folder.
 
 You do not have to look for the file in Explorer either: you can **drag it from any folder straight into the window** — it becomes selected immediately (marked as coming from another folder), and all that is left is to press **Compress**.
@@ -91,6 +91,8 @@ Example `config.json` (clean install):
   "previewVolume": 0.1,
   "ffmpegPath": "ffmpeg",
   "ffprobePath": "ffprobe",
+  "ytDlpPath": "yt-dlp",
+  "youtubeCookiesFile": "",
   "maxListedFiles": 40
 }
 ```
@@ -103,6 +105,8 @@ Example `config.json` (clean install):
 - `audioKbps` — preferred/fixed audio bitrate (96 by default). In `auto` mode it can be reduced on long or tight clips (down to 48–96 kbps); in `bitrate` mode exactly this bitrate is reserved for audio (a clear error is shown if no room is left for video). Values above the source audio bitrate are capped to the source, and the effective bitrate is used in the plan.
 - `audioMode` — how the audio bitrate is chosen: `source` (default, "Same as source": `min(source audio bitrate, 320 kbps)`), `auto` (adaptive balance) or `bitrate` (fixed `audioKbps`). Exposed in the UI as the **Audio** dropdown.
 - `previewVolume` — editor preview volume from `0.0` to `1.0`, default `0.1` (10%). Set by the volume slider in the timeline toolbar and remembered between launches; it only affects preview playback, never the encoded output's loudness.
+- `ytDlpPath` — yt-dlp executable (name in PATH or a full path), default `yt-dlp`. The portable Windows build also ships an official `yt-dlp.exe` next to `VideoCompressor.exe`, which is used automatically when PATH has none.
+- `youtubeCookiesFile` — optional path to a Netscape-format `cookies.txt` passed to yt-dlp as `--cookies`; useful for age-restricted videos or when YouTube asks to confirm you are not a bot.
 - Fresh-install defaults: **20 MB** limit, **720p** ceiling, **"Same as source"** audio. Values already stored in `config.json` are preserved on upgrade.
 - `hotkey` — global hotkey, `Alt+Numpad7` by default. The easiest way to change it is right in VideoCompressor (click the hotkey chip in the header), but `config.json` works too. Supports `Ctrl/Alt/Shift/Win` modifiers and letters, digits, Numpad, F1–F12, Space, Enter, arrows, Home/End/PageUp/PageDown/Insert/Delete, etc. If the string is invalid or the key is taken, VideoCompressor shows a warning and stays available from the tray.
 - `maxListedFiles` — internal limit for auto-selecting the newest export on startup / hotkey (40 by default). The built-in browser shows all files in the current folder; this value does not affect it.
@@ -137,6 +141,18 @@ The **Edit** button next to Compress opens a separate edit mode for the selected
 - **Frame and sync status:** the preview above the timeline shows the frame at the playhead. While the requested frame is being extracted, the previous frame is dimmed with a "Syncing frame…" spinner; once the frame matches the playhead (tolerance 0.06 s), a green check appears. During streaming playback the tolerance is wider (0.45 s, since the player clock drives the timeline), and the indicator only switches to "Starting playback…" / "Buffering…" / "Syncing playback…" when the player is actually not ready or out of sync.
 - **Crop and crop viewport:** a rectangle with handles is drawn over the full frame; drag it to move, drag corners to resize. Aspect presets: "Original", "Free", 16:9, 9:16, 4:3, 1:1, 21:9. The crop viewport itself zooms 1×–8× with the mouse wheel over the frame (anchored under the cursor; trackpad pinch works too), pans with the middle/right mouse button (or left-drag outside the crop rectangle when zoomed), shows a zoom badge and can be reset with "Reset view". The crop rectangle stays attached to the frame, moves/resizes account for zoom, and playback uses the same zoomed viewport. Moving the playhead or zooming the timeline does not move the crop. Paused preview frames are extracted at up to source resolution (capped at 1920 px wide) so zooming stays sharp. Crop pixels are rounded to even dimensions (yuv420p requirement).
 - **Effect on compression:** selected segment duration drives the bitrate budget (a short segment gets bitrate for its own size instead of producing a file far smaller than the limit), and crop dimensions drive resolution tiers and aspect ratio; FFmpeg gets `-ss`/`-t`, `crop=w:h:x:y` and `scale`. The strict "never over the limit" guarantee and retries stay in place. A file with edits is always re-encoded, even if the original already fits the limit. The plan summary shows segment duration (`10:00 (of 10:08)`) and cropped resolution.
+
+## YouTube / Shorts sources
+
+The browser sidebar has a dedicated **YouTube** section with two sub-tabs: **Link** and **Downloaded (N)**.
+
+- **Links:** paste a video or Shorts URL into the field (or press **Ctrl+V anywhere in the window**, or drag a link into the window — the local `desktop_drop` fork now forwards plain text/URLs on Windows as well as files). Supported forms include `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…`, `/embed/…`, `/v/…`, `m.youtube.com`, `music.youtube.com` and `youtube-nocookie.com`; playlists are reduced to the linked video.
+- **Metadata:** fetched with yt-dlp (`--dump-single-json --skip-download`). The card shows title, channel, duration, source resolution/fps, codecs, estimated size and available video qualities/audio bitrates. The source is chosen below the resolution ceiling with enough headroom for the configured output ceiling (exact yt-dlp format IDs, e.g. `400+251-2`), and the **After compression** box previews the planned output resolution, video/audio bitrates and target limit using the same `CompressionPlanner` as real compression. The source box has a **Source ceiling** dropdown: by default it follows the main **Ceiling** setting (and automatically adopts a new main value every time); choosing another ceiling there affects only YouTube downloads and never changes the main setting.
+- **Audio languages:** when YouTube provides separate audio tracks (original/default, dubs), the Source box shows selectable chips such as `English original (default)`, `Spanish`, `Turkish`. Picking another language updates the source selector (for example `400+140-0`), audio bitrate and forecast without refetching metadata. Downloading another language creates a separate library entry with the language suffix in its filename; the original/current track stays cached.
+- **No duplicate downloads:** a download is looked up by video ID **and exact format signature** (video format + audio format selected). Re-inspecting the same link with the same parameters, pressing Download again or double-clicking reuses the existing file instead of downloading it twice. An in-flight download also blocks starting a second one.
+- **Downloading:** the fixed bottom bar always shows the primary action: Download and prepare → live progress (percent, downloaded/total bytes, speed, ETA, Cancel) → a prominent green “File downloaded and selected for compression · size” bar. yt-dlp merges video and audio via FFmpeg (`--merge-output-format mkv`); finished files live together in one folder, `%APPDATA%\VideoCompressor\youtube\downloads` (shown by the **Downloads folder** button), while `.meta` holds JSON manifests and `.work` temporary fragments for resuming.
+- **Downloaded library:** the **Downloaded (N)** sub-tab lists every file from that folder with thumbnail, title, audio language, duration, size and resolution. Single click selects it (plan and bottom Compress/Edit become active for that file); **double-click** or the **Compress** button re-encodes it immediately; the **trash** button deletes the cached download and its manifest (originals and outbox results are never touched). Re-running a link already in the library selects the cached file and shows the green bar.
+- **Reliability:** yt-dlp is called with retries, socket timeout and extraction fallbacks (default, `android/ios`, `tv/web_safari`, `web_embedded/web`); an optional cookies file is applied to every attempt. Missing yt-dlp is reported in the tab with a download link, path hint and Check again button, without disabling local compression.
 
 ## How compression works
 
@@ -192,9 +208,9 @@ How readiness is detected:
 ## Discord
 
 - After compression the file is **automatically placed on the system clipboard as a file** (Windows `CF_HDROP` + `Preferred DropEffect=copy`, macOS `NSPasteboard` file URL, Linux URI-list via GTK clipboard). In Discord just press `Ctrl+V` in the message box.
-- The **Copy and open Discord** button puts the file on the clipboard again and opens the app via `discord://-/channels/@me`.
+- The blue **Copy file** button (`Enter` on the result screen) simply puts the file on the clipboard again without opening Discord.
 - If pasting into Discord does not work (happens on Linux / some builds), click **Show in folder** and drag the file manually. The file lives in `outbox`.
-- VideoCompressor **never sends anything to Discord by itself** — it only prepares the file on the clipboard and optionally opens the client.
+- VideoCompressor **never sends anything to Discord by itself** — it only prepares the file on the clipboard.
 
 ## Real-file test
 
@@ -235,7 +251,7 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 
 ## Cross-platform
 
-- One Flutter codebase for Windows, Linux and macOS (Android-friendly structure). Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord), `ffi` (Win32 file lock check), `media_kit` / `media_kit_video` / `media_kit_libs_video` (libmpv streaming playback with audio and hardware decoding in the editor).
+- One Flutter codebase for Windows, Linux and macOS (Android-friendly structure). Platform dependencies: `window_manager` (window/tray), `tray_manager` (tray icon), `hotkey_manager` (global hotkey), `file_selector` (dialogs), `pasteboard` (file clipboard), `url_launcher` (Discord/browser), `ffi` (Win32 file lock check), `media_kit` / `media_kit_video` / `media_kit_libs_video` (libmpv streaming playback with audio and hardware decoding in the editor), `desktop_drop` (local fork forwarding dragged files and text/URLs), and yt-dlp for YouTube/Shorts metadata and downloads.
 - **Windows build is built and tested** on this machine (see above).
 - **Linux/macOS:** sources and native runners exist (`linux/`, `macos/`), and a CI workflow `.github/workflows/build.yml` builds for all three OSes. They have not been run on this machine.
   - Linux dependencies: `clang cmake ninja-build pkg-config libgtk-3-dev libayatana-appindicator3-dev libkeybinder-3.0-dev liblzma-dev` (keybinder for `hotkey_manager`, appindicator for the tray).
@@ -244,20 +260,23 @@ Methodology: VMAF/SSIM/PSNR were computed with FFmpeg/libvmaf against the origin
 - Local plugin forks live in `packages/` (wired via `path` in `pubspec.yaml` to avoid incompatible pub.dev versions):
   - `packages/hotkey_manager_windows` — fixes global hotkeys: the original 0.2.0 passed a USB HID usage to `RegisterHotKey` instead of a virtual key code and did not check the registration error. Now the HID usage is translated to a VK (letters, digits, Numpad, F1–F12, navigation), and errors are returned to Dart.
   - `packages/pasteboard` — fixes Windows `writeFiles`: the original did not call `EmptyClipboard()` before `SetClipboardData(CF_HDROP)` (the file was not copied when the clipboard was non-empty) and did not check errors; `Preferred DropEffect = copy` was added. The macOS/Linux implementation is taken from 0.5.0.
+  - `packages/desktop_drop` — local fork of `desktop_drop 0.8.4`: the Windows OLE drop target now also reads `CF_UNICODETEXT` and sends it to Dart (`performOperation_windows`), so dragging a link/URL (not only files) into the window works; the Dart channel exposes it through the existing `DropDoneDetails.rawText`.
+- **yt-dlp:** `tools/fetch_ytdlp.ps1` downloads the official `yt-dlp.exe` (version `2026.12.12`) only from the official `github.com/yt-dlp/yt-dlp` release, verifies its SHA-256 against the release's `SHA2-256SUMS`, caches it in `tools/bin/` (gitignored) and `tools/build_windows.ps1` copies it next to `VideoCompressor.exe`. The portable zip is ~55 MB with yt-dlp and libmpv included; the app also accepts any `yt-dlp` from PATH or `ytDlpPath` in config.
 
 ## Versioning
 
-- Current version: **1.3.1** — stored in `VERSION`, `pubspec.yaml` (`1.3.1+10`) and `lib/version.dart`, and shown in the window footer.
+- Current version: **1.4.0** — stored in `VERSION`, `pubspec.yaml` (`1.4.0+11`) and `lib/version.dart`, and shown in the window footer.
 - Change history: `CHANGELOG.md` (Keep a Changelog format, SemVer `MAJOR.MINOR.PATCH`: small improvements/fixes bump PATCH, new features bump MINOR, `1.0.4 → 1.1.0`, `1.1.0 → 1.2.0`).
-- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.3.2` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.3.2`.
-- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0` and `v1.3.1`.
+- Bump the version with `pwsh -File tools\bump_version.ps1 -NewVersion 1.4.1` — it updates `VERSION`, `pubspec.yaml`, `lib/version.dart` and the first line of `tools\SHARE_README.txt`; then update `CHANGELOG.md`, rebuild, commit and tag `v1.4.1`.
+- `tools\build_windows.ps1` checks that `VERSION` matches `pubspec.yaml` (and aborts if they drifted apart) and prints the release version. The repository has tags `v1.0.1` … `v1.0.4`, `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.3.1` and `v1.4.0`.
 
 ## Building and development
 
 ```powershell
 flutter pub get
 flutter analyze
-flutter test                 # 53 unit tests: planner/edits, scanner, config/migration, formatting, localization, hotkeys
+flutter test                 # 58 unit tests: planner/edits, scanner, config/migration, formatting, localization, hotkeys, YouTube
+pwsh -File tools\fetch_ytdlp.ps1  # optional manual fetch; build_windows.ps1 runs it automatically (official GitHub release + SHA-256)
 flutter run -d windows       # debugging
 ```
 
@@ -292,10 +311,12 @@ lib/
   l10n.dart                 Russian and English strings, system language detection, plurals, dates and units
   version.dart              current app version (updated by tools/bump_version.ps1)
   media_frames.dart         FFmpeg frame extraction for editor preview/timeline (cache, queue)
+  youtube.dart              YouTube URL parsing, yt-dlp metadata/download, audio tracks, downloads library
   models.dart / formatting.dart / cancellation.dart / logger.dart
   desktop/                  hotkey, clipboard, tray, autostart, system actions, single instance
   ui/file_browser.dart      built-in browser: navigation, list/tile views, previews, file selection
   ui/video_editor.dart      edit mode: timeline, preview, crop; streaming libmpv playback via media_kit (audio, HW decode)
+  ui/youtube_panel.dart     YouTube / Shorts tab: link metadata, audio tracks, forecast, download bar, library
   ui/widgets.dart           palette and sharp flat components (buttons, progress, status pills)
   ui/clip8_page.dart        screen, action panel, custom size and hotkey dialogs (internal file name kept)
 packages/                   local plugin forks
@@ -313,7 +334,7 @@ dist/                       ready Windows build
 - Audio is always normalized to AAC stereo 48 kHz; audio quality at 96 kbps is lower than the service's 212 kbps.
 - Linux/macOS builds have not been tested live; autostart on macOS/Linux is implemented via LaunchAgent/XDG autostart but has not been tested.
 - On Linux the tray needs AppIndicator, and the global hotkey needs keybinder-3.0.
-- No HEVC/AV1 encoding, hardware encoders, multi-file queue or direct upload to Discord (clipboard + opening the client only).
+- No HEVC/AV1 encoding, hardware encoders, multi-file queue or direct upload to Discord (clipboard only).
 - Building Windows from paths with non-ASCII characters requires `tools/build_windows.ps1`.
 - The built-in browser only handles navigation/viewing/selection: it has no context menu, renaming, deletion or copying of files (it never touches originals by design). Previews are generated by FFmpeg the first time a folder is shown, so for large directories the first frames in tile view may take a moment to appear.
 

@@ -415,6 +415,27 @@ class OutputNaming {
   }
 }
 
+/// Overrides the source audio bitrate when ffprobe could not read it from the
+/// container (for example Opus in Matroska downloaded from YouTube).
+MediaInfo applySourceAudioKbpsHint(MediaInfo media, int? hintKbps) {
+  if (hintKbps == null || hintKbps <= 0 || !media.hasAudio || media.sourceAudioKbps > 0) {
+    return media;
+  }
+  return MediaInfo(
+    path: media.path,
+    fileSizeBytes: media.fileSizeBytes,
+    durationSeconds: media.durationSeconds,
+    width: media.width,
+    height: media.height,
+    fps: media.fps,
+    videoCodec: media.videoCodec,
+    hasAudio: media.hasAudio,
+    audioChannels: media.audioChannels,
+    audioSampleRate: media.audioSampleRate,
+    sourceAudioKbps: hintKbps,
+  );
+}
+
 class CompressionService {
   CompressionService({Clip8Log? log}) : _log = log;
 
@@ -429,6 +450,7 @@ class CompressionService {
     required double targetMB,
     required CancelToken token,
     VideoEdit? edit,
+    int? sourceAudioKbpsHint,
     void Function(EncodeProgress progress)? onProgress,
   }) async {
     final input = p.normalize(p.absolute(inputPath));
@@ -459,7 +481,10 @@ class CompressionService {
 
     final tools = FfmpegLocator.resolve(config);
     _log?.info('ffmpeg=${tools.ffmpeg} ffprobe=${tools.ffprobe}');
-    final media = await MediaProbe.probe(tools.ffprobe, input);
+    final media = applySourceAudioKbpsHint(
+      await MediaProbe.probe(tools.ffprobe, input),
+      sourceAudioKbpsHint,
+    );
     token.throwIfCancelled();
 
     await Directory(outputDir).create(recursive: true);

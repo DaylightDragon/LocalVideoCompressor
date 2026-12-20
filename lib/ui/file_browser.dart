@@ -14,6 +14,7 @@ import '../formatting.dart';
 import '../l10n.dart';
 import '../models.dart';
 import 'widgets.dart';
+import 'youtube_panel.dart';
 
 /// Embedded file browser: starts in the last opened folder (falling back to
 /// Videos → home → root / first drive), can walk anywhere on the disks, shows
@@ -93,12 +94,14 @@ class FileBrowserState extends State<FileBrowser> {
   String? _error;
   bool _onlyVideos = false;
   bool _gridView = false;
+  bool _youTubeMode = false;
 
   List<_QuickPlace> _places = [];
   List<String> _drives = [];
 
   int _loadGeneration = 0;
   int _lastNavigateToken = 0;
+  int _lastYouTubeToken = 0;
   String? _lastControllerPath;
   String _quickSignature = '';
 
@@ -117,6 +120,7 @@ class FileBrowserState extends State<FileBrowser> {
   void initState() {
     super.initState();
     _lastNavigateToken = c.browserNavigateToken;
+    _lastYouTubeToken = c.youtubeNavigateToken;
     _lastControllerPath = c.selectedPath;
     _quickSignature = _quickSignatureOf(c);
     _places = _buildPlaces();
@@ -145,7 +149,31 @@ class FileBrowserState extends State<FileBrowser> {
 
   Future<void> reload() async {
     if (_loading) return;
+    if (_youTubeMode) {
+      if (c.youtubeInput.trim().isNotEmpty) {
+        unawaited(c.inspectYouTube(c.youtubeInput));
+      }
+      return;
+    }
     await _loadDirectory(_currentDir, highlightHint: _highlightedPath ?? c.selectedPath);
+  }
+
+  void openYouTubeTab() {
+    if (!mounted) return;
+    setState(() {
+      _youTubeMode = true;
+      _highlightedPath = null;
+    });
+    _focusNode.requestFocus();
+  }
+
+  void _exitYouTubeTab() {
+    if (!mounted) return;
+    setState(() {
+      _youTubeMode = false;
+      _highlightedPath = null;
+    });
+    _focusNode.requestFocus();
   }
 
   Future<void> navigateTo(String directory) => _navigateToDirectory(directory);
@@ -282,6 +310,15 @@ class FileBrowserState extends State<FileBrowser> {
       unawaited(_navigateToDirectory(c.startFolder, recordHistory: true));
       return;
     }
+    if (c.youtubeNavigateToken != _lastYouTubeToken) {
+      _lastYouTubeToken = c.youtubeNavigateToken;
+      if (widget.enabled && mounted) {
+        setState(() {
+          _youTubeMode = true;
+          _highlightedPath = null;
+        });
+      }
+    }
 
     final selected = c.selectedPath;
     if (selected != _lastControllerPath) {
@@ -370,6 +407,7 @@ class FileBrowserState extends State<FileBrowser> {
     if (mounted) {
       setState(() {
         _currentDir = target;
+        _youTubeMode = false;
         _loading = true;
         _error = null;
         _entries = [];
@@ -665,7 +703,7 @@ class FileBrowserState extends State<FileBrowser> {
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    if (!widget.enabled) return KeyEventResult.ignored;
+    if (!widget.enabled || _youTubeMode) return KeyEventResult.ignored;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
@@ -762,7 +800,7 @@ class FileBrowserState extends State<FileBrowser> {
   @override
   Widget build(BuildContext context) {
     final entries = _visibleEntries;
-    final external = _externalSelection();
+    final external = _youTubeMode ? null : _externalSelection();
     return Focus(
       focusNode: _focusNode,
       onKeyEvent: _handleKey,
@@ -791,7 +829,9 @@ class FileBrowserState extends State<FileBrowser> {
                       opacity: widget.enabled ? 1 : 0.55,
                       child: IgnorePointer(
                         ignoring: !widget.enabled,
-                        child: _buildContent(entries),
+                        child: _youTubeMode
+                            ? YouTubePanel(controller: c)
+                            : _buildContent(entries),
                       ),
                     ),
                   ),
@@ -806,6 +846,51 @@ class FileBrowserState extends State<FileBrowser> {
   }
 
   Widget _buildToolbar() {
+    if (_youTubeMode) {
+      return Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: const BoxDecoration(
+          color: Color(0xFFF7F8FA),
+          border: Border(bottom: BorderSide(color: ClipColors.border)),
+        ),
+        child: Row(
+          children: [
+            IconAction(
+              icon: Icons.arrow_back_rounded,
+              tooltip: S.browserBackTooltip,
+              size: 28,
+              iconSize: 16,
+              onPressed: widget.enabled ? _exitYouTubeTab : null,
+            ),
+            const SizedBox(width: 6),
+            const Icon(Icons.smart_display_rounded, size: 17, color: Color(0xFFD32F2F)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                S.youtubeTabTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12.4,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.text,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              c.ytDlpAvailable ? 'yt-dlp' : 'yt-dlp?',
+              style: TextStyle(
+                fontSize: 10.4,
+                fontWeight: FontWeight.w600,
+                color: c.ytDlpAvailable ? ClipColors.muted : ClipColors.danger,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final editable = widget.enabled && !_loading;
     return Container(
       height: 40,
@@ -1013,7 +1098,7 @@ class FileBrowserState extends State<FileBrowser> {
               _FavoriteSidebarItem(
                 label: _favoriteLabel(favorite),
                 path: favorite,
-                active: _currentDir != null && _samePath(_currentDir!, favorite),
+                active: !_youTubeMode && _currentDir != null && _samePath(_currentDir!, favorite),
                 onTap: disabled ? null : () => unawaited(_navigateToDirectory(favorite)),
                 onRemove: widget.enabled ? () => unawaited(c.removeFavoriteFolder(favorite)) : null,
               ),
@@ -1023,13 +1108,19 @@ class FileBrowserState extends State<FileBrowser> {
             placeItem(
               label: place.label,
               icon: place.icon,
-              active: _currentDir != null && _samePath(_currentDir!, place.path),
+              active: !_youTubeMode && _currentDir != null && _samePath(_currentDir!, place.path),
               onTap: disabled
                   ? null
                   : () {
                       unawaited(_navigateToDirectory(place.path));
                     },
             ),
+          placeItem(
+            label: S.browserPlaceYouTube,
+            icon: Icons.smart_display_rounded,
+            active: _youTubeMode,
+            onTap: widget.enabled && !_loading ? openYouTubeTab : null,
+          ),
           if (_drives.isNotEmpty) ...[
             const SizedBox(height: 4),
             heading(Platform.isWindows ? S.browserDrivesHeading : S.browserVolumesHeading),
@@ -1037,7 +1128,7 @@ class FileBrowserState extends State<FileBrowser> {
               placeItem(
                 label: _driveLabel(root),
                 icon: Icons.storage_rounded,
-                active: _currentDir != null && _samePath(_currentDir!, root),
+                active: !_youTubeMode && _currentDir != null && _samePath(_currentDir!, root),
                 onTap: disabled
                     ? null
                     : () {
@@ -1060,7 +1151,25 @@ class FileBrowserState extends State<FileBrowser> {
 
   Widget _buildStatusBar(List<_BrowserEntry> visible) {
     String leftText;
-    if (_loading) {
+    String rightText = S.browserModeHint(gridView: _gridView);
+    if (_youTubeMode) {
+      if (c.youtubeDownloading) {
+        leftText = c.youtubeDownloadMerging ? S.youtubeMerging : S.youtubeDownloadingTitle;
+      } else if (c.youtubeLoading) {
+        leftText = c.youtubeStatus ?? S.youtubeLoadingInfo;
+      } else if (!c.ytDlpAvailable) {
+        leftText = S.youtubeMissingTitle;
+      } else if (c.youtubeError != null) {
+        leftText = S.youtubeErrorTitle;
+      } else if (c.youtubeInfo != null) {
+        leftText = c.youtubeDownloadedSelected
+            ? S.youtubeDownloadedReady
+            : c.youtubeInfo!.title;
+      } else {
+        leftText = S.youtubeTabTitle;
+      }
+      rightText = S.youtubeTabTitle;
+    } else if (_loading) {
       leftText = S.browserReadingFolder;
     } else if (_error != null) {
       leftText = S.browserFolderUnavailable;
@@ -1076,9 +1185,8 @@ class FileBrowserState extends State<FileBrowser> {
         folders: folders,
         onlyVideos: _onlyVideos,
       );
+      rightText = S.browserModeHint(gridView: _gridView);
     }
-
-    final rightText = S.browserModeHint(gridView: _gridView);
 
     return Container(
       height: 26,
@@ -1089,7 +1197,7 @@ class FileBrowserState extends State<FileBrowser> {
       ),
       child: Row(
         children: [
-          if (_loading) ...[
+          if (_youTubeMode ? c.youtubeLoading : _loading) ...[
             const SizedBox(
               width: 10,
               height: 10,

@@ -48,3 +48,4 @@ app.*.map.json
 /dist/
 /build_windows.log
 /build_full.log
+/tools/bin/

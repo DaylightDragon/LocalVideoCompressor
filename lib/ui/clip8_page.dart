@@ -15,6 +15,7 @@ import '../desktop/hotkey_service.dart';
 import '../formatting.dart';
 import '../l10n.dart';
 import '../models.dart';
+import '../youtube.dart';
 import 'file_browser.dart';
 import 'video_editor.dart';
 import 'widgets.dart';
@@ -84,8 +85,8 @@ class _VideoCompressorPageState extends State<Clip8Page> {
         unawaited(c.compressSelected());
       }
     } else if (c.phase == AppPhase.result) {
-      if (!c.copyingResult && !c.openingDiscord) {
-        unawaited(c.copyAndOpenDiscord());
+      if (!c.copyingResult) {
+        unawaited(c.copyResultAgain());
       }
     }
   }
@@ -262,12 +263,63 @@ class _VideoCompressorPageState extends State<Clip8Page> {
     );
   }
 
+  Future<void> _handleIncomingYouTubeText(String text) async {
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    if (extractYouTubeVideoId(trimmed) == null && !looksLikeYouTubeText(trimmed)) return;
+    if (c.isBusy) {
+      _showSnack(S.dropBusySnack, error: true);
+      return;
+    }
+    if (_editing) _closeEditor();
+    final opened = await c.openYouTubeLink(trimmed);
+    if (!mounted) return;
+    if (opened) {
+      _refocus();
+    } else if (c.isBusy) {
+      _showSnack(S.dropBusySnack, error: true);
+    }
+  }
+
+  Future<void> _pasteYouTubeLinkFromClipboard() async {
+    ClipboardData? data;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      return;
+    }
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) return;
+    if (extractYouTubeVideoId(text) == null && !looksLikeYouTubeText(text)) return;
+    await _handleIncomingYouTubeText(text);
+  }
+
+  KeyEventResult _handleRootKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey != LogicalKeyboardKey.keyV) return KeyEventResult.ignored;
+    if (!HardwareKeyboard.instance.isControlPressed) return KeyEventResult.ignored;
+    if (_hotkeyDialogOpen || _customLimitDialogOpen) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    final primaryContext = primary?.context;
+    if (primaryContext != null &&
+        (primaryContext.widget is EditableText ||
+            primaryContext.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      // A text field is focused (for example the YouTube URL field): let it
+      // paste normally instead of intercepting Ctrl+V.
+      return KeyEventResult.ignored;
+    }
+    unawaited(_pasteYouTubeLinkFromClipboard());
+    return KeyEventResult.handled;
+  }
+
   Future<void> _handleDroppedItems(List<DropItem> items) async {
     if (items.isEmpty) return;
     if (c.isBusy) {
       _showSnack(S.dropBusySnack, error: true);
       return;
     }
+    if (_editing) _closeEditor();
 
     final paths = items.map((item) => item.path).where((path) => path.isNotEmpty).toList();
     String? videoPath;
@@ -325,7 +377,10 @@ class _VideoCompressorPageState extends State<Clip8Page> {
   @override
   Widget build(BuildContext context) {
     return DropTarget(
-      enable: !_hotkeyDialogOpen && !_customLimitDialogOpen && !_editing,
+      // Drop stays active in edit mode too so a YouTube/Shorts link can be
+      // dragged anywhere in the window; files are handled after closing the
+      // editor in _handleDroppedItems.
+      enable: !_hotkeyDialogOpen && !_customLimitDialogOpen,
       onDragEntered: (_) {
         if (!_draggingFiles) setState(() => _draggingFiles = true);
       },
@@ -334,6 +389,13 @@ class _VideoCompressorPageState extends State<Clip8Page> {
       },
       onDragDone: (details) {
         if (_draggingFiles) setState(() => _draggingFiles = false);
+        final raw = details.rawText;
+        if (raw != null && raw.trim().isNotEmpty) {
+          if (extractYouTubeVideoId(raw) != null || looksLikeYouTubeText(raw)) {
+            unawaited(_handleIncomingYouTubeText(raw));
+            return;
+          }
+        }
         unawaited(_handleDroppedItems(details.files));
       },
       child: Listener(
@@ -353,6 +415,7 @@ class _VideoCompressorPageState extends State<Clip8Page> {
           },
           child: Focus(
             focusNode: _rootFocus,
+            onKeyEvent: _handleRootKeyEvent,
             child: Scaffold(
             backgroundColor: ClipColors.bgTop,
             body: DragToResizeArea(
@@ -2444,19 +2507,7 @@ class _ActionPanel extends StatelessWidget {
       hintBg = ClipColors.accentSoft;
       hintBorder = ClipColors.accentBorder;
     } else if (c.clipboardHasResult) {
-      if (c.openingDiscord) {
-        hintIcon = Icons.open_in_new_rounded;
-        hintText = S.resultOpeningDiscord;
-        hintFg = ClipColors.success;
-        hintBg = ClipColors.successBg;
-        hintBorder = ClipColors.successBorder;
-      } else if (c.discordOpenFailed) {
-        hintIcon = Icons.info_outline_rounded;
-        hintText = S.resultDiscordOpenFailed;
-        hintFg = ClipColors.warning;
-        hintBg = ClipColors.warningBg;
-        hintBorder = ClipColors.warningBorder;
-      } else if (c.revealError != null) {
+      if (c.revealError != null) {
         hintIcon = Icons.info_outline_rounded;
         hintText = S.resultInClipboardWithError(c.revealError!);
         hintFg = ClipColors.warning;
@@ -2477,7 +2528,7 @@ class _ActionPanel extends StatelessWidget {
       hintBorder = ClipColors.dangerBorder;
     }
 
-    final busy = c.copyingResult || c.openingDiscord;
+    final busy = c.copyingResult;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2573,33 +2624,17 @@ class _ActionPanel extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             PrimaryButton(
-              label: c.openingDiscord
-                  ? S.openingDiscordButton
-                  : (c.copyingResult ? S.copyingButton : S.copyAndOpenDiscord),
-              icon: Icons.forum_rounded,
+              label: c.copyingResult ? S.copyingButton : S.copyFile,
+              icon: Icons.content_copy_rounded,
               height: 36,
               fontSize: 12.8,
               padding: const EdgeInsets.symmetric(horizontal: 14),
               onPressed: busy
                   ? null
                   : () {
-                      unawaited(c.copyAndOpenDiscord());
-                      onRefocus();
-                    },
-            ),
-            SecondaryButton(
-              label: c.copyingResult ? S.copyingButton : S.copyFile,
-              icon: Icons.content_copy_rounded,
-              height: 36,
-              fontSize: 12.2,
-              iconSize: 15,
-              onPressed: busy
-                  ? null
-                  : () {
                       unawaited(c.copyResultAgain());
                       onRefocus();
                     },
-              tooltip: S.copyFileTooltip,
             ),
             SecondaryButton(
               label: S.showInFolder,

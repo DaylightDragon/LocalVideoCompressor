@@ -19,6 +19,7 @@ import 'logger.dart';
 import 'media_frames.dart';
 import 'models.dart';
 import 'thumbnails.dart';
+import 'youtube.dart';
 
 enum AppPhase { idle, waitingRender, encoding, result }
 
@@ -74,6 +75,38 @@ class AppController extends ChangeNotifier {
   // ---- FFmpeg availability (startup check + in-app setup help) -------------
   bool ffmpegAvailable = true;
   String? ffmpegError;
+
+  // ---- yt-dlp / YouTube sources -------------------------------------------
+  bool ytDlpAvailable = false;
+  String? ytDlpPathResolved;
+  String? ytDlpError;
+  YtDlpService? _ytDlpService;
+  int youtubeNavigateToken = 0;
+  String youtubeInput = '';
+  YouTubeInfo? youtubeInfo;
+  List<YouTubeLibraryItem> youtubeLibrary = const [];
+
+  /// Local source-quality ceiling override from the YouTube panel. `null`
+  /// follows the main Ceiling setting (and changing it here never changes the
+  /// main setting).
+  int? youtubeQualityOverride;
+  int get youtubeEffectiveCeiling => youtubeQualityOverride ?? config.maxHeight;
+  bool youtubeLoading = false;
+  String? youtubeStatus;
+  String? youtubeError;
+  String? youtubeDownloadedPath;
+  bool youtubeDownloading = false;
+  double? youtubeDownloadFraction;
+  int youtubeDownloadedBytes = 0;
+  int youtubeDownloadTotalBytes = 0;
+  String youtubeDownloadSpeed = '';
+  String youtubeDownloadEta = '';
+  bool youtubeDownloadMerging = false;
+  String? youtubeDownloadError;
+  YouTubeDownloadTask? _youtubeDownloadTask;
+  final Map<String, int> _youtubeAudioHints = {};
+  int _youtubeInspectGeneration = 0;
+  int _youtubeDownloadGeneration = 0;
 
   /// Injected from main.dart. The callback receives the key-down handler that
   /// main wires to the show/hide toggle.
@@ -137,6 +170,9 @@ class AppController extends ChangeNotifier {
     _clipboardService = ClipboardService(log: log);
     _systemActions = SystemActions(log: log);
     _detectFfmpeg();
+    _detectYtDlp();
+    _ytDlpService = YtDlpService(log: log);
+    refreshYouTubeLibrary();
     _frameService = FrameService(log: log);
     thumbnails = ThumbnailService(
       cacheDir: Directory(p.join(paths.configDir.path, 'thumbnails')),
@@ -157,6 +193,522 @@ class AppController extends ChangeNotifier {
       ffmpegAvailable = false;
       ffmpegError = S.unexpectedError(error);
     }
+  }
+
+  void _detectYtDlp() {
+    final found = YtDlpLocator.find(config);
+    if (found != null) {
+      ytDlpAvailable = true;
+      ytDlpPathResolved = found;
+      ytDlpError = null;
+    } else {
+      ytDlpAvailable = false;
+      ytDlpPathResolved = null;
+      ytDlpError = S.ytDlpNotFoundError;
+    }
+  }
+
+  /// Re-checks yt-dlp (after the user installed it or edited config.json).
+  Future<void> recheckYtDlp() async {
+    if (isBusy) return;
+    try {
+      final loaded = _configStore!.loadOrCreate();
+      config = loaded.config;
+      configWarning = loaded.warning;
+      if (loaded.warning != null) log.error('config', loaded.warning);
+    } catch (error) {
+      log.error('config reload failed', error);
+    }
+    _detectFfmpeg();
+    _detectYtDlp();
+    log.info('yt-dlp recheck: ${ytDlpAvailable ? ytDlpPathResolved : ytDlpError}');
+    notifyListeners();
+  }
+
+  Future<void> openYtDlpDownload() async {
+    try {
+      await _systemActions!.openUrl('https://github.com/yt-dlp/yt-dlp/releases/latest');
+    } catch (error) {
+      log.error('open yt-dlp download page failed', error);
+    }
+  }
+
+  Future<void> openYouTubePage() async {
+    final url = youtubeInfo?.webpageUrl;
+    if (url == null || url.isEmpty) return;
+    try {
+      await _systemActions!.openUrl(url);
+    } catch (error) {
+      log.error('open YouTube page failed', error);
+    }
+  }
+
+  /// Re-reads the one downloads folder shown in the YouTube tab.
+  void refreshYouTubeLibrary() {
+    youtubeLibrary = _ytDlpService?.listLibrary(paths.configDir) ?? const <YouTubeLibraryItem>[];
+  }
+
+  Future<void> openYouTubeLibraryFolder() async {
+    try {
+      final dir = _ytDlpService!.libraryPath(paths.configDir);
+      Directory(dir).createSync(recursive: true);
+      await _systemActions!.openFolder(dir);
+    } catch (error) {
+      log.error('open YouTube downloads folder failed', error);
+    }
+  }
+
+  /// Local YouTube source ceiling. `null` follows the top Ceiling setting on
+  /// every use; an explicit value overrides it only for YouTube sources and
+  /// never writes to `config.maxHeight`.
+  Future<void> setYouTubeQualityCeiling(int? outputCeiling) async {
+    if (isBusy || youtubeLoading || youtubeDownloading) return;
+    final normalized = outputCeiling?.clamp(240, 2160).toInt();
+    if (normalized == youtubeQualityOverride) return;
+    youtubeQualityOverride = normalized;
+    final info = youtubeInfo;
+    if (info == null || info.formats.isEmpty) {
+      notifyListeners();
+      return;
+    }
+    final effective = youtubeEffectiveCeiling;
+    final updated = info.withOutputCeiling(effective);
+    if (updated.sourceSelector == info.sourceSelector) {
+      notifyListeners();
+      return;
+    }
+    final oldPath = youtubeDownloadedPath;
+    final wasSelected = oldPath != null &&
+        selectedPath != null &&
+        p.equals(p.normalize(selectedPath!), p.normalize(oldPath));
+    youtubeInfo = updated;
+    youtubeError = null;
+    youtubeDownloadError = null;
+    final cached = _ytDlpService!.findDownloadedFile(
+      paths.configDir,
+      updated.id,
+      signature: updated.signature,
+    );
+    youtubeDownloadedPath = cached;
+    if (cached != null) {
+      _ytDlpService!.rememberInfo(paths.configDir, updated, cached);
+      if ((updated.audioKbps ?? 0) > 0) {
+        _youtubeAudioHints[p.normalize(cached)] = updated.audioKbps!;
+      }
+      refreshYouTubeLibrary();
+      notifyListeners();
+      await selectFile(cached, ready: true);
+    } else {
+      if (wasSelected) await _selectPathInternal(null);
+      refreshYouTubeLibrary();
+      notifyListeners();
+    }
+    log.info(
+      'youtube source ceiling: local=${normalized ?? 'follow-main'} '
+      'output=$effective sourceCap=${sourceHeightCap(effective)} '
+      'format=${updated.sourceSelector} ${updated.sourceWidth}x${updated.sourceHeight}',
+    );
+  }
+
+  /// When the local source ceiling follows the main one, keep the inspected
+  /// YouTube metadata in sync with changes to the top Ceiling setting.
+  void _syncYouTubeSourceWithMainCeiling() {
+    if (youtubeQualityOverride != null) return;
+    final info = youtubeInfo;
+    if (info == null || info.formats.isEmpty || youtubeLoading || youtubeDownloading) return;
+    if (youtubeDownloadedSelected) return;
+    final updated = info.withOutputCeiling(config.maxHeight);
+    if (updated.sourceSelector == info.sourceSelector) return;
+    youtubeInfo = updated;
+    youtubeError = null;
+    youtubeDownloadError = null;
+    final cached = _ytDlpService!.findDownloadedFile(
+      paths.configDir,
+      updated.id,
+      signature: updated.signature,
+    );
+    youtubeDownloadedPath = cached;
+    if (cached != null) {
+      _ytDlpService!.rememberInfo(paths.configDir, updated, cached);
+      if ((updated.audioKbps ?? 0) > 0) {
+        _youtubeAudioHints[p.normalize(cached)] = updated.audioKbps!;
+      }
+    }
+    refreshYouTubeLibrary();
+    log.info(
+      'youtube source follows main ceiling: ${config.maxHeight} -> '
+      'sourceCap=${sourceHeightCap(config.maxHeight)} (${updated.sourceSelector} '
+      '${updated.sourceWidth}x${updated.sourceHeight})',
+    );
+  }
+
+  /// Switches the audio track/language of the current YouTube source without
+  /// re-fetching metadata. Reuses an already downloaded file for that exact
+  /// track if one exists.
+  Future<void> selectYouTubeAudioTrack(YouTubeAudioTrack track) async {
+    final info = youtubeInfo;
+    if (info == null || isBusy || youtubeLoading || youtubeDownloading) return;
+    final updated = info.withAudioTrack(track);
+    if (updated.sourceSelector == info.sourceSelector) return;
+    final oldPath = youtubeDownloadedPath;
+    final wasSelected = oldPath != null &&
+        selectedPath != null &&
+        p.equals(p.normalize(selectedPath!), p.normalize(oldPath));
+    youtubeInfo = updated;
+    youtubeError = null;
+    youtubeDownloadError = null;
+    final cached = _ytDlpService!.findDownloadedFile(
+      paths.configDir,
+      updated.id,
+      signature: updated.signature,
+    );
+    youtubeDownloadedPath = cached;
+    if (cached != null) {
+      _ytDlpService!.rememberInfo(paths.configDir, updated, cached);
+      if ((updated.audioKbps ?? 0) > 0) {
+        _youtubeAudioHints[p.normalize(cached)] = updated.audioKbps!;
+      }
+      refreshYouTubeLibrary();
+      notifyListeners();
+      await selectFile(cached, ready: true);
+    } else {
+      if (wasSelected) {
+        await _selectPathInternal(null);
+      }
+      refreshYouTubeLibrary();
+      notifyListeners();
+    }
+    log.info(
+      'youtube audio track selected: ${updated.id} "${updated.selectedAudioLabel}" '
+      '(${updated.sourceSelector})',
+    );
+  }
+
+  /// Selects a previously downloaded YouTube file for the normal plan/actions.
+  Future<void> useYouTubeLibraryItem(YouTubeLibraryItem item) async {
+    if (isBusy) return;
+    if (!File(item.filePath).existsSync()) {
+      refreshYouTubeLibrary();
+      notifyListeners();
+      return;
+    }
+    if (phase == AppPhase.result) _leaveResultStateForSelection();
+    youtubeInput = item.id.isNotEmpty ? canonicalYouTubeUrl(item.id) : item.filePath;
+    youtubeLoading = false;
+    youtubeStatus = null;
+    youtubeError = null;
+    youtubeDownloadError = null;
+    youtubeDownloading = false;
+    youtubeDownloadMerging = false;
+    youtubeDownloadedPath = item.filePath;
+    youtubeInfo = item.toInfo(heightCap: sourceHeightCap(youtubeEffectiveCeiling));
+    if ((item.audioKbps ?? 0) > 0) {
+      _youtubeAudioHints[p.normalize(item.filePath)] = item.audioKbps!;
+    }
+    notifyListeners();
+    await selectFile(item.filePath, ready: true);
+  }
+
+  /// One-click "compress now" from a downloaded library entry.
+  Future<void> compressYouTubeLibraryItem(YouTubeLibraryItem item) async {
+    if (isBusy) return;
+    await useYouTubeLibraryItem(item);
+    if (isBusy || phase != AppPhase.idle) return;
+    final selected = selectedPath;
+    if (selected == null || !p.equals(p.normalize(selected), p.normalize(item.filePath))) return;
+    await compressSelected();
+  }
+
+  /// Deletes a cached download and its manifest (never originals/outbox).
+  Future<void> deleteYouTubeLibraryItem(YouTubeLibraryItem item) async {
+    if (isBusy) return;
+    final target = p.normalize(item.filePath);
+    final wasSelected = selectedPath != null &&
+        p.equals(p.normalize(selectedPath!), target);
+    if (wasSelected) {
+      await _selectPathInternal(null);
+    }
+    _ytDlpService!.deleteItem(paths.configDir, item);
+    _youtubeAudioHints.remove(target);
+    _probeCache.remove(target);
+    if (youtubeDownloadedPath != null &&
+        p.equals(p.normalize(youtubeDownloadedPath!), target)) {
+      youtubeDownloadedPath = null;
+    }
+    refreshYouTubeLibrary();
+    log.info('youtube library item deleted: $target');
+    notifyListeners();
+  }
+
+  CompressionPlan? get youtubePredictedPlan {
+    final info = youtubeInfo;
+    if (info == null || info.durationSeconds <= 0.05 || !info.hasVideo) return null;
+    try {
+      return CompressionPlanner.create(
+        info.toPredictedMedia(),
+        config.targetMB,
+        preferredAudioKbps: config.audioKbps,
+        audioMode: config.audioMode,
+        maxHeight: config.maxHeight,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool get youtubeDownloadedSelected =>
+      youtubeDownloadedPath != null &&
+      selectedPath != null &&
+      p.equals(p.normalize(selectedPath!), p.normalize(youtubeDownloadedPath!));
+
+  /// Handles a pasted/dropped link from anywhere in the window. Returns false
+  /// when the text does not look like a YouTube link.
+  Future<bool> openYouTubeLink(String rawText) async {
+    final text = rawText.trim();
+    if (text.isEmpty) return false;
+    final id = extractYouTubeVideoId(text);
+    if (id == null && !looksLikeYouTubeText(text)) return false;
+    if (isBusy) return false;
+    if (phase == AppPhase.result) {
+      _leaveResultStateForSelection();
+    }
+    youtubeNavigateToken++;
+    youtubeInput = id == null ? text : canonicalYouTubeUrl(id);
+    notifyListeners();
+    unawaited(inspectYouTube(youtubeInput));
+    return true;
+  }
+
+  /// Fetches metadata for a YouTube/Shorts link and selects a cached download
+  /// when it already exists.
+  Future<void> inspectYouTube(String rawInput) async {
+    if (isBusy) return;
+    final gen = ++_youtubeInspectGeneration;
+    final text = rawInput.trim();
+    final videoId = extractYouTubeVideoId(text);
+    // A new inspection supersedes an in-flight download.
+    if (youtubeDownloading) {
+      _youtubeDownloadTask?.cancel();
+      _youtubeDownloadTask = null;
+      _youtubeDownloadGeneration++;
+      youtubeDownloading = false;
+      youtubeDownloadMerging = false;
+    }
+    youtubeInput = videoId == null ? text : canonicalYouTubeUrl(videoId);
+    youtubeInfo = null;
+    youtubeDownloadedPath = null;
+    youtubeDownloadError = null;
+    youtubeError = null;
+    youtubeStatus = null;
+    youtubeDownloadFraction = null;
+    youtubeDownloadedBytes = 0;
+    youtubeDownloadTotalBytes = 0;
+    youtubeDownloadSpeed = '';
+    youtubeDownloadEta = '';
+    if (videoId == null) {
+      if (looksLikeYouTubeText(text)) {
+        youtubeError = S.youtubeInvalidLink;
+      } else {
+        youtubeError = S.youtubeInvalidLink;
+      }
+      youtubeLoading = false;
+      notifyListeners();
+      return;
+    }
+    youtubeLoading = true;
+    youtubeStatus = S.youtubeLoadingInfo;
+    notifyListeners();
+    try {
+      final info = await _ytDlpService!.fetchInfo(
+        config: config,
+        urlOrText: youtubeInput,
+        outputMaxHeight: youtubeEffectiveCeiling,
+        onStatus: (status) {
+          if (gen == _youtubeInspectGeneration) {
+            youtubeStatus = status;
+            notifyListeners();
+          }
+        },
+      );
+      if (gen != _youtubeInspectGeneration || isBusy) return;
+      youtubeInfo = info;
+      youtubeError = null;
+      youtubeStatus = null;
+      youtubeLoading = false;
+      // A YouTube source replaces the local selection until a downloaded file
+      // is chosen automatically below (or selected from the YouTube tab).
+      if (selectedPath != null || selectedFile != null) {
+        await _selectPathInternal(null);
+      }
+      if (gen != _youtubeInspectGeneration) return;
+      final cached = _ytDlpService!.findDownloadedFile(
+        paths.configDir,
+        info.id,
+        signature: info.signature,
+      );
+      youtubeDownloadedPath = cached;
+      if (cached != null) {
+        _ytDlpService!.rememberInfo(paths.configDir, info, cached);
+        if ((info.audioKbps ?? 0) > 0) {
+          _youtubeAudioHints[p.normalize(cached)] = info.audioKbps!;
+        }
+      }
+      refreshYouTubeLibrary();
+      notifyListeners();
+      if (cached != null) {
+        await selectYouTubeDownload();
+      }
+    } on Clip8Exception catch (error) {
+      if (gen != _youtubeInspectGeneration) return;
+      youtubeError = error.message;
+      youtubeLoading = false;
+      youtubeStatus = null;
+      notifyListeners();
+    } catch (error) {
+      if (gen != _youtubeInspectGeneration) return;
+      log.error('youtube metadata failed', error);
+      youtubeError = S.youtubeFetchFailed('$error');
+      youtubeLoading = false;
+      youtubeStatus = null;
+      notifyListeners();
+    }
+  }
+
+  Future<void> selectYouTubeDownload() async {
+    final path = youtubeDownloadedPath;
+    if (path == null || !File(path).existsSync()) {
+      youtubeDownloadedPath = null;
+      notifyListeners();
+      return;
+    }
+    if (isBusy) return;
+    if (phase == AppPhase.result) {
+      _leaveResultStateForSelection();
+    }
+    // Make sure an existing download is treated as ready even if the user
+    // selects it from the YouTube tab instead of the file browser.
+    await selectFile(path, ready: true);
+  }
+
+  Future<void> downloadYouTube() async {
+    final info = youtubeInfo;
+    if (info == null || youtubeLoading || youtubeDownloading || isBusy) return;
+    if (!ytDlpAvailable) {
+      youtubeError = S.ytDlpNotFoundError;
+      notifyListeners();
+      return;
+    }
+    if (!ffmpegAvailable) {
+      youtubeError = S.youtubeFfmpegRequired;
+      notifyListeners();
+      return;
+    }
+    // Same link + same parameters (quality and audio track) is never fetched
+    // twice: reuse the existing download and just select it.
+    final existing = _ytDlpService!.findDownloadedFile(
+      paths.configDir,
+      info.id,
+      signature: info.signature,
+    );
+    if (existing != null) {
+      youtubeDownloadedPath = existing;
+      youtubeDownloadError = null;
+      _ytDlpService!.rememberInfo(paths.configDir, info, existing);
+      if ((info.audioKbps ?? 0) > 0) {
+        _youtubeAudioHints[p.normalize(existing)] = info.audioKbps!;
+      }
+      refreshYouTubeLibrary();
+      notifyListeners();
+      await selectFile(existing, ready: true);
+      return;
+    }
+    final gen = ++_youtubeDownloadGeneration;
+    if (phase == AppPhase.result) _leaveResultStateForSelection();
+    youtubeDownloadError = null;
+    youtubeError = null;
+    youtubeDownloading = true;
+    youtubeDownloadMerging = false;
+    youtubeDownloadFraction = 0;
+    youtubeDownloadedBytes = 0;
+    youtubeDownloadTotalBytes = info.estimatedBytes ?? 0;
+    youtubeDownloadSpeed = '';
+    youtubeDownloadEta = '';
+    final task = YouTubeDownloadTask();
+    _youtubeDownloadTask = task;
+    notifyListeners();
+    try {
+      final path = await _ytDlpService!.download(
+        config: config,
+        info: info,
+        configDir: paths.configDir,
+        task: task,
+        onProgress: (progress) {
+          if (gen != _youtubeDownloadGeneration) return;
+          youtubeDownloadFraction = progress.fraction;
+          youtubeDownloadedBytes = progress.downloadedBytes;
+          youtubeDownloadTotalBytes = progress.totalBytes;
+          youtubeDownloadSpeed = progress.speedText;
+          youtubeDownloadEta = progress.etaText;
+          youtubeDownloadMerging = progress.stage == 'merging';
+          notifyListeners();
+        },
+      );
+      if (gen != _youtubeDownloadGeneration) return;
+      _youtubeDownloadTask = null;
+      youtubeDownloading = false;
+      youtubeDownloadMerging = false;
+      youtubeDownloadFraction = 1;
+      youtubeDownloadedPath = path;
+      youtubeDownloadError = null;
+      _probeCache.remove(p.normalize(path));
+      if ((info.audioKbps ?? 0) > 0) {
+        _youtubeAudioHints[p.normalize(path)] = info.audioKbps!;
+      }
+      refreshYouTubeLibrary();
+      notifyListeners();
+      await selectFile(path, ready: true);
+    } on Clip8Exception catch (error) {
+      if (gen != _youtubeDownloadGeneration) return;
+      _youtubeDownloadTask = null;
+      youtubeDownloading = false;
+      youtubeDownloadMerging = false;
+      youtubeDownloadError = error.message;
+      log.error('youtube download failed: ${error.message}');
+      notifyListeners();
+    } catch (error) {
+      if (gen != _youtubeDownloadGeneration) return;
+      _ytDlpDownloadTaskCleanup();
+      youtubeDownloadError = S.youtubeDownloadFailed('$error');
+      log.error('youtube download failed', error);
+      notifyListeners();
+    }
+  }
+
+  void _ytDlpDownloadTaskCleanup() {
+    _youtubeDownloadTask = null;
+    youtubeDownloading = false;
+    youtubeDownloadMerging = false;
+  }
+
+  void clearYouTubeDownloadError() {
+    if (youtubeDownloadError == null) return;
+    youtubeDownloadError = null;
+    notifyListeners();
+  }
+
+  void cancelYouTubeDownload() {
+    if (!youtubeDownloading) return;
+    _youtubeDownloadTask?.cancel();
+  }
+
+  /// Invalidates in-flight YouTube work (used on dispose and new inspections).
+  void _cancelYouTubeWork() {
+    _youtubeInspectGeneration++;
+    _youtubeDownloadGeneration++;
+    _youtubeDownloadTask?.cancel();
+    _youtubeDownloadTask = null;
+    youtubeDownloading = false;
+    youtubeDownloadMerging = false;
   }
 
   /// Re-checks FFmpeg after the user edited PATH or config.json. Reloads
@@ -459,7 +1011,7 @@ class AppController extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _selectPathInternal(String? path, {bool addIfMissing = false}) async {
+  Future<void> _selectPathInternal(String? path, {bool addIfMissing = false, bool ready = false}) async {
     if (phase != AppPhase.idle) return;
 
     if (path == null) {
@@ -517,19 +1069,27 @@ class AppController extends ChangeNotifier {
       detailsError = null;
       detailsLoading = true;
     }
-    _restartIdleMonitor();
+    if (ready) {
+      try {
+        _primeMonitorReady(file.path, File(file.path).statSync());
+      } catch (_) {
+        _restartIdleMonitor();
+      }
+    } else {
+      _restartIdleMonitor();
+    }
     notifyListeners();
     await _loadDetails();
   }
 
-  Future<void> selectFile(String path) async {
+  Future<void> selectFile(String path, {bool ready = false}) async {
     if (phase != AppPhase.idle) return;
     // Files not present in the scanned list are treated as externally picked.
     final known = _findFile(path);
     if (known != null) {
-      await _selectPathInternal(known.path);
+      await _selectPathInternal(known.path, ready: ready);
     } else {
-      await _selectPathInternal(p.normalize(p.absolute(path)), addIfMissing: true);
+      await _selectPathInternal(p.normalize(p.absolute(path)), addIfMissing: true, ready: ready);
     }
   }
 
@@ -669,6 +1229,7 @@ class AppController extends ChangeNotifier {
     actionError = null;
     idleInfoMessage = null;
     await _saveConfig();
+    _syncYouTubeSourceWithMainCeiling();
     _recomputePlan();
     notifyListeners();
   }
@@ -766,7 +1327,8 @@ class AppController extends ChangeNotifier {
 
     detailsLoading = true;
     try {
-      final media = await _probeCached(file.path, file);
+      var media = await _probeCached(file.path, file);
+      media = applySourceAudioKbpsHint(media, _youtubeAudioHints[p.normalize(file.path)]);
       if (gen != _detailsGeneration || (phase != AppPhase.idle && phase != AppPhase.result)) return;
       selectedMedia = media;
       try {
@@ -1086,6 +1648,7 @@ class AppController extends ChangeNotifier {
         targetMB: config.targetMB,
         token: token,
         edit: editFor(path),
+        sourceAudioKbpsHint: _youtubeAudioHints[p.normalize(path)],
         onProgress: (update) {
           if (phase != AppPhase.encoding) return;
           progress = update;
@@ -1367,6 +1930,7 @@ class AppController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelYouTubeWork();
     _idleMonitor?.cancel();
     _cancelToken?.cancel();
     super.dispose();

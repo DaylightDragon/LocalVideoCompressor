@@ -41,6 +41,8 @@ void main() {
     expect(cfg.maxHeight, 720);
     expect(cfg.audioMode, AudioQualityMode.source);
     expect(cfg.previewVolume, 0.35);
+    expect(cfg.ytDlpPath, 'yt-dlp');
+    expect(cfg.youtubeCookiesFile, '');
 
     final encoded = jsonEncode(cfg.toJson());
     final decoded = AppConfig.fromJson(
@@ -64,9 +66,13 @@ void main() {
       maxHeight: 50,
       hotkey: '  ',
       previewVolume: 5,
+      ytDlpPath: '   ',
+      youtubeCookiesFile: '  cookies.txt  ',
     )..normalize();
     expect(cfg.targetMB, 0.5);
     expect(cfg.previewVolume, 1.0);
+    expect(cfg.ytDlpPath, 'yt-dlp');
+    expect(cfg.youtubeCookiesFile, 'cookies.txt');
     expect(cfg.preset, kDefaultPreset);
     expect(cfg.audioKbps, 32);
     expect(cfg.maxListedFiles, 5);
@@ -148,6 +154,8 @@ void main() {
     expect(cfg.maxHeight, 720);
     expect(cfg.audioMode, AudioQualityMode.source);
     expect(cfg.previewVolume, 0.1);
+    expect(cfg.ytDlpPath, 'yt-dlp');
+    expect(cfg.youtubeCookiesFile, '');
     expect(cfg.favoriteFolders, isEmpty);
     expect(cfg.lastOpenedFolder, isEmpty);
     expect(defaultOutputFolder(), contains('VideoCompressor'));

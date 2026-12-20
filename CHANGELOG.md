@@ -5,6 +5,61 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.4.0] - 2026-12-20
+
+### Added
+- **YouTube / Shorts sources:** a dedicated **YouTube** place in the browser
+  sidebar with **Link** and **Downloaded (N)** sub-tabs.
+- Link parser for watch, youtu.be, Shorts, live, embed, v, m.youtube.com,
+  music.youtube.com and youtube-nocookie.com links, including URLs embedded in
+  pasted or dragged text; playlists reduce to the linked video.
+- Metadata via yt-dlp: title, channel, duration, resolution, fps, codecs,
+  estimated size, available video qualities and audio bitrates, plus a
+  compression forecast (output resolution/bitrates/limit) from the same
+  `CompressionPlanner` as real encoding.
+- Separate audio language/track selection (for example English original,
+  Spanish, Turkish); switching tracks updates the exact format selector, size
+  forecast and cached-file lookup without refetching metadata. Distinct
+  downloads get a language suffix in their filename.
+- Persistent downloads library inside the YouTube tab: finished files live in
+  one folder (`%APPDATA%\VideoCompressor\youtube\downloads`), shown with
+  thumbnail, title, audio language, duration, size and resolution. Click to
+  select, double-click or **Compress** to encode immediately, trash button to
+  delete the cached download and manifest, **Downloads folder** button to open
+  the directory.
+- Duplicate-download protection: files are reused by video id + exact format
+  signature (video and audio formats), and a running download blocks a second
+  one, so the same link with the same parameters is never fetched twice.
+- Fixed bottom action bar in the YouTube tab: Download and prepare → live
+  progress (percent, bytes, speed, ETA, Cancel) → prominent green “File
+  downloaded and selected for compression” bar. Fixes the clipped green status
+  and cramped layout of the first implementation.
+- Global **Ctrl+V** paste of YouTube links anywhere in the window; the local
+  `packages/desktop_drop` fork now also forwards dragged text/URLs on Windows
+  through `CF_UNICODETEXT`.
+- yt-dlp integration with retries, socket timeouts and extraction fallbacks
+  (default, android/ios, tv/web_safari, web_embedded/web); optional
+  `youtubeCookiesFile` is passed as `--cookies` on every attempt.
+- Official `yt-dlp.exe` (2026.12.12) is fetched by `tools/fetch_ytdlp.ps1`
+  only from github.com/yt-dlp/yt-dlp releases with SHA-256 verification against
+  the release's `SHA2-256SUMS`, cached in gitignored `tools/bin/` and bundled
+  next to `VideoCompressor.exe` by the Windows build script. New config fields:
+  `ytDlpPath` (default `yt-dlp`) and `youtubeCookiesFile` (default empty).
+
+### Changed
+- `CompressionService` accepts the known source audio bitrate hint (used for
+  Matroska/Opus downloads where ffprobe reports no per-stream bitrate), so the
+  actual encode plan matches the forecast (e.g. 131 kbps audio instead of the
+  192 kbps fallback).
+- The YouTube source box has a local **Source ceiling** dropdown: by default
+  "Same as top" follows the main Ceiling setting (and reacts to its changes);
+  choosing another ceiling affects only YouTube source selection and never
+  writes to the main setting.
+- Result screen: the blue button is now simply **Copy file** (and Enter copies
+  too); it no longer opens Discord, and the duplicate white copy button was
+  removed. Trivial helper captions were trimmed from the YouTube tab.
+- Portable Windows release grows to ~55 MB because yt-dlp is bundled.
+
 ## [1.3.1] - 2026-12-20
 
 ### Added

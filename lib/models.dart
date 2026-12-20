@@ -89,6 +89,8 @@ class AppConfig {
     this.previewVolume = kDefaultPreviewVolume,
     this.ffmpegPath = 'ffmpeg',
     this.ffprobePath = 'ffprobe',
+    this.ytDlpPath = 'yt-dlp',
+    this.youtubeCookiesFile = '',
     this.maxListedFiles = 40,
     this.maxHeight = kDefaultMaxHeight,
   }) : favoriteFolders = favoriteFolders ?? [];
@@ -126,6 +128,14 @@ class AppConfig {
   double previewVolume;
   String ffmpegPath;
   String ffprobePath;
+
+  /// yt-dlp executable (name in PATH or a full path). The portable Windows
+  /// build also ships yt-dlp.exe next to VideoCompressor.exe as a fallback.
+  String ytDlpPath;
+
+  /// Optional Netscape-format cookies.txt for age-restricted or blocked
+  /// YouTube requests; empty means no cookies file.
+  String youtubeCookiesFile;
   int maxListedFiles;
 
   /// Upper bound for the output resolution (height in pixels). The source is
@@ -145,6 +155,8 @@ class AppConfig {
         'previewVolume': previewVolume,
         'ffmpegPath': ffmpegPath,
         'ffprobePath': ffprobePath,
+        'ytDlpPath': ytDlpPath,
+        'youtubeCookiesFile': youtubeCookiesFile,
         'maxListedFiles': maxListedFiles,
         'maxHeight': maxHeight,
       };
@@ -200,6 +212,8 @@ class AppConfig {
       previewVolume: asDouble(json['previewVolume'], kDefaultPreviewVolume),
       ffmpegPath: asString(json['ffmpegPath'], 'ffmpeg'),
       ffprobePath: asString(json['ffprobePath'], 'ffprobe'),
+      ytDlpPath: asString(json['ytDlpPath'], 'yt-dlp'),
+      youtubeCookiesFile: asString(json['youtubeCookiesFile'], ''),
       maxListedFiles: asInt(json['maxListedFiles'], 40),
       maxHeight: asInt(json['maxHeight'], kDefaultMaxHeight),
     )..normalize();
@@ -222,6 +236,8 @@ class AppConfig {
     hotkey = hotkey.trim().isEmpty ? kDefaultHotkey : hotkey.trim();
     ffmpegPath = ffmpegPath.trim().isEmpty ? 'ffmpeg' : ffmpegPath.trim();
     ffprobePath = ffprobePath.trim().isEmpty ? 'ffprobe' : ffprobePath.trim();
+    ytDlpPath = ytDlpPath.trim().isEmpty ? 'yt-dlp' : ytDlpPath.trim();
+    youtubeCookiesFile = youtubeCookiesFile.trim();
     outputFolder = outputFolder.trim();
     lastOpenedFolder = lastOpenedFolder.trim();
 

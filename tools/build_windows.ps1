@@ -75,6 +75,15 @@ if (Test-Path $shareReadme) {
     Copy-Item $shareReadme (Join-Path $dest 'ПРОЧТИ_МЕНЯ.txt') -Force
 }
 
+# Bundle the official yt-dlp.exe for YouTube/Shorts sources. The fetch script
+# downloads only from github.com/yt-dlp/yt-dlp releases and verifies SHA-256.
+$fetchYtDlp = Join-Path $root 'tools\fetch_ytdlp.ps1'
+if (-not (Test-Path $fetchYtDlp)) { throw "Missing $fetchYtDlp" }
+& $fetchYtDlp
+$ytDlp = Join-Path $root 'tools\bin\yt-dlp.exe'
+if (-not (Test-Path $ytDlp)) { throw "yt-dlp.exe not available at $ytDlp" }
+Copy-Item $ytDlp (Join-Path $dest 'yt-dlp.exe') -Force
+
 if (-not $SkipZip) {
     $zip = Join-Path $root 'dist\VideoCompressor-windows-x64.zip'
     if (Test-Path $zip) { Remove-Item -Force $zip }

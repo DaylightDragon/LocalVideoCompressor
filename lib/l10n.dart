@@ -296,6 +296,147 @@ class AppStrings {
   String get browserPlaceHome => _t('Домашняя', 'Home');
   String get browserPlaceVideos => _t('Видео', 'Videos');
   String get browserPlaceOutput => _t('Готовые файлы', 'Output files');
+  String get browserPlaceYouTube => _t('YouTube', 'YouTube');
+
+  // ---- YouTube / Shorts sources ---------------------------------------------
+
+  String get youtubeTabTitle => _t('YouTube / Shorts', 'YouTube / Shorts');
+  String get youtubeTabHint => _t(
+        'Вставьте ссылку на видео или Shorts. Ctrl+V работает в любом месте окна, ссылку также можно перетащить в окно.',
+        'Paste a video or Shorts link. Ctrl+V works anywhere in the window, and a link can also be dragged into the window.',
+      );
+  String get youtubeUrlHint => _t(
+        'https://www.youtube.com/watch?v=… или https://youtube.com/shorts/…',
+        'https://www.youtube.com/watch?v=… or https://youtube.com/shorts/…',
+      );
+  String get youtubeCheckButton => _t('Проверить', 'Check');
+  String get youtubePasteButton => _t('Вставить', 'Paste');
+  String get youtubeClipboardEmpty => _t(
+        'В буфере обмена нет текста.',
+        'There is no text in the clipboard.',
+      );
+  String get youtubeClipboardNotLink => _t(
+        'В буфере обмена нет ссылки YouTube.',
+        'The clipboard does not contain a YouTube link.',
+      );
+  String get youtubeRetry => _t('Повторить', 'Retry');
+  String get youtubeErrorTitle => _t('Не удалось получить данные', 'Could not fetch details');
+  String get youtubeCookiesHint => _t(
+        'Если YouTube просит подтвердить, что вы не бот, или требует вход по возрасту, укажите путь к cookies.txt в config.json → youtubeCookiesFile и нажмите «Повторить».',
+        'If YouTube asks you to confirm you are not a bot or requires an age-restricted sign-in, set a cookies.txt path in config.json → youtubeCookiesFile and click "Retry".',
+      );
+  String get youtubeMissingTitle => _t('yt-dlp не найден', 'yt-dlp not found');
+  String youtubeMissingBody(String configured) => _t(
+        'Для YouTube и Shorts нужен yt-dlp. Положите yt-dlp.exe рядом с VideoCompressor.exe, добавьте его в PATH или укажите путь в config.json → ytDlpPath (сейчас: «$configured»).',
+        'YouTube and Shorts sources need yt-dlp. Put yt-dlp.exe next to VideoCompressor.exe, add it to PATH, or set config.json → ytDlpPath (currently "$configured").',
+      );
+  String get youtubeDownloadTool => _t('Скачать yt-dlp', 'Download yt-dlp');
+  String get youtubeRecheckTool => _t('Проверить снова', 'Check again');
+  String get youtubeLoadingInfo => _t('Получение метаданных…', 'Fetching metadata…');
+  String youtubeAttemptStatus(int attempt, int total, String label) => _t(
+        'Попытка $attempt из $total ($label)…',
+        'Attempt $attempt of $total ($label)…',
+      );
+  String get youtubeSourceTitle => _t('Источник для скачивания', 'Download source');
+  String get youtubeQualityLabel => _t('Потолок источника', 'Source ceiling');
+  String youtubeQualityFollowMain(String value) =>
+      _t('Как сверху ($value)', 'Same as top ($value)');
+  String get youtubeQualityTooltip => _t(
+        'Потолок качества скачиваемого источника. «Как сверху» каждый раз берёт значение из верхней настройки «Потолок»; изменение здесь не меняет верхнюю настройку.',
+        'Quality ceiling for the downloaded source. "Same as top" follows the top Ceiling setting each time; changing it here does not modify the top setting.',
+      );
+  String get youtubeAvailableFormats => _t('Доступные форматы', 'Available formats');
+  String youtubeAudioUpTo(int kbps) => _t('аудио до $kbps кбит/с', 'audio up to $kbps kbps');
+  String get youtubeAvailableFormatsEmpty =>
+      _t('список форматов недоступен', 'format list unavailable');
+  String get youtubePredictedTitle => _t('После сжатия (прогноз)', 'After compression (estimate)');
+  String youtubePredictionLine(
+    String resolution,
+    String duration,
+    String video,
+    String audio,
+    String limit,
+  ) =>
+      _t(
+        '$resolution · $duration · видео ~$video, звук $audio · лимит $limit',
+        '$resolution · $duration · video ~$video, audio $audio · limit $limit',
+      );
+  String get youtubePredictedFits => _t(
+        'Исходник уже не больше лимита — сжатие не потребуется.',
+        'The source already fits the limit — no re-encode needed.',
+      );
+  String get youtubePredictedUnavailable => _t(
+        'Не удалось построить прогноз сжатия для этого видео.',
+        'Could not build a compression estimate for this video.',
+      );
+  String get youtubeDownloadButton => _t('Скачать и подготовить', 'Download and prepare');
+  String get youtubeDownloadingTitle => _t('Скачивание…', 'Downloading…');
+  String get youtubeMerging => _t('Объединение видео и звука…', 'Merging video and audio…');
+  String youtubeDownloadStats(String bytes, String percent) =>
+      _t('$bytes · $percent', '$bytes · $percent');
+  String youtubeDownloadSpeedEta(String speed, String eta) =>
+      _t('$speed · осталось $eta', '$speed · ETA $eta');
+  String get youtubeCancel => _t('Отмена', 'Cancel');
+  String get youtubeDownloadedReady =>
+      _t('Файл скачан и выбран для сжатия', 'File downloaded and selected for compression');
+  String get youtubeDownloadedSaved => _t('Видео скачано', 'Video downloaded');
+  String get youtubeUnknownAudioTrack => _t('дорожка без названия', 'unnamed track');
+  String get youtubeAudioTrackLabel => _t('Озвучка', 'Audio track');
+  String get youtubeTabLink => _t('Ссылка', 'Link');
+  String youtubeTabLibraryCount(int count) => _t('Скачанные ($count)', 'Downloaded ($count)');
+  String get youtubeLibraryHint => _t(
+        'Клик — выбрать, двойной клик или «Сжать» — сжать сразу.',
+        'Click to select; double-click or "Compress" to encode right away.',
+      );
+  String get youtubeLibraryEmpty => _t(
+        'Скачанных видео пока нет. Вставьте ссылку во вкладке «Ссылка» — после скачивания ролик появится здесь.',
+        'No downloaded videos yet. Paste a link in the "Link" tab — downloaded videos appear here.',
+      );
+  String get youtubeLibraryCompress => _t('Сжать', 'Compress');
+  String get youtubeLibraryDelete => _t('Удалить скачанное', 'Delete download');
+  String get youtubeLibraryOpenFolder => _t('Папка загрузок', 'Downloads folder');
+  String get youtubeUseDownloaded => _t('Выбрать скачанное', 'Select downloaded file');
+  String get youtubeOpenPageButton => _t('Открыть на YouTube', 'Open on YouTube');
+  String get youtubeInvalidLink => _t(
+        'Не похоже на ссылку YouTube. Поддерживаются watch, youtu.be, Shorts, live и embed.',
+        'That does not look like a YouTube link. watch, youtu.be, Shorts, live and embed links are supported.',
+      );
+  String get youtubeInvalidMetadata =>
+      _t('yt-dlp вернул данные без информации о видео.', 'yt-dlp returned no video metadata.');
+  String get youtubeNoVideoInfo => _t(
+        'yt-dlp не нашёл видеодорожку или длительность ролика.',
+        'yt-dlp found no video stream or duration.',
+      );
+  String get youtubeLiveUnsupported => _t(
+        'Прямые эфиры и премьеры пока не поддерживаются.',
+        'Live streams and premieres are not supported yet.',
+      );
+  String get youtubeRequestTimedOut => _t(
+        'YouTube не ответил вовремя.',
+        'YouTube did not respond in time.',
+      );
+  String get youtubeBadMetadata => _t(
+        'Не удалось разобрать ответ yt-dlp',
+        'Could not parse yt-dlp output',
+      );
+  String get youtubeUnknownError => _t('неизвестная ошибка', 'unknown error');
+  String youtubeFetchFailed(String detail) =>
+      _t('Не удалось получить данные YouTube: $detail', 'Could not fetch YouTube metadata: $detail');
+  String get youtubeDownloadCancelled => _t('Скачивание отменено.', 'Download cancelled.');
+  String get youtubeDownloadNoFile => _t(
+        'yt-dlp завершился без файла.',
+        'yt-dlp finished without a file.',
+      );
+  String youtubeDownloadFailed(String detail) =>
+      _t('Не удалось скачать видео: $detail', 'Could not download the video: $detail');
+  String get ytDlpNotFoundError => _t(
+        'yt-dlp не найден. Установите его или положите yt-dlp.exe рядом с программой, либо укажите путь в config.json → ytDlpPath.',
+        'yt-dlp was not found. Install it, place yt-dlp.exe next to the app, or set config.json → ytDlpPath.',
+      );
+  String get youtubeFfmpegRequired => _t(
+        'Для склейки видео и звука после скачивания нужен FFmpeg.',
+        'FFmpeg is required to merge the downloaded video and audio.',
+      );
 
   String get browserBackTooltip => _t('Назад', 'Back');
   String get browserForwardTooltip => _t('Вперёд', 'Forward');
@@ -602,7 +743,7 @@ class AppStrings {
   // ---- Clip8 page: action panel / waiting / encoding -----------------------
 
   String get copyToDiscordLabel =>
-      _t('Скопировать в буфер для Discord', 'Copy to clipboard for Discord');
+      _t('Скопировать файл', 'Copy file');
   String compressToLabel(String targetLabel) =>
       _t('Сжать до $targetLabel', 'Compress to $targetLabel');
   String get idleHintNoSelection => _t(
@@ -673,10 +814,8 @@ class AppStrings {
   String resultInClipboardWithError(String error) =>
       _t('Файл уже в буфере обмена. $error', 'The file is on the clipboard. $error');
   String get resultInClipboard => _t(
-        'Файл уже в буфере обмена. Откройте Discord и нажмите Ctrl+V — '
-            'или нажмите «Скопировать и открыть Discord».',
-        'The file is on the clipboard. Open Discord and press Ctrl+V — '
-            'or click "Copy and open Discord".',
+        'Файл уже в буфере обмена. Откройте Discord и нажмите Ctrl+V.',
+        'The file is on the clipboard. Open Discord and press Ctrl+V.',
       );
   String resultClipboardFailed(String errorPart) => _t(
         'Не удалось положить файл в буфер обмена$errorPart. '
