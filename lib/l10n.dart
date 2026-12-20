@@ -315,8 +315,8 @@ class AppStrings {
   String get youtubeRangeStartHint => _t('начало', 'start');
   String get youtubeRangeEndHint => _t('конец', 'end');
   String get youtubeRangeHint => _t(
-        'Пусто — всё видео. Время: Ч:ММ:СС или секунды, можно с дробной частью (например 1:23.5).',
-        'Empty = whole video. Time: H:MM:SS or seconds, fractions allowed (e.g. 1:23.5).',
+        'Таймкоды диапазона в формате ЧЧ:ММ:СС',
+        'Interval timecodes in HH:MM:SS format',
       );
   String get youtubeRangeInvalidTime => _t(
         'Неверное время: укажите Ч:ММ:СС или секунды (можно с дробной частью).',
