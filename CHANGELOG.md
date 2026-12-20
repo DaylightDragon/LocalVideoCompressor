@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.5.2] - 2026-12-20
+
+### Fixed
+- Editor pause: the previous static preview frame no longer flashes when
+  pausing. The held live mpv layer stays visible until the newly extracted
+  static JPEG has been decoded and painted underneath it (`precacheImage` +
+  one-frame delayed release). Previously `Image.memory` with
+  `gaplessPlayback: true` kept showing the old static bitmap while the new
+  frame was still decoding, and the live layer was hidden in the same frame.
+  The hold also no longer depends on the delayed `stream.playing` event.
+
 ## [1.5.1] - 2026-12-20
 
 ### Fixed

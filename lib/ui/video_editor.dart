@@ -262,9 +262,8 @@ class _VideoEditorState extends State<VideoEditor> {
   bool get _previewSynced => _playing ? _playingSynced : _pausedFrameSynced;
 
   /// Keep showing the last live (mpv) frame after a pause until the static
-  /// preview frame at the paused playhead has been extracted and displayed.
-  bool get _showVideoLayer =>
-      _playing || (_holdLastVideoFrame && !_pausedFrameSynced);
+  /// preview frame at the paused playhead has been decoded and painted.
+  bool get _showVideoLayer => _playing || _holdLastVideoFrame;
 
   String get _syncOverlayText {
     if (!_playing) return S.editSyncingFrame;
@@ -290,6 +289,16 @@ class _VideoEditorState extends State<VideoEditor> {
     );
     if (!mounted || requestId != _previewRequestId) return;
     if (bytes != null) {
+      // Decode before publishing: Image.memory with gaplessPlayback keeps
+      // showing the previous bitmap until the new bytes finish decoding, so
+      // releasing the live video layer in the same frame would flash the old
+      // static frame (the last one from before playback).
+      try {
+        await precacheImage(MemoryImage(bytes), context).timeout(
+          const Duration(seconds: 2),
+        );
+      } catch (_) {}
+      if (!mounted || requestId != _previewRequestId) return;
       _previewBytes = bytes;
       _displayedFrameTime = time;
     }
@@ -301,10 +310,24 @@ class _VideoEditorState extends State<VideoEditor> {
     } else {
       _pendingPreviewTime = null;
       _previewLoading = false;
-      if ((_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold) {
-        _holdLastVideoFrame = false;
-      }
       setState(() {});
+      if (_holdLastVideoFrame && (_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold) {
+        // Paint the new static frame underneath the live layer for one frame,
+        // then hide the live layer once the decoded image is on screen.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || requestId != _previewRequestId) return;
+          if (_holdLastVideoFrame &&
+              (_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold) {
+            widget.controller.log.info(
+              'editor hold released at ${_displayedFrameTime.toStringAsFixed(3)}s '
+              '(playhead ${_playhead.toStringAsFixed(3)}s)',
+            );
+            setState(() {
+              _holdLastVideoFrame = false;
+            });
+          }
+        });
+      }
     }
   }
 
@@ -314,7 +337,10 @@ class _VideoEditorState extends State<VideoEditor> {
       _pendingPreviewTime = target;
       return;
     }
-    if (_previewBytes != null && (_displayedFrameTime - target).abs() < 0.03) return;
+    if (_previewBytes != null && (_displayedFrameTime - target).abs() < 0.03) {
+      _holdLastVideoFrame = false;
+      return;
+    }
     _previewLoading = true;
     unawaited(_fetchPreview(target));
   }
@@ -428,7 +454,12 @@ class _VideoEditorState extends State<VideoEditor> {
     _cancelStartTimeout();
     _playbackAttempt++;
     _scrubResumePlayback = false;
-    final hadLiveFrame = _playerPlaying;
+    final hadLiveFrame = _playerPlaying || !_playbackStarting;
+    widget.controller.log.info(
+      'editor pause: playerPlaying=$_playerPlaying playbackStarting=$_playbackStarting '
+      'previewLoading=$_previewLoading displayed=${_displayedFrameTime.toStringAsFixed(3)} '
+      'playhead=${_playhead.toStringAsFixed(3)} playerPos=${_playerPosition.toStringAsFixed(3)}',
+    );
     // Unconditional pause also covers a play() request that is still in
     // flight (e.g. playback started and the window was hidden immediately).
     unawaited(_player.pause());
@@ -514,6 +545,7 @@ class _VideoEditorState extends State<VideoEditor> {
       unawaited(_player.pause());
     }
     if (_playerPlaying == value) return;
+    widget.controller.log.info('editor player playing: $value (ui playing=$_playing)');
     setState(() {
       _playerPlaying = value;
     });
