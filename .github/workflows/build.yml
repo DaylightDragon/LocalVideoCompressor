@@ -7,7 +7,10 @@ on:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    # Flutter 3.32.8 only maps VS 2022 (major 17) to a CMake generator; a newer
+    # Visual Studio on windows-latest makes it fall back to "Visual Studio 16
+    # 2019", which is not installed. Pin the image with Visual Studio 2022.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
