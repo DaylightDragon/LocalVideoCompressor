@@ -135,6 +135,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   double _previewPinchDistance = 0;
   Offset _previewPinchMidpoint = Offset.zero;
 
+  final GlobalKey<TimelineEditorState> _timelineEditorKey = GlobalKey<TimelineEditorState>();
+  final Set<int> _timelinePagePointers = {};
+
   VideoEdit? _cropDragStart;
   String _cropDragCorner = '';
   Offset _cropDragAccum = Offset.zero;
@@ -1120,7 +1123,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
               ? const EdgeInsets.fromLTRB(10, 8, 10, 8)
               : const EdgeInsets.fromLTRB(16, 10, 16, 10),
           child: mobile
-              ? _buildMobileLayout(media)
+              ? _buildMobileLayoutWithTimelinePinch(media)
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1139,7 +1142,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                     const SizedBox(height: 10),
                     SizedBox(
                       height: 188,
-                      child: _TimelineEditor(
+                      child: TimelineEditor(
                         controller: widget.controller,
                         path: widget.path,
                         media: media,
@@ -1170,6 +1173,65 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     );
   }
 
+  /// Captures pointers that start near (or continue a pinch from) the timeline
+  /// even when the second finger lands outside the timeline card. This keeps
+  /// two-finger zoom usable on phones where the card is only ~200dp tall.
+  Widget _buildMobileLayoutWithTimelinePinch(MediaInfo media) {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onMobileTimelinePointerDown,
+      onPointerMove: _onMobileTimelinePointerMove,
+      onPointerUp: _onMobileTimelinePointerEnd,
+      onPointerCancel: _onMobileTimelinePointerEnd,
+      child: _buildMobileLayout(media),
+    );
+  }
+
+  Offset? _timelineLocalPoint(Offset globalPosition) {
+    final box = _timelineEditorKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return box.globalToLocal(globalPosition);
+  }
+
+  bool _nearTimelineZone(Offset globalPosition) {
+    final box = _timelineEditorKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    return globalPosition.dx >= rect.left - 20 &&
+        globalPosition.dx <= rect.right + 20 &&
+        globalPosition.dy >= rect.top - 8 &&
+        globalPosition.dy <= rect.bottom + 72;
+  }
+
+  void _onMobileTimelinePointerDown(PointerDownEvent event) {
+    final state = _timelineEditorKey.currentState;
+    if (state == null) return;
+    // The timeline's own Listener runs before this ancestor for pointers that
+    // land on the card, so ignore those to avoid double-handling.
+    if (state._timelinePointers.containsKey(event.pointer)) return;
+    if (_timelinePagePointers.isEmpty &&
+        state._timelinePointers.isEmpty &&
+        !_nearTimelineZone(event.position)) {
+      return;
+    }
+    final local = _timelineLocalPoint(event.position);
+    if (local == null) return;
+    _timelinePagePointers.add(event.pointer);
+    state._registerTimelinePointerDown(event.pointer, local);
+  }
+
+  void _onMobileTimelinePointerMove(PointerMoveEvent event) {
+    if (!_timelinePagePointers.contains(event.pointer)) return;
+    final local = _timelineLocalPoint(event.position);
+    if (local == null) return;
+    _timelineEditorKey.currentState?._registerTimelinePointerMove(event.pointer, local);
+  }
+
+  void _onMobileTimelinePointerEnd(PointerEvent event) {
+    if (!_timelinePagePointers.remove(event.pointer)) return;
+    _timelineEditorKey.currentState?._registerTimelinePointerEnd(event.pointer);
+  }
+
   Widget _buildMobileLayout(MediaInfo media) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1192,7 +1254,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                     const SizedBox(height: 8),
                     SizedBox(
                       height: 196,
-                      child: _TimelineEditor(
+                      child: TimelineEditor(
+                        key: _timelineEditorKey,
                         controller: widget.controller,
                         path: widget.path,
                         media: media,
@@ -1899,8 +1962,9 @@ class _CropOverlayPainter extends CustomPainter {
 
 /// Zoomable/pannable trim timeline with asynchronous thumbnails, selection
 /// handles and an independent playhead (click/drag on the ruler).
-class _TimelineEditor extends StatefulWidget {
-  const _TimelineEditor({
+class TimelineEditor extends StatefulWidget {
+  const TimelineEditor({
+    super.key,
     required this.controller,
     required this.path,
     required this.media,
@@ -1947,10 +2011,10 @@ class _TimelineEditor extends StatefulWidget {
   final ValueChanged<double> onVolumeChangeEnd;
 
   @override
-  State<_TimelineEditor> createState() => _TimelineEditorState();
+  State<TimelineEditor> createState() => TimelineEditorState();
 }
 
-class _TimelineEditorState extends State<_TimelineEditor> {
+class TimelineEditorState extends State<TimelineEditor> {
   double _viewportWidth = 0;
   double _pps = 0;
   double _scrollOffset = 0;
@@ -1979,6 +2043,9 @@ class _TimelineEditorState extends State<_TimelineEditor> {
     final content = math.max(vw, _duration * pps);
     return math.max(0.0, content - vw);
   }
+
+  /// Current timeline scale (pixels per second); exposed for widget tests.
+  double get debugPps => _pps;
 
   double get _maxScrollOffset => _maxScrollFor(_pps);
 
@@ -2061,7 +2128,11 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   }
 
   void _onTimelinePointerDown(PointerDownEvent event) {
-    _timelinePointers[event.pointer] = event.localPosition;
+    _registerTimelinePointerDown(event.pointer, event.localPosition);
+  }
+
+  void _registerTimelinePointerDown(int pointer, Offset localPosition) {
+    _timelinePointers[pointer] = localPosition;
     if (_timelinePointers.length == 2) {
       // Two fingers: cancel any in-flight single-finger scrub/trim/scrollbar
       // drag and switch to pinch zoom + horizontal pan.
@@ -2077,8 +2148,12 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   }
 
   void _onTimelinePointerMove(PointerMoveEvent event) {
-    if (_timelinePointers.containsKey(event.pointer)) {
-      _timelinePointers[event.pointer] = event.localPosition;
+    _registerTimelinePointerMove(event.pointer, event.localPosition);
+  }
+
+  void _registerTimelinePointerMove(int pointer, Offset localPosition) {
+    if (_timelinePointers.containsKey(pointer)) {
+      _timelinePointers[pointer] = localPosition;
     }
     if (_timelinePointers.length >= 2) {
       final points = _timelinePointers.values.take(2).toList();
@@ -2100,7 +2175,11 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   }
 
   void _onTimelinePointerEnd(PointerEvent event) {
-    _timelinePointers.remove(event.pointer);
+    _registerTimelinePointerEnd(event.pointer);
+  }
+
+  void _registerTimelinePointerEnd(int pointer) {
+    _timelinePointers.remove(pointer);
     if (_timelinePointers.length < 2) {
       _timelinePinchDistance = 0;
       _timelinePinchMidpoint = Offset.zero;
@@ -2362,456 +2441,504 @@ class _TimelineEditorState extends State<_TimelineEditor> {
     final trimStart = widget.trimStart.clamp(0.0, _duration).toDouble();
     final trimEnd = widget.trimEnd.clamp(trimStart, _duration).toDouble();
     final playhead = widget.playhead.clamp(0.0, _duration).toDouble();
-    return Container(
-      decoration: cardDecoration(radius: 4, elevated: true),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-      child: Column(
-        children: [
-          if (Platform.isAndroid)
-            _buildMobileTimelineControls(context, playhead)
-          else
-            Row(
-            children: [
-              _RoundIconButton(
-                icon: widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                tooltip: widget.playing ? S.editPause : S.editPlay,
-                onTap: widget.onTogglePlay,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '${formatEditTime(playhead)} / ${formatEditTime(_duration)}',
-                style: const TextStyle(
-                  fontSize: 11.8,
-                  fontWeight: FontWeight.w700,
-                  color: ClipColors.text,
-                  fontFeatures: [FontFeature.tabularFigures()],
+    // Track pointers over the whole card, not just the thin thumbnail strip:
+    // two-finger pinch gestures usually spread beyond the track itself.
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _onTimelinePointerDown,
+      onPointerMove: _onTimelinePointerMove,
+      onPointerUp: _onTimelinePointerEnd,
+      onPointerCancel: _onTimelinePointerEnd,
+      child: Container(
+        decoration: cardDecoration(radius: 4, elevated: true),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        child: Column(
+          children: [
+            if (Platform.isAndroid)
+              _buildMobileTimelineControls(context, playhead)
+            else
+              Row(
+              children: [
+                _RoundIconButton(
+                  icon: widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  tooltip: widget.playing ? S.editPause : S.editPlay,
+                  onTap: widget.onTogglePlay,
                 ),
-              ),
-              const SizedBox(width: 6),
-              IconAction(
-                icon: Icons.skip_previous_rounded,
-                tooltip: S.editGoSegmentStart,
-                size: 28,
-                iconSize: 17,
-                onPressed: widget.onGoSegmentStart,
-              ),
-              IconAction(
-                icon: Icons.skip_next_rounded,
-                tooltip: S.editGoSegmentEnd,
-                size: 28,
-                iconSize: 17,
-                onPressed: widget.onGoSegmentEnd,
-              ),
-              const SizedBox(width: 8),
-              SecondaryButton(
-                label: S.editSegmentStart,
-                icon: Icons.first_page_rounded,
-                height: 28,
-                fontSize: 11.2,
-                iconSize: 14,
-                horizontalPadding: 8,
-                onPressed: widget.onSetStartHere,
-              ),
-              const SizedBox(width: 5),
-              SecondaryButton(
-                label: S.editSegmentEnd,
-                icon: Icons.last_page_rounded,
-                height: 28,
-                fontSize: 11.2,
-                iconSize: 14,
-                horizontalPadding: 8,
-                onPressed: widget.onSetEndHere,
-              ),
-              const Spacer(),
-              Tooltip(
-                message: S.editVolumeTooltip,
-                waitDuration: const Duration(milliseconds: 400),
-                child: Icon(
-                  widget.volume <= 0.0001
-                      ? Icons.volume_off_rounded
-                      : (widget.volume < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
-                  size: 17,
-                  color: ClipColors.muted,
-                ),
-              ),
-              const SizedBox(width: 2),
-              ExcludeFocus(
-                child: SizedBox(
-                  width: 92,
-                  height: 28,
-                  child: SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      activeTrackColor: ClipColors.accent,
-                      inactiveTrackColor: ClipColors.border,
-                      thumbColor: ClipColors.accent,
-                      overlayColor: ClipColors.accent.withValues(alpha: 0.14),
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                      trackShape: const RectangularSliderTrackShape(),
-                    ),
-                    child: Slider(
-                      value: widget.volume.clamp(0.0, 1.0).toDouble(),
-                      min: 0,
-                      max: 1,
-                      divisions: 100,
-                      onChanged: widget.onVolumeChanged,
-                      onChangeEnd: widget.onVolumeChangeEnd,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              SizedBox(
-                width: 36,
-                child: Text(
-                  '${(widget.volume.clamp(0.0, 1.0) * 100).round()}%',
-                  textAlign: TextAlign.right,
+                const SizedBox(width: 8),
+                Text(
+                  '${formatEditTime(playhead)} / ${formatEditTime(_duration)}',
                   style: const TextStyle(
-                    fontSize: 11.0,
+                    fontSize: 11.8,
                     fontWeight: FontWeight.w700,
-                    color: ClipColors.textSecondary,
+                    color: ClipColors.text,
                     fontFeatures: [FontFeature.tabularFigures()],
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              IconAction(
-                icon: Icons.zoom_out_rounded,
-                tooltip: S.editZoomOut,
-                size: 28,
-                iconSize: 17,
-                onPressed: () => _applyZoom(_pps / 1.5),
-              ),
-              IconAction(
-                icon: Icons.zoom_in_rounded,
-                tooltip: S.editZoomIn,
-                size: 28,
-                iconSize: 17,
-                onPressed: () => _applyZoom(_pps * 1.5),
-              ),
-              const SizedBox(width: 4),
-              SecondaryButton(
-                label: S.editZoomFit,
-                icon: Icons.fit_screen_rounded,
-                height: 28,
-                fontSize: 11.0,
-                iconSize: 14,
-                horizontalPadding: 8,
-                onPressed: _fitToWidth,
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final vw = math.max(80.0, constraints.maxWidth);
-                if (_viewportWidth != vw) {
-                  final refit = _fitMode || _viewportWidth <= 0;
-                  _viewportWidth = vw;
-                  if (refit) {
-                    _pps = _minPps;
-                  } else {
-                    _pps = _pps.clamp(_minPps, _maxPps).toDouble();
+                const SizedBox(width: 6),
+                IconAction(
+                  icon: Icons.skip_previous_rounded,
+                  tooltip: S.editGoSegmentStart,
+                  size: 28,
+                  iconSize: 17,
+                  onPressed: widget.onGoSegmentStart,
+                ),
+                IconAction(
+                  icon: Icons.skip_next_rounded,
+                  tooltip: S.editGoSegmentEnd,
+                  size: 28,
+                  iconSize: 17,
+                  onPressed: widget.onGoSegmentEnd,
+                ),
+                const SizedBox(width: 8),
+                SecondaryButton(
+                  label: S.editSegmentStart,
+                  icon: Icons.first_page_rounded,
+                  height: 28,
+                  fontSize: 11.2,
+                  iconSize: 14,
+                  horizontalPadding: 8,
+                  onPressed: widget.onSetStartHere,
+                ),
+                const SizedBox(width: 5),
+                SecondaryButton(
+                  label: S.editSegmentEnd,
+                  icon: Icons.last_page_rounded,
+                  height: 28,
+                  fontSize: 11.2,
+                  iconSize: 14,
+                  horizontalPadding: 8,
+                  onPressed: widget.onSetEndHere,
+                ),
+                const Spacer(),
+                Tooltip(
+                  message: S.editVolumeTooltip,
+                  waitDuration: const Duration(milliseconds: 400),
+                  child: Icon(
+                    widget.volume <= 0.0001
+                        ? Icons.volume_off_rounded
+                        : (widget.volume < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded),
+                    size: 17,
+                    color: ClipColors.muted,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                ExcludeFocus(
+                  child: SizedBox(
+                    width: 92,
+                    height: 28,
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 3,
+                        activeTrackColor: ClipColors.accent,
+                        inactiveTrackColor: ClipColors.border,
+                        thumbColor: ClipColors.accent,
+                        overlayColor: ClipColors.accent.withValues(alpha: 0.14),
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                        trackShape: const RectangularSliderTrackShape(),
+                      ),
+                      child: Slider(
+                        value: widget.volume.clamp(0.0, 1.0).toDouble(),
+                        min: 0,
+                        max: 1,
+                        divisions: 100,
+                        onChanged: widget.onVolumeChanged,
+                        onChangeEnd: widget.onVolumeChangeEnd,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                SizedBox(
+                  width: 36,
+                  child: Text(
+                    '${(widget.volume.clamp(0.0, 1.0) * 100).round()}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 11.0,
+                      fontWeight: FontWeight.w700,
+                      color: ClipColors.textSecondary,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                IconAction(
+                  icon: Icons.zoom_out_rounded,
+                  tooltip: S.editZoomOut,
+                  size: 28,
+                  iconSize: 17,
+                  onPressed: () => _applyZoom(_pps / 1.5),
+                ),
+                IconAction(
+                  icon: Icons.zoom_in_rounded,
+                  tooltip: S.editZoomIn,
+                  size: 28,
+                  iconSize: 17,
+                  onPressed: () => _applyZoom(_pps * 1.5),
+                ),
+                const SizedBox(width: 4),
+                SecondaryButton(
+                  label: S.editZoomFit,
+                  icon: Icons.fit_screen_rounded,
+                  height: 28,
+                  fontSize: 11.0,
+                  iconSize: 14,
+                  horizontalPadding: 8,
+                  onPressed: _fitToWidth,
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final vw = math.max(80.0, constraints.maxWidth);
+                  if (_viewportWidth != vw) {
+                    final refit = _fitMode || _viewportWidth <= 0;
+                    _viewportWidth = vw;
+                    if (refit) {
+                      _pps = _minPps;
+                    } else {
+                      _pps = _pps.clamp(_minPps, _maxPps).toDouble();
+                    }
+                    if (_pps <= 0) _pps = _minPps;
                   }
-                  if (_pps <= 0) _pps = _minPps;
-                }
-                final height = math.max(60.0, constraints.maxHeight);
-                final contentWidth = math.max(vw, _duration * _pps);
-                final contentHeight = height;
-                final maxScroll = math.max(0.0, contentWidth - vw);
-                const rulerHeight = 26.0;
-                const thumbTop = 34.0;
-                final thumbHeight = math.max(36.0, contentHeight - thumbTop - 10);
-                final startX = trimStart * _pps;
-                final endX = trimEnd * _pps;
-                final playX = playhead * _pps;
-                // While playing a zoomed-in timeline, keep the playhead
-                // around 28% from the left directly in this build so it
-                // moves with the same frame as the ruler and thumbnails.
-                if (widget.playing && !_draggingStart && !_draggingEnd && !_fitMode && maxScroll > 0.5) {
-                  _scrollOffset = (playX - vw * 0.28).clamp(0.0, maxScroll).toDouble();
-                }
-                _scrollOffset = _scrollOffset.clamp(0.0, maxScroll).toDouble();
-                final rulerStep = _niceStep(70.0);
-                final rulerStart = math.max(0.0, _scrollOffset / _pps - rulerStep);
-                final rulerEnd = math.min(_duration, (_scrollOffset + vw) / _pps + rulerStep);
-                final handleWidth = 10.0;
-                final startHandleLeft = (startX - handleWidth / 2).clamp(0.0, math.max(0.0, contentWidth - handleWidth)).toDouble();
-                final endHandleLeft = (endX - handleWidth / 2).clamp(0.0, math.max(0.0, contentWidth - handleWidth)).toDouble();
-                final tileStep = _thumbnailStep();
-                final tileWidth = math.max(4.0, tileStep * _pps);
-                final tileCount = math.max(1, (_duration / tileStep).ceil());
-                final visibleStart = math.max(0, (_scrollOffset / tileWidth).floor() - 1);
-                final visibleEnd =
-                    math.min(tileCount, ((_scrollOffset + vw) / tileWidth).ceil() + 1);
-                final thumbnails = <Widget>[];
-                for (var i = visibleStart; i < visibleEnd; i++) {
-                  final rawTime = i * tileStep;
-                  if (rawTime > _duration + 0.0005) break;
-                  final time = _roundTime(math.min(rawTime, _duration));
-                  thumbnails.add(Positioned(
-                    left: i * tileWidth,
-                    top: thumbTop,
-                    width: tileWidth,
-                    height: thumbHeight,
-                    child: _TimelineThumb(
-                      key: ValueKey('${widget.path}|${time.toStringAsFixed(3)}'),
-                      controller: widget.controller,
-                      path: widget.path,
-                      time: time,
+                  final height = math.max(60.0, constraints.maxHeight);
+                  final contentWidth = math.max(vw, _duration * _pps);
+                  final contentHeight = height;
+                  final maxScroll = math.max(0.0, contentWidth - vw);
+                  const rulerHeight = 26.0;
+                  const thumbTop = 34.0;
+                  final thumbHeight = math.max(36.0, contentHeight - thumbTop - 10);
+                  final startX = trimStart * _pps;
+                  final endX = trimEnd * _pps;
+                  final playX = playhead * _pps;
+                  // While playing a zoomed-in timeline, keep the playhead
+                  // around 28% from the left directly in this build so it
+                  // moves with the same frame as the ruler and thumbnails.
+                  if (widget.playing && !_draggingStart && !_draggingEnd && !_fitMode && maxScroll > 0.5) {
+                    _scrollOffset = (playX - vw * 0.28).clamp(0.0, maxScroll).toDouble();
+                  }
+                  _scrollOffset = _scrollOffset.clamp(0.0, maxScroll).toDouble();
+                  final rulerStep = _niceStep(70.0);
+                  final rulerStart = math.max(0.0, _scrollOffset / _pps - rulerStep);
+                  final rulerEnd = math.min(_duration, (_scrollOffset + vw) / _pps + rulerStep);
+                  const handleWidth = 10.0;
+                  // Touch phones need a wider invisible hit strip around each
+                  // trim handle; the visible bar stays compact.
+                  final touch = Platform.isAndroid;
+                  final visualWidth = touch ? 14.0 : handleWidth;
+                  final hitPadding = touch ? 16.0 : 5.0;
+                  final startVisualLeft = (startX - visualWidth / 2)
+                      .clamp(0.0, math.max(0.0, contentWidth - visualWidth))
+                      .toDouble();
+                  final endVisualLeft = (endX - visualWidth / 2)
+                      .clamp(0.0, math.max(0.0, contentWidth - visualWidth))
+                      .toDouble();
+                  final tileStep = _thumbnailStep();
+                  final tileWidth = math.max(4.0, tileStep * _pps);
+                  final tileCount = math.max(1, (_duration / tileStep).ceil());
+                  final visibleStart = math.max(0, (_scrollOffset / tileWidth).floor() - 1);
+                  final visibleEnd =
+                      math.min(tileCount, ((_scrollOffset + vw) / tileWidth).ceil() + 1);
+                  final thumbnails = <Widget>[];
+                  for (var i = visibleStart; i < visibleEnd; i++) {
+                    final rawTime = i * tileStep;
+                    if (rawTime > _duration + 0.0005) break;
+                    final time = _roundTime(math.min(rawTime, _duration));
+                    thumbnails.add(Positioned(
+                      left: i * tileWidth,
+                      top: thumbTop,
                       width: tileWidth,
                       height: thumbHeight,
-                    ),
-                  ));
-                }
-                return Listener(
-                  behavior: HitTestBehavior.opaque,
-                  onPointerSignal: _onPointerSignal,
-                  onPointerDown: _onTimelinePointerDown,
-                  onPointerMove: _onTimelinePointerMove,
-                  onPointerUp: _onTimelinePointerEnd,
-                  onPointerCancel: _onTimelinePointerEnd,
-                  child: ClipRect(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Positioned(
-                          left: -_scrollOffset,
-                          top: 0,
-                          width: contentWidth,
-                          height: contentHeight,
-                          child: Stack(
-                            clipBehavior: Clip.hardEdge,
-                            children: [
-                          const Positioned.fill(child: ColoredBox(color: Color(0xFFF3F5F8))),
+                      child: _TimelineThumb(
+                        key: ValueKey('${widget.path}|${time.toStringAsFixed(3)}'),
+                        controller: widget.controller,
+                        path: widget.path,
+                        time: time,
+                        width: tileWidth,
+                        height: thumbHeight,
+                      ),
+                    ));
+                  }
+                  return Listener(
+                    key: const ValueKey('timeline-track'),
+                    behavior: HitTestBehavior.opaque,
+                    onPointerSignal: _onPointerSignal,
+                    child: ClipRect(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
                           Positioned(
-                            left: 0,
+                            left: -_scrollOffset,
                             top: 0,
                             width: contentWidth,
-                            height: rulerHeight,
-                            child: CustomPaint(
-                              painter: _RulerPainter(
-                                duration: _duration,
-                                pps: _pps,
-                                step: rulerStep,
-                                startTime: rulerStart,
-                                endTime: rulerEnd,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            width: contentWidth,
-                            height: rulerHeight,
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: Listener(
-                                behavior: HitTestBehavior.opaque,
-                                onPointerDown: (event) {
-                                  if ((event.buttons & kPrimaryButton) == 0) return;
-                                  if (_timelinePointers.isNotEmpty) return;
-                                  if (_rulerPointer != null) return;
-                                  _rulerPointer = event.pointer;
-                                  widget.onPlayheadStart();
-                                  widget.onPlayhead(
-                                    (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
-                                  );
-                                },
-                                onPointerMove: (event) {
-                                  if (_timelinePointers.length > 1) return;
-                                  if (_rulerPointer != event.pointer) return;
-                                  widget.onPlayhead(
-                                    (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
-                                  );
-                                },
-                                onPointerUp: (event) {
-                                  if (_rulerPointer != event.pointer) return;
-                                  _rulerPointer = null;
-                                  widget.onPlayheadEnd();
-                                },
-                                onPointerCancel: (event) {
-                                  if (_rulerPointer != event.pointer) return;
-                                  _rulerPointer = null;
-                                  widget.onPlayheadEnd();
-                                },
-                                child: const SizedBox.expand(),
-                              ),
-                            ),
-                          ),
-                          ...thumbnails,
-                          // Dim parts outside the export segment.
-                          if (startX > 0)
+                            height: contentHeight,
+                            child: Stack(
+                              clipBehavior: Clip.hardEdge,
+                              children: [
+                            const Positioned.fill(child: ColoredBox(color: Color(0xFFF3F5F8))),
                             Positioned(
                               left: 0,
+                              top: 0,
+                              width: contentWidth,
+                              height: rulerHeight,
+                              child: CustomPaint(
+                                painter: _RulerPainter(
+                                  duration: _duration,
+                                  pps: _pps,
+                                  step: rulerStep,
+                                  startTime: rulerStart,
+                                  endTime: rulerEnd,
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              width: contentWidth,
+                              height: rulerHeight,
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: Listener(
+                                  behavior: HitTestBehavior.opaque,
+                                  onPointerDown: (event) {
+                                    if ((event.buttons & kPrimaryButton) == 0) return;
+                                    if (_timelinePointers.isNotEmpty) return;
+                                    if (_rulerPointer != null) return;
+                                    _rulerPointer = event.pointer;
+                                    widget.onPlayheadStart();
+                                    widget.onPlayhead(
+                                      (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
+                                    );
+                                  },
+                                  onPointerMove: (event) {
+                                    if (_timelinePointers.length > 1) return;
+                                    if (_rulerPointer != event.pointer) return;
+                                    widget.onPlayhead(
+                                      (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
+                                    );
+                                  },
+                                  onPointerUp: (event) {
+                                    if (_rulerPointer != event.pointer) return;
+                                    _rulerPointer = null;
+                                    widget.onPlayheadEnd();
+                                  },
+                                  onPointerCancel: (event) {
+                                    if (_rulerPointer != event.pointer) return;
+                                    _rulerPointer = null;
+                                    widget.onPlayheadEnd();
+                                  },
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                            ),
+                            ...thumbnails,
+                            // Dim parts outside the export segment. Always keep
+                            // these children in the tree (width 0 when inactive)
+                            // so the handles below keep their element identity
+                            // while a drag changes startX/endX.
+                            Positioned(
+                              key: const ValueKey('timeline-dim-start'),
+                              left: 0,
                               top: thumbTop,
-                              width: startX,
+                              width: math.max(0.0, startX),
                               height: thumbHeight,
                               child: const IgnorePointer(child: ColoredBox(color: Color(0x8C0F1420))),
                             ),
-                          if (endX < contentWidth)
                             Positioned(
+                              key: const ValueKey('timeline-dim-end'),
                               left: endX,
                               top: thumbTop,
                               width: math.max(0.0, contentWidth - endX),
                               height: thumbHeight,
                               child: const IgnorePointer(child: ColoredBox(color: Color(0x8C0F1420))),
                             ),
-                          // Selection frame.
-                          Positioned(
-                            left: startX,
-                            top: thumbTop - 2,
-                            width: math.max(1.0, endX - startX),
-                            height: thumbHeight + 4,
-                            child: IgnorePointer(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  border: Border.all(color: ClipColors.accent, width: 1.6),
-                                  color: ClipColors.accent.withValues(alpha: 0.06),
-                                ),
-                              ),
-                            ),
-                          ),
-                          // Selection handles.
-                          _buildTrimHandle(
-                            left: startHandleLeft,
-                            top: thumbTop - 3,
-                            height: thumbHeight + 6,
-                            width: handleWidth,
-                            onStart: () {
-                              if (_timelinePointers.isNotEmpty) return;
-                              _draggingStart = true;
-                              _draggingEnd = false;
-                              _dragTrimStart = trimStart;
-                              _dragTrimEnd = trimEnd;
-                              _dragValue = trimStart;
-                            },
-                            onUpdate: (delta) {
-                              if (_timelinePointers.length > 1) return;
-                              if (!_draggingStart) return;
-                              _dragValue = (_dragValue + delta / _pps).clamp(0.0, math.max(0.0, _dragTrimEnd - 0.05)).toDouble();
-                              widget.onTrimChanged(_dragValue, _dragTrimEnd);
-                            },
-                            onEnd: () {
-                              _draggingStart = false;
-                            },
-                          ),
-                          _buildTrimHandle(
-                            left: endHandleLeft,
-                            top: thumbTop - 3,
-                            height: thumbHeight + 6,
-                            width: handleWidth,
-                            onStart: () {
-                              if (_timelinePointers.isNotEmpty) return;
-                              _draggingEnd = true;
-                              _draggingStart = false;
-                              _dragTrimStart = trimStart;
-                              _dragTrimEnd = trimEnd;
-                              _dragValue = trimEnd;
-                            },
-                            onUpdate: (delta) {
-                              if (_timelinePointers.length > 1) return;
-                              if (!_draggingEnd) return;
-                              _dragValue = (_dragValue + delta / _pps).clamp(math.min(_duration, _dragTrimStart + 0.05), _duration).toDouble();
-                              widget.onTrimChanged(_dragTrimStart, _dragValue);
-                            },
-                            onEnd: () {
-                              _draggingEnd = false;
-                            },
-                          ),
-                          // Playhead line + knob.
-                          Positioned(
-                            left: playX - 1,
-                            top: 0,
-                            width: 2,
-                            height: contentHeight,
-                            child: const IgnorePointer(child: ColoredBox(color: Color(0xFFE5484D))),
-                          ),
-                          Positioned(
-                            left: (playX - 8).clamp(0.0, math.max(0.0, contentWidth - 16)).toDouble(),
-                            top: 0,
-                            child: const IgnorePointer(
-                              child: Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFFE5484D)),
-                            ),
-                          ),
-                            ],
-                          ),
-                        ),
-                        if (maxScroll > 0.5)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            height: 10,
-                            child: MouseRegion(
-                              cursor: SystemMouseCursors.click,
-                              child: Listener(
-                                behavior: HitTestBehavior.opaque,
-                                onPointerDown: _onScrollbarPointerDown,
-                                onPointerMove: _onScrollbarPointerMove,
-                                onPointerUp: _onScrollbarPointerEnd,
-                                onPointerCancel: _onScrollbarPointerEnd,
-                                child: CustomPaint(
-                                  painter: _TimelineScrollbarPainter(
-                                    viewportWidth: vw,
-                                    contentWidth: contentWidth,
-                                    scrollOffset: _scrollOffset,
+                            // Selection frame.
+                            Positioned(
+                              key: const ValueKey('timeline-selection'),
+                              left: startX,
+                              top: thumbTop - 2,
+                              width: math.max(1.0, endX - startX),
+                              height: thumbHeight + 4,
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border.all(color: ClipColors.accent, width: 1.6),
+                                    color: ClipColors.accent.withValues(alpha: 0.06),
                                   ),
                                 ),
                               ),
                             ),
+                            // Selection handles.
+                            _buildTrimHandle(
+                              handleKey: const ValueKey('timeline-trim-start'),
+                              left: startVisualLeft,
+                              top: thumbTop - 3,
+                              height: thumbHeight + 6,
+                              width: visualWidth,
+                              contentWidth: contentWidth,
+                              hitPadding: hitPadding,
+                              onStart: () {
+                                if (_timelinePointers.length > 1) return;
+                                _draggingStart = true;
+                                _draggingEnd = false;
+                                _dragTrimStart = trimStart;
+                                _dragTrimEnd = trimEnd;
+                                _dragValue = trimStart;
+                              },
+                              onUpdate: (delta) {
+                                if (_timelinePointers.length > 1) return;
+                                if (!_draggingStart) return;
+                                _dragValue = (_dragValue + delta / _pps).clamp(0.0, math.max(0.0, _dragTrimEnd - 0.05)).toDouble();
+                                widget.onTrimChanged(_dragValue, _dragTrimEnd);
+                              },
+                              onEnd: () {
+                                _draggingStart = false;
+                              },
+                            ),
+                            _buildTrimHandle(
+                              handleKey: const ValueKey('timeline-trim-end'),
+                              left: endVisualLeft,
+                              top: thumbTop - 3,
+                              height: thumbHeight + 6,
+                              width: visualWidth,
+                              contentWidth: contentWidth,
+                              hitPadding: hitPadding,
+                              onStart: () {
+                                if (_timelinePointers.length > 1) return;
+                                _draggingEnd = true;
+                                _draggingStart = false;
+                                _dragTrimStart = trimStart;
+                                _dragTrimEnd = trimEnd;
+                                _dragValue = trimEnd;
+                              },
+                              onUpdate: (delta) {
+                                if (_timelinePointers.length > 1) return;
+                                if (!_draggingEnd) return;
+                                _dragValue = (_dragValue + delta / _pps).clamp(math.min(_duration, _dragTrimStart + 0.05), _duration).toDouble();
+                                widget.onTrimChanged(_dragTrimStart, _dragValue);
+                              },
+                              onEnd: () {
+                                _draggingEnd = false;
+                              },
+                            ),
+                            // Playhead line + knob.
+                            Positioned(
+                              key: const ValueKey('timeline-playhead-line'),
+                              left: playX - 1,
+                              top: 0,
+                              width: 2,
+                              height: contentHeight,
+                              child: const IgnorePointer(child: ColoredBox(color: Color(0xFFE5484D))),
+                            ),
+                            Positioned(
+                              key: const ValueKey('timeline-playhead-knob'),
+                              left: (playX - 8).clamp(0.0, math.max(0.0, contentWidth - 16)).toDouble(),
+                              top: 0,
+                              child: const IgnorePointer(
+                                child: Icon(Icons.arrow_drop_down_rounded, size: 16, color: Color(0xFFE5484D)),
+                              ),
+                            ),
+                              ],
+                            ),
                           ),
-                      ],
+                          if (maxScroll > 0.5)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              height: 10,
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: Listener(
+                                  behavior: HitTestBehavior.opaque,
+                                  onPointerDown: _onScrollbarPointerDown,
+                                  onPointerMove: _onScrollbarPointerMove,
+                                  onPointerUp: _onScrollbarPointerEnd,
+                                  onPointerCancel: _onScrollbarPointerEnd,
+                                  child: CustomPaint(
+                                    painter: _TimelineScrollbarPainter(
+                                      viewportWidth: vw,
+                                      contentWidth: contentWidth,
+                                      scrollOffset: _scrollOffset,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildTrimHandle({
+    required Key handleKey,
     required double left,
     required double top,
     required double height,
     required double width,
+    required double contentWidth,
+    required double hitPadding,
     required VoidCallback onStart,
     required ValueChanged<double> onUpdate,
     required VoidCallback onEnd,
   }) {
+    final hitWidth = width + hitPadding * 2;
+    final hitLeft = (left - hitPadding)
+        .clamp(0.0, math.max(0.0, contentWidth - hitWidth))
+        .toDouble();
+    final visualLeft = left - hitLeft;
     return Positioned(
-      left: left,
+      key: handleKey,
+      left: hitLeft,
       top: top,
-      width: width,
+      width: hitWidth,
       height: height,
       child: MouseRegion(
         cursor: SystemMouseCursors.resizeLeftRight,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onPanStart: (_) => onStart(),
-          onPanUpdate: (details) => onUpdate(details.delta.dx),
-          onPanEnd: (_) => onEnd(),
-          onPanCancel: onEnd,
-          child: Container(
-            decoration: BoxDecoration(
-              color: ClipColors.accent,
-              borderRadius: BorderRadius.circular(2),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.75), width: 1),
-            ),
-            alignment: Alignment.center,
-            child: Container(
-              width: 2,
-              height: math.min(26.0, height * 0.45),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.85),
-                borderRadius: BorderRadius.circular(1),
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragStart: (_) => onStart(),
+          onHorizontalDragUpdate: (details) => onUpdate(details.delta.dx),
+          onHorizontalDragEnd: (_) => onEnd(),
+          onHorizontalDragCancel: onEnd,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: visualLeft,
+                top: 0,
+                bottom: 0,
+                width: width,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: ClipColors.accent,
+                    borderRadius: BorderRadius.circular(3),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.75), width: 1),
+                  ),
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 2,
+                    height: math.min(26.0, height * 0.45),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(1),
+                    ),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),

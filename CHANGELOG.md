@@ -5,6 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.5] - 2026-12-21
+
+### Fixed
+- Android timeline pinch zoom did not respond on phones: the raw pointer
+  listener only covered the thin ruler/thumbnail strip, so a two-finger pinch
+  usually missed it. Pointer tracking now covers the whole timeline card, and
+  the mobile page forwards a second finger even when it lands outside the card
+  (near the timeline or while the first finger is already on it).
+- Android trim range handles could be dragged only a tiny distance: when
+  `trimStart`/`trimEnd` changed, conditional dim `Positioned` widgets were
+  inserted before the handles in the same unkeyed `Stack`, so Flutter replaced
+  the handle elements mid-gesture and the active drag was dropped. Both dim
+  layers are now always present with stable keys, all timeline stack layers are
+  keyed, and the handles use horizontal drag recognizers with generous 46 dp
+  hit strips and `DragStartBehavior.down`.
+- Ruler/scrollbar pointer guards stay inactive until the second finger is down,
+  and timeline handle/pinch tracking is covered by a widget regression test
+  (`test/timeline_gestures_test.dart`).
+
+### Changed
+- Tests: 72 passing.
+
 ## [1.9.4] - 2026-12-21
 
 ### Fixed
