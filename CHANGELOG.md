@@ -5,6 +5,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.8] - 2026-12-21
+
+### Changed
+- Canvas mode label is now **Canvas with background / Холст с фоном** (removed
+  the "(Shorts)" suffix, since the canvas works for any aspect direction).
+- Blurred/average-color background preview now uses the live video texture
+  during playback (with static-frame fallback where the live video layer is
+  unavailable), so the background updates as the video plays.
+- Canvas controls gained a **Video scale in canvas** slider (zoom the video
+  in/out independently of the frame handles), and the preview view zoom can
+  now zoom out below 100% with dedicated −/+ buttons.
+- **Fill frame** no longer turns off canvas background mode; it only fits the
+  frame to the source crop and leaves the canvas toggle/settings intact.
+- Smart alignment guides: one **Snap / Привязка** toggle button (enabled by
+  default) snaps frame edges/centers to the video frame edges and center while
+  moving or resizing, drawing cyan guide lines when a snap occurs.
+- Free-canvas drag reliability: handles stay mounted and clamp to the preview
+  edge while the pointer travels outside the frame/preview, with stable keys
+  for all corner/edge handles, so dragging angles no longer aborts at canvas
+  boundaries.
+
 ## [1.9.7] - 2026-12-21
 
 ### Added

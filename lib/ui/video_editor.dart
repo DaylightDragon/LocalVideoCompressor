@@ -144,6 +144,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   VideoEdit? _cropDragStart;
   String _cropDragCorner = '';
   Offset _cropDragAccum = Offset.zero;
+  bool _snapEnabled = true;
+  double? _snapGuideX;
+  double? _snapGuideY;
 
   double get _duration => widget.media.durationSeconds;
 
@@ -841,7 +844,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       h = 1;
       w = ratio / frameRatio;
     }
-    final maxSpan = 1.0 + kMaxCanvasExtension;
+    final maxSpan = 1.0 + 2 * kMaxCanvasExtension;
     if (w > maxSpan || h > maxSpan) {
       final k = math.min(maxSpan / w, maxSpan / h);
       w *= k;
@@ -915,7 +918,120 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _fitCanvasCover() {
-    _applyEdit(_coverCanvas(_edit.copyWith(extendCanvas: false)));
+    _applyEdit(_coverCanvas(_edit));
+  }
+
+  (double, double) _containDimsForRatio(double ratio) {
+    final frameRatio = widget.media.width / widget.media.height;
+    double w;
+    double h;
+    if (ratio < frameRatio) {
+      w = 1;
+      h = frameRatio / ratio;
+    } else {
+      h = 1;
+      w = ratio / frameRatio;
+    }
+    return (w, h);
+  }
+
+  double _canvasVideoScale() {
+    final w = _edit.cropRight - _edit.cropLeft;
+    final h = _edit.cropBottom - _edit.cropTop;
+    if (w <= 0.0001 || h <= 0.0001) return 1;
+    final ratio = (w * widget.media.width) / (h * widget.media.height);
+    final dims = _containDimsForRatio(ratio);
+    return (dims.$2 / h).clamp(0.35, 3.5).toDouble();
+  }
+
+  void _setCanvasVideoScale(double scale) {
+    final w = _edit.cropRight - _edit.cropLeft;
+    final h = _edit.cropBottom - _edit.cropTop;
+    if (w <= 0.0001 || h <= 0.0001) return;
+    final ratio = (w * widget.media.width) / (h * widget.media.height);
+    final dims = _containDimsForRatio(ratio);
+    var newW = dims.$1 / scale;
+    var newH = dims.$2 / scale;
+    final maxSpan = 1.0 + 2 * kMaxCanvasExtension;
+    if (newW > maxSpan || newH > maxSpan) {
+      final k = math.min(maxSpan / newW, maxSpan / newH);
+      newW *= k;
+      newH *= k;
+    }
+    final ax = (1 - w).abs() > 0.001
+        ? (_edit.cropLeft / (1 - w)).clamp(0.0, 1.0).toDouble()
+        : 0.5;
+    final ay = (1 - h).abs() > 0.001
+        ? (_edit.cropTop / (1 - h)).clamp(0.0, 1.0).toDouble()
+        : 0.5;
+    final minEdge = -kMaxCanvasExtension;
+    final maxEdge = 1.0 + kMaxCanvasExtension;
+    var l = (ax * (1 - newW)).clamp(minEdge, maxEdge - newW).toDouble();
+    var t = (ay * (1 - newH)).clamp(minEdge, maxEdge - newH).toDouble();
+    if (l + newW < 0.02) l = 0.02 - newW;
+    if (l > 0.98) l = 0.98;
+    if (t + newH < 0.02) t = 0.02 - newH;
+    if (t > 0.98) t = 0.98;
+    _applyEdit(_edit.copyWith(
+      cropLeft: l,
+      cropTop: t,
+      cropRight: l + newW,
+      cropBottom: t + newH,
+    ));
+  }
+
+  void _setSnapEnabled(bool enabled) {
+    if (_snapEnabled == enabled) return;
+    setState(() {
+      _snapEnabled = enabled;
+      _snapGuideX = null;
+      _snapGuideY = null;
+    });
+  }
+
+  void _clearSnapGuides() {
+    if (_snapGuideX == null && _snapGuideY == null) return;
+    if (!mounted) {
+      _snapGuideX = null;
+      _snapGuideY = null;
+      return;
+    }
+    setState(() {
+      _snapGuideX = null;
+      _snapGuideY = null;
+    });
+  }
+
+  double? _nearestGuide(double value, double tolerance) {
+    double? best;
+    var bestDist = tolerance;
+    for (final g in const [0.0, 0.5, 1.0]) {
+      final dist = (value - g).abs();
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = g;
+      }
+    }
+    return best;
+  }
+
+  (double, double?)? _snapMoveAxis(double start, double size, double tolerance) {
+    double? bestDelta;
+    double? bestGuide;
+    var bestAbs = tolerance;
+    for (final pos in [start, start + size / 2, start + size]) {
+      for (final g in const [0.0, 0.5, 1.0]) {
+        final delta = g - pos;
+        final abs = delta.abs();
+        if (abs <= bestAbs) {
+          bestAbs = abs;
+          bestDelta = delta;
+          bestGuide = g;
+        }
+      }
+    }
+    if (bestDelta == null) return null;
+    return (start + bestDelta, bestGuide);
   }
 
   void _setCanvasAnchor(double ax, double ay) {
@@ -962,6 +1078,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
 
   void _startCropMove() {
     if (_previewPointers.length > 1) return;
+    _snapGuideX = null;
+    _snapGuideY = null;
     _cropDragStart = _edit;
     _cropDragCorner = 'move';
     _cropDragAccum = Offset.zero;
@@ -970,6 +1088,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
 
   void _startCropResize(String corner) {
     if (_previewPointers.length > 1) return;
+    _snapGuideX = null;
+    _snapGuideY = null;
     _cropDragStart = _edit;
     _cropDragCorner = corner;
     _cropDragAccum = Offset.zero;
@@ -981,9 +1101,11 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _cropDragCorner = '';
     _cropDragAccum = Offset.zero;
     _frozenPreviewWorld = null;
+    _clearSnapGuides();
   }
 
   Offset _clampViewCenter(Offset center, double zoom) {
+    if (zoom <= 1.0001) return const Offset(0.5, 0.5);
     final half = 0.5 / zoom;
     return Offset(
       center.dx.clamp(half, 1.0 - half).toDouble(),
@@ -998,7 +1120,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     final fw = _previewFrameSize.width;
     final fh = _previewFrameSize.height;
     final oldZoom = _cropViewZoom;
-    final newZoom = (oldZoom * factor).clamp(1.0, 8.0).toDouble();
+    final newZoom = (oldZoom * factor).clamp(0.5, 8.0).toDouble();
     if ((newZoom - oldZoom).abs() < 0.0001) return;
     final vx = viewPoint.dx.clamp(0.0, fw).toDouble();
     final vy = viewPoint.dy.clamp(0.0, fh).toDouble();
@@ -1012,6 +1134,14 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
           ? const Offset(0.5, 0.5)
           : _clampViewCenter(Offset(cx, cy), newZoom);
     });
+  }
+
+  void _zoomCropViewBy(double factor) {
+    if (_previewFrameSize.isEmpty) return;
+    _zoomCropViewAt(
+      Offset(_previewFrameSize.width / 2, _previewFrameSize.height / 2),
+      factor,
+    );
   }
 
   void _panCropView(Offset delta) {
@@ -1028,7 +1158,10 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _resetCropView() {
-    if (_cropViewZoom <= 1.0001 && _cropViewCenter == const Offset(0.5, 0.5)) return;
+    if ((_cropViewZoom - 1.0).abs() < 0.0001 &&
+        _cropViewCenter == const Offset(0.5, 0.5)) {
+      return;
+    }
     setState(() {
       _cropViewZoom = 1.0;
       _cropViewCenter = const Offset(0.5, 0.5);
@@ -1113,9 +1246,15 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     final scale = _cropViewZoom;
     final dx = _cropDragAccum.dx / (_previewFrameSize.width * scale) * _previewWorld.width;
     final dy = _cropDragAccum.dy / (_previewFrameSize.height * scale) * _previewWorld.height;
+    final tolX =
+        (8.0 / (_previewFrameSize.width * scale) * _previewWorld.width).clamp(0.005, 0.08).toDouble();
+    final tolY =
+        (8.0 / (_previewFrameSize.height * scale) * _previewWorld.height).clamp(0.005, 0.08).toDouble();
     final extend = start.extendCanvas;
     final minEdge = extend ? -kMaxCanvasExtension : 0.0;
     final maxEdge = extend ? 1.0 + kMaxCanvasExtension : 1.0;
+    double? guideX;
+    double? guideY;
     if (_cropDragCorner == 'move') {
       final w = start.cropRight - start.cropLeft;
       final h = start.cropBottom - start.cropTop;
@@ -1127,6 +1266,26 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         if (t + h < 0.02) t = 0.02 - h;
         if (t > 0.98) t = 0.98;
       }
+      if (_snapEnabled) {
+        final sx = _snapMoveAxis(l, w, tolX);
+        if (sx != null) {
+          final snapped = sx.$1.clamp(minEdge, maxEdge - w).toDouble();
+          if ((snapped - sx.$1).abs() < 0.0001) {
+            l = snapped;
+            guideX = sx.$2;
+          }
+        }
+        final sy = _snapMoveAxis(t, h, tolY);
+        if (sy != null) {
+          final snapped = sy.$1.clamp(minEdge, maxEdge - h).toDouble();
+          if ((snapped - sy.$1).abs() < 0.0001) {
+            t = snapped;
+            guideY = sy.$2;
+          }
+        }
+      }
+      _snapGuideX = guideX;
+      _snapGuideY = guideY;
       _applyEdit(start.copyWith(
         cropLeft: l,
         cropTop: t,
@@ -1157,29 +1316,88 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         switch (handle) {
           case 'left':
             l = (l + dx).clamp(minEdge, r - minW).toDouble();
+            if (_snapEnabled) {
+              final g = _nearestGuide(l, tolX);
+              if (g != null && g >= minEdge && r - g >= minW) {
+                l = g;
+                guideX = g;
+              }
+            }
           case 'right':
             r = (r + dx).clamp(l + minW, maxEdge).toDouble();
+            if (_snapEnabled) {
+              final g = _nearestGuide(r, tolX);
+              if (g != null && g <= maxEdge && g - l >= minW) {
+                r = g;
+                guideX = g;
+              }
+            }
           case 'top':
             t = (t + dy).clamp(minEdge, b - minH).toDouble();
+            if (_snapEnabled) {
+              final g = _nearestGuide(t, tolY);
+              if (g != null && g >= minEdge && b - g >= minH) {
+                t = g;
+                guideY = g;
+              }
+            }
           case 'bottom':
             b = (b + dy).clamp(t + minH, maxEdge).toDouble();
+            if (_snapEnabled) {
+              final g = _nearestGuide(b, tolY);
+              if (g != null && g <= maxEdge && g - t >= minH) {
+                b = g;
+                guideY = g;
+              }
+            }
         }
+        _snapGuideX = guideX;
+        _snapGuideY = guideY;
         _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
         return;
       }
       if (isLeft) {
         l = (l + dx).clamp(minEdge, r - minW).toDouble();
+        if (_snapEnabled) {
+          final g = _nearestGuide(l, tolX);
+          if (g != null && g >= minEdge && r - g >= minW) {
+            l = g;
+            guideX = g;
+          }
+        }
       } else {
         r = (r + dx).clamp(l + minW, maxEdge).toDouble();
+        if (_snapEnabled) {
+          final g = _nearestGuide(r, tolX);
+          if (g != null && g <= maxEdge && g - l >= minW) {
+            r = g;
+            guideX = g;
+          }
+        }
       }
       if (isTop) {
         t = (t + dy).clamp(minEdge, b - minH).toDouble();
+        if (_snapEnabled) {
+          final g = _nearestGuide(t, tolY);
+          if (g != null && g >= minEdge && b - g >= minH) {
+            t = g;
+            guideY = g;
+          }
+        }
       } else {
         b = (b + dy).clamp(t + minH, maxEdge).toDouble();
+        if (_snapEnabled) {
+          final g = _nearestGuide(b, tolY);
+          if (g != null && g <= maxEdge && g - t >= minH) {
+            b = g;
+            guideY = g;
+          }
+        }
       }
     } else {
       final k = ratio * (widget.media.height / widget.media.width);
       final minWByRatio = math.max(minW, k * minH);
+      final minHeight = minWByRatio / k;
       if (isEdge) {
         // Locked aspect: the dragged edge moves and its opposite edge stays
         // anchored; the two adjacent sides scale together around the crop's
@@ -1188,7 +1406,6 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
           final cx = (l + r) / 2;
           final maxWByBounds = 2 * math.min(cx - minEdge, maxEdge - cx);
           final maxH = math.min(handle == 'top' ? b - minEdge : maxEdge - t, maxWByBounds / k);
-          final minHeight = minWByRatio / k;
           final desiredH = handle == 'top' ? b - (t + dy) : (b + dy) - t;
           final h = desiredH.clamp(minHeight, math.max(minHeight, maxH)).toDouble();
           final w = k * h;
@@ -1198,6 +1415,28 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             t = b - h;
           } else {
             b = t + h;
+          }
+          if (_snapEnabled) {
+            final edge = handle == 'top' ? t : b;
+            final g = _nearestGuide(edge, tolY);
+            if (g != null) {
+              final newH = handle == 'top' ? b - g : g - t;
+              if (newH >= minHeight - 1e-6) {
+                final newW = k * newH;
+                final centerX = (l + r) / 2;
+                final newL = (centerX - newW / 2).clamp(minEdge, maxEdge - newW).toDouble();
+                if ((newL - (centerX - newW / 2)).abs() < 0.001) {
+                  l = newL;
+                  r = newL + newW;
+                  if (handle == 'top') {
+                    t = b - newH;
+                  } else {
+                    b = t + newH;
+                  }
+                  guideY = g;
+                }
+              }
+            }
           }
         } else {
           final cy = (t + b) / 2;
@@ -1213,7 +1452,31 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
           } else {
             r = l + w;
           }
+          if (_snapEnabled) {
+            final edge = handle == 'left' ? l : r;
+            final g = _nearestGuide(edge, tolX);
+            if (g != null) {
+              final newW = handle == 'left' ? r - g : g - l;
+              if (newW >= minWByRatio - 1e-6) {
+                final newH = newW / k;
+                final centerY = (t + b) / 2;
+                final newT = (centerY - newH / 2).clamp(minEdge, maxEdge - newH).toDouble();
+                if ((newT - (centerY - newH / 2)).abs() < 0.001) {
+                  t = newT;
+                  b = newT + newH;
+                  if (handle == 'left') {
+                    l = r - newW;
+                  } else {
+                    r = l + newW;
+                  }
+                  guideX = g;
+                }
+              }
+            }
+          }
         }
+        _snapGuideX = guideX;
+        _snapGuideY = guideY;
         _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
         return;
       }
@@ -1231,7 +1494,56 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       r = isLeft ? ax : ax + w;
       t = isTop ? ay - h : ay;
       b = isTop ? ay : ay + h;
+      if (_snapEnabled) {
+        final xEdge = isLeft ? l : r;
+        final yEdge = isTop ? t : b;
+        final gx = _nearestGuide(xEdge, tolX);
+        final gy = _nearestGuide(yEdge, tolY);
+        final dxDist = gx == null ? double.infinity : (gx - xEdge).abs();
+        final dyDist = gy == null ? double.infinity : (gy - yEdge).abs();
+        if (gx != null && dxDist <= dyDist) {
+          final newW = isLeft ? r - gx : gx - l;
+          if (newW >= minWByRatio - 1e-6) {
+            final newH = newW / k;
+            final newL = isLeft ? ax - newW : ax;
+            final newR = isLeft ? ax : ax + newW;
+            final newT = isTop ? ay - newH : ay;
+            final newB = isTop ? ay : ay + newH;
+            if (newL >= minEdge - 1e-6 &&
+                newR <= maxEdge + 1e-6 &&
+                newT >= minEdge - 1e-6 &&
+                newB <= maxEdge + 1e-6) {
+              l = newL;
+              r = newR;
+              t = newT;
+              b = newB;
+              guideX = gx;
+            }
+          }
+        } else if (gy != null) {
+          final newH = isTop ? b - gy : gy - t;
+          if (newH >= minHeight - 1e-6) {
+            final newW = k * newH;
+            final newL = isLeft ? ax - newW : ax;
+            final newR = isLeft ? ax : ax + newW;
+            final newT = isTop ? ay - newH : ay;
+            final newB = isTop ? ay : ay + newH;
+            if (newL >= minEdge - 1e-6 &&
+                newR <= maxEdge + 1e-6 &&
+                newT >= minEdge - 1e-6 &&
+                newB <= maxEdge + 1e-6) {
+              l = newL;
+              r = newR;
+              t = newT;
+              b = newB;
+              guideY = gy;
+            }
+          }
+        }
+      }
     }
+    _snapGuideX = guideX;
+    _snapGuideY = guideY;
     _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
   }
 
@@ -1630,19 +1942,23 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
           );
           final showCanvasFill = _edit.extendCanvas && cropRect.width > 0.5 && cropRect.height > 0.5;
           final canvasBackground = showCanvasFill ? _buildCanvasBackgroundPreview(cropRect) : null;
+          final guideXPreview = _snapGuideX == null ? null : mapX(_snapGuideX!);
+          final guideYPreview = _snapGuideY == null ? null : mapY(_snapGuideY!);
           final handles = <Widget>[];
           final touch = Platform.isAndroid;
           void addHandle(String corner, Offset point, MouseCursor cursor) {
-            if (point.dx < -0.5 || point.dx > fw + 0.5 || point.dy < -0.5 || point.dy > fh + 0.5) {
-              return;
-            }
             // Touch phones need a forgiving invisible hit target; the visible
-            // square stays compact and centered inside it.
+            // square stays compact and centered inside it. Keep the handle
+            // mounted at the preview edge while the pointer travels outside so
+            // the active drag is never aborted.
             final hit = touch ? 44.0 : 28.0;
             final visual = touch ? 18.0 : 12.0;
+            final cx = point.dx.clamp(hit / 2, math.max(hit / 2, fw - hit / 2)).toDouble();
+            final cy = point.dy.clamp(hit / 2, math.max(hit / 2, fh - hit / 2)).toDouble();
             handles.add(Positioned(
-              left: (point.dx - hit / 2).clamp(0.0, math.max(0.0, fw - hit)).toDouble(),
-              top: (point.dy - hit / 2).clamp(0.0, math.max(0.0, fh - hit)).toDouble(),
+              key: ValueKey('crop-handle-$corner'),
+              left: (cx - hit / 2).clamp(0.0, math.max(0.0, fw - hit)).toDouble(),
+              top: (cy - hit / 2).clamp(0.0, math.max(0.0, fh - hit)).toDouble(),
               width: hit,
               height: hit,
               child: MouseRegion(
@@ -1675,37 +1991,36 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             final thickness = touch ? 28.0 : 10.0;
             final clearance = touch ? 28.0 : 9.0;
             final horizontalEdge = edge == 'top' || edge == 'bottom';
-            final double edgeWidth;
-            final double edgeHeight;
-            if (horizontalEdge) {
-              edgeWidth = cropRect.width - clearance * 2;
-              if (edgeWidth <= 0) return;
-              edgeHeight = thickness;
-            } else {
-              edgeHeight = cropRect.height - clearance * 2;
-              if (edgeHeight <= 0) return;
-              edgeWidth = thickness;
-            }
-            final double edgeLeft;
-            final double edgeTop;
-            if (horizontalEdge) {
-              edgeLeft = cropRect.left + clearance;
-              edgeTop = (edge == 'top' ? cropRect.top : cropRect.bottom)
-                  .clamp(thickness / 2, math.max(thickness / 2, fh - thickness / 2))
-                  .toDouble() - thickness / 2;
-            } else {
-              edgeTop = cropRect.top + clearance;
-              edgeLeft = (edge == 'left' ? cropRect.left : cropRect.right)
-                  .clamp(thickness / 2, math.max(thickness / 2, fw - thickness / 2))
-                  .toDouble() - thickness / 2;
-            }
+            final rawLength = horizontalEdge
+                ? cropRect.width - clearance * 2
+                : cropRect.height - clearance * 2;
+            final length = math.max(12.0, rawLength);
+            final edgeWidth = horizontalEdge
+                ? math.min(length, math.max(thickness, fw))
+                : thickness;
+            final edgeHeight = horizontalEdge
+                ? thickness
+                : math.min(length, math.max(thickness, fh));
+            final edgeX = horizontalEdge
+                ? cropRect.left + cropRect.width / 2
+                : (edge == 'left' ? cropRect.left : cropRect.right);
+            final edgeY = horizontalEdge
+                ? (edge == 'top' ? cropRect.top : cropRect.bottom)
+                : cropRect.top + cropRect.height / 2;
+            final left = (edgeX - edgeWidth / 2)
+                .clamp(0.0, math.max(0.0, fw - edgeWidth))
+                .toDouble();
+            final top = (edgeY - edgeHeight / 2)
+                .clamp(0.0, math.max(0.0, fh - edgeHeight))
+                .toDouble();
             final gripThickness = touch ? 6.0 : 4.0;
             final gripLength = touch ? 42.0 : 28.0;
             final gripWidth = horizontalEdge ? math.min(gripLength, edgeWidth) : gripThickness;
             final gripHeight = horizontalEdge ? gripThickness : math.min(gripLength, edgeHeight);
             handles.add(Positioned(
-              left: edgeLeft,
-              top: edgeTop,
+              key: ValueKey('crop-edge-$edge'),
+              left: left,
+              top: top,
               width: edgeWidth,
               height: edgeHeight,
               child: MouseRegion(
@@ -1817,7 +2132,13 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
-                      CustomPaint(painter: _CropOverlayPainter(cropRect: cropRect)),
+                      CustomPaint(
+                        painter: _CropOverlayPainter(
+                          cropRect: cropRect,
+                          guideX: guideXPreview,
+                          guideY: guideYPreview,
+                        ),
+                      ),
                       Positioned.fromRect(
                         rect: cropRect,
                         child: MouseRegion(
@@ -1833,7 +2154,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         ),
                       ),
                       ...handles,
-                      if (zoom > 1.0001)
+                      if ((zoom - 1.0).abs() > 0.0001)
                         Positioned(
                           top: 8,
                           left: 8,
@@ -1969,19 +2290,36 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         );
       case CanvasFillType.blur:
       case CanvasFillType.ambient:
-        final bytes = _previewBytes;
-        if (bytes == null) return ColoredBox(color: first);
+        final Widget source;
+        if (_showVideoLayer) {
+          source = Video(
+            controller: _videoController,
+            controls: NoVideoControls,
+            fit: BoxFit.cover,
+            fill: first,
+            aspectRatio: widget.media.width / widget.media.height,
+            filterQuality: FilterQuality.low,
+            wakelock: false,
+            pauseUponEnteringBackgroundMode: false,
+            resumeUponEnteringForegroundMode: false,
+            subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
+          );
+        } else if (_previewBytes != null) {
+          source = Image.memory(
+            _previewBytes!,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.low,
+          );
+        } else {
+          return ColoredBox(color: first);
+        }
         final sigma = _edit.fillType == CanvasFillType.ambient
             ? math.max(24.0, canvasRect.height * 0.12).clamp(24.0, 90.0).toDouble()
             : (_edit.blurSigma * canvasRect.height / 1080.0).clamp(1.5, 80.0).toDouble();
         Widget content = Transform.scale(
           scale: 1.15,
-          child: Image.memory(
-            bytes,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            filterQuality: FilterQuality.low,
-          ),
+          child: source,
         );
         content = ImageFiltered(
           imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp),
@@ -2158,6 +2496,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     final h = edit.cropBottom - edit.cropTop;
     final ax = (1 - w).abs() > 0.001 ? (edit.cropLeft / (1 - w)).clamp(0.0, 1.0).toDouble() : 0.5;
     final ay = (1 - h).abs() > 0.001 ? (edit.cropTop / (1 - h)).clamp(0.0, 1.0).toDouble() : 0.5;
+    final videoScale = _canvasVideoScale();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2249,7 +2588,16 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
               ),
             ],
           ),
-          const SizedBox(height: 9),
+          const SizedBox(height: 5),
+          _ParamSlider(
+            label: S.editCanvasVideoScale,
+            valueText: '${(videoScale * 100).round()}%',
+            value: videoScale,
+            min: 0.35,
+            max: 3.5,
+            onChanged: _setCanvasVideoScale,
+          ),
+          const SizedBox(height: 4),
           Text(S.editCanvasPositionLabel, style: sectionLabelStyle),
           const SizedBox(height: 5),
           _buildAnchorGrid(ax, ay),
@@ -2330,16 +2678,35 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             _buildCanvasControls(),
             const SizedBox(height: 10),
-            SecondaryButton(
-              label: S.editCropReset,
-              icon: Icons.crop_free_rounded,
-              height: 30,
-              fontSize: 11.4,
-              iconSize: 14,
-              horizontalPadding: 9,
-              onPressed: _edit.hasCrop || _edit.cropAspect != 'original' || _edit.extendCanvas
-                  ? _resetCrop
-                  : null,
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: [
+                SecondaryButton(
+                  label: S.editCropReset,
+                  icon: Icons.crop_free_rounded,
+                  height: 30,
+                  fontSize: 11.4,
+                  iconSize: 14,
+                  horizontalPadding: 9,
+                  onPressed: _edit.hasCrop || _edit.cropAspect != 'original' || _edit.extendCanvas
+                      ? _resetCrop
+                      : null,
+                ),
+                SecondaryButton(
+                  label: S.editSnapToggle,
+                  icon: Icons.grid_goldenratio_rounded,
+                  tooltip: S.editSnapToggleTooltip,
+                  height: 30,
+                  fontSize: 11.4,
+                  iconSize: 14,
+                  horizontalPadding: 9,
+                  foreground: _snapEnabled ? ClipColors.accentDark : null,
+                  background: _snapEnabled ? ClipColors.accentSoft : null,
+                  borderColor: _snapEnabled ? ClipColors.accentBorder : null,
+                  onPressed: () => _setSnapEnabled(!_snapEnabled),
+                ),
+              ],
             ),
             const SizedBox(height: 6),
             Row(
@@ -2350,6 +2717,21 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                     style: const TextStyle(fontSize: 11.0, color: ClipColors.textSecondary, fontWeight: FontWeight.w600),
                   ),
                 ),
+                IconAction(
+                  icon: Icons.zoom_out_rounded,
+                  tooltip: S.editViewZoomOut,
+                  size: 26,
+                  iconSize: 15,
+                  onPressed: () => _zoomCropViewBy(1 / 1.25),
+                ),
+                IconAction(
+                  icon: Icons.zoom_in_rounded,
+                  tooltip: S.editViewZoomIn,
+                  size: 26,
+                  iconSize: 15,
+                  onPressed: () => _zoomCropViewBy(1.25),
+                ),
+                const SizedBox(width: 3),
                 SecondaryButton(
                   label: S.editCropZoomReset,
                   icon: Icons.zoom_out_map_rounded,
@@ -2357,7 +2739,10 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                   fontSize: 10.4,
                   iconSize: 13,
                   horizontalPadding: 7,
-                  onPressed: _cropViewZoom > 1.0001 ? _resetCropView : null,
+                  onPressed: ((_cropViewZoom - 1.0).abs() > 0.0001 ||
+                          _cropViewCenter != const Offset(0.5, 0.5))
+                      ? _resetCropView
+                      : null,
                 ),
               ],
             ),
@@ -2697,9 +3082,15 @@ class _FillColorPickerState extends State<_FillColorPicker> {
 }
 
 class _CropOverlayPainter extends CustomPainter {
-  const _CropOverlayPainter({required this.cropRect});
+  const _CropOverlayPainter({
+    required this.cropRect,
+    this.guideX,
+    this.guideY,
+  });
 
   final Rect cropRect;
+  final double? guideX;
+  final double? guideY;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2725,11 +3116,23 @@ class _CropOverlayPainter extends CustomPainter {
       canvas.drawLine(Offset(x, cropRect.top), Offset(x, cropRect.bottom), grid);
       canvas.drawLine(Offset(cropRect.left, y), Offset(cropRect.right, y), grid);
     }
+    final guide = Paint()
+      ..color = const Color(0xFF39C5FF)
+      ..strokeWidth = 1.2;
+    if (guideX != null) {
+      canvas.drawLine(Offset(guideX!, 0), Offset(guideX!, size.height), guide);
+    }
+    if (guideY != null) {
+      canvas.drawLine(Offset(0, guideY!), Offset(size.width, guideY!), guide);
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) => oldDelegate.cropRect != cropRect;
+  bool shouldRepaint(covariant _CropOverlayPainter oldDelegate) =>
+      oldDelegate.cropRect != cropRect ||
+      oldDelegate.guideX != guideX ||
+      oldDelegate.guideY != guideY;
 }
 
 /// Zoomable/pannable trim timeline with asynchronous thumbnails, selection

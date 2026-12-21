@@ -996,14 +996,23 @@ class AppStrings {
       );
   String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
   String get editCanvasToggle =>
-      _t('Холст с фоном (Shorts)', 'Canvas with background (Shorts)');
+      _t('Холст с фоном', 'Canvas with background');
   String get editCanvasToggleHint => _t(
         'Разрешить рамке выходить за края видео и заполнять пустое место',
         'Allow the frame to extend past the video edges and fill the empty space',
       );
   String get editCanvasFitVideo => _t('Вписать видео', 'Fit video');
   String get editCanvasFillFrame => _t('Заполнить кадр', 'Fill frame');
+  String get editCanvasVideoScale =>
+      _t('Масштаб видео в холсте', 'Video scale in canvas');
   String get editCanvasPositionLabel => _t('Положение видео', 'Video position');
+  String get editViewZoomOut => _t('Отдалить вид', 'Zoom view out');
+  String get editViewZoomIn => _t('Приблизить вид', 'Zoom view in');
+  String get editSnapToggle => _t('Привязка', 'Snap');
+  String get editSnapToggleTooltip => _t(
+        'Привязывать края и центр рамки к краям и центру видео',
+        'Snap frame edges and center to the video edges and center',
+      );
   String get editAnchorTop => _t('Сверху', 'Top');
   String get editAnchorBottom => _t('Снизу', 'Bottom');
   String get editAnchorLeft => _t('Слева', 'Left');
