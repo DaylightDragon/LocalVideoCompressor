@@ -144,6 +144,18 @@ void main() {
     await second.up();
     await tester.pump(const Duration(milliseconds: 10));
 
+    // A one-finger horizontal drag on the body of a zoomed timeline pans it.
+    final beforePan = state.debugScrollOffset;
+    final pan = await tester.startGesture(Offset(track.center.dx, track.center.dy), pointer: 17);
+    await tester.pump(const Duration(milliseconds: 10));
+    await pan.moveBy(const Offset(-40, 0));
+    await tester.pump(const Duration(milliseconds: 10));
+    await pan.moveBy(const Offset(-40, 0));
+    await tester.pump(const Duration(milliseconds: 10));
+    await pan.up();
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(state.debugScrollOffset, greaterThan(beforePan));
+
     // Pinching with one finger on the controls area (still inside the card)
     // and the other on the track must also zoom the timeline.
     final upperY = card.top + 20;

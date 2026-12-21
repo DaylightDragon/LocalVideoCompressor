@@ -3,9 +3,7 @@ package dev.videocompressor.app
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -73,15 +71,6 @@ class MainActivity : FlutterActivity() {
                                 false
                             }
                             result.success(cancelled)
-                        }
-                        "copyFileToClipboard" -> {
-                            val path = call.argument<String>("path")
-                            val name = call.argument<String>("name") ?: "Video"
-                            if (path == null) {
-                                result.success(false)
-                            } else {
-                                result.success(copyFileToClipboard(path, name))
-                            }
                         }
                         "saveVideoToPictures" -> {
                             val path = call.argument<String>("path")
@@ -389,16 +378,6 @@ class MainActivity : FlutterActivity() {
             "mov" -> "video/quicktime"
             else -> "video/*"
         }
-    }
-
-    private fun copyFileToClipboard(path: String, name: String): Boolean {
-        val file = File(path)
-        if (!file.exists()) return false
-        val uri = contentUriFor(path)
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newUri(contentResolver, name, uri)
-        clipboard.setPrimaryClip(clip)
-        return true
     }
 
     private fun saveVideoToPicturesAsync(path: String, name: String, result: MethodChannel.Result) {

@@ -2029,6 +2029,7 @@ class TimelineEditorState extends State<TimelineEditor> {
   int? _scrollbarPointer;
   double _scrollbarLastX = 0;
   int? _rulerPointer;
+  bool _panningTimeline = false;
   final Map<int, Offset> _timelinePointers = {};
   double _timelinePinchDistance = 0;
   Offset _timelinePinchMidpoint = Offset.zero;
@@ -2046,6 +2047,9 @@ class TimelineEditorState extends State<TimelineEditor> {
 
   /// Current timeline scale (pixels per second); exposed for widget tests.
   double get debugPps => _pps;
+
+  /// Current horizontal scroll offset; exposed for widget tests.
+  double get debugScrollOffset => _scrollOffset;
 
   double get _maxScrollOffset => _maxScrollFor(_pps);
 
@@ -2134,8 +2138,8 @@ class TimelineEditorState extends State<TimelineEditor> {
   void _registerTimelinePointerDown(int pointer, Offset localPosition) {
     _timelinePointers[pointer] = localPosition;
     if (_timelinePointers.length == 2) {
-      // Two fingers: cancel any in-flight single-finger scrub/trim/scrollbar
-      // drag and switch to pinch zoom + horizontal pan.
+      // Two fingers: cancel any in-flight single-finger scrub/trim/scrollbar/
+      // pan drag and switch to pinch zoom + horizontal pan.
       if (_rulerPointer != null) {
         _rulerPointer = null;
         widget.onPlayheadEnd();
@@ -2143,6 +2147,7 @@ class TimelineEditorState extends State<TimelineEditor> {
       _scrollbarPointer = null;
       _draggingStart = false;
       _draggingEnd = false;
+      _panningTimeline = false;
       _beginTimelinePinch();
     }
   }
@@ -2735,6 +2740,35 @@ class TimelineEditorState extends State<TimelineEditor> {
                               ),
                             ),
                             ...thumbnails,
+                            // One-finger horizontal drag on the track body pans
+                            // a zoomed timeline. It sits below the trim handles
+                            // and the ruler in hit-test order, so grabbing a
+                            // boundary or the ruler keeps its existing gesture.
+                            Positioned(
+                              key: const ValueKey('timeline-pan-layer'),
+                              left: 0,
+                              top: rulerHeight,
+                              width: contentWidth,
+                              height: math.max(0.0, contentHeight - rulerHeight),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onHorizontalDragStart: (_) {
+                                  if (_timelinePointers.length > 1) return;
+                                  _panningTimeline = _maxScrollOffset > 0.5;
+                                },
+                                onHorizontalDragUpdate: (details) {
+                                  if (_timelinePointers.length > 1) {
+                                    _panningTimeline = false;
+                                    return;
+                                  }
+                                  if (!_panningTimeline) return;
+                                  _panByPixels(-details.delta.dx);
+                                },
+                                onHorizontalDragEnd: (_) => _panningTimeline = false,
+                                onHorizontalDragCancel: () => _panningTimeline = false,
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
                             // Dim parts outside the export segment. Always keep
                             // these children in the tree (width 0 when inactive)
                             // so the handles below keep their element identity

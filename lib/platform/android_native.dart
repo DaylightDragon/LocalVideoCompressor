@@ -11,8 +11,8 @@ class AndroidYtDlpResult {
 }
 
 /// Thin bridge to MainActivity on Android: bundled FFmpeg paths, system file
-/// picker, storage access, clipboard file URI, MediaStore export, share sheet
-/// and the in-process yt-dlp engine.
+/// picker, storage access, MediaStore export, share sheet and the in-process
+/// yt-dlp engine.
 class AndroidNative {
   AndroidNative._();
 
@@ -87,19 +87,6 @@ class AndroidNative {
     } on PlatformException catch (error) {
       if (error.code == 'cancelled') return null;
       rethrow;
-    }
-  }
-
-  static Future<bool> copyFileToClipboard(String path, {String? name}) async {
-    if (!Platform.isAndroid) return false;
-    try {
-      final ok = await _channel.invokeMethod<bool>('copyFileToClipboard', {
-        'path': path,
-        if (name != null) 'name': name,
-      });
-      return ok ?? false;
-    } catch (_) {
-      return false;
     }
   }
 

@@ -43,6 +43,11 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
   int _mobileTab = 0;
   int _lastMobileYouTubeToken = 0;
   bool _mobileStorageDenied = false;
+  int? _resultSwipePointer;
+  double _resultSwipeStartX = 0;
+  double _resultSwipeStartY = 0;
+  double _resultSwipeDx = 0;
+  double _resultSwipeDy = 0;
 
   AppController get c => widget.controller;
 
@@ -127,7 +132,7 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
         unawaited(c.compressSelected());
       }
     } else if (c.phase == AppPhase.result) {
-      if (!c.copyingResult) {
+      if (!Platform.isAndroid && !c.copyingResult) {
         unawaited(c.copyResultAgain());
       }
     }
@@ -416,6 +421,49 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
     );
   }
 
+  /// Closes the Android result overlay and returns to the main interface
+  /// (selected file, current tab and browser state are preserved).
+  void _dismissMobileResult() {
+    if (c.phase != AppPhase.result) return;
+    _resultSwipePointer = null;
+    c.resetToIdleAndRefresh();
+    _refocus();
+  }
+
+  void _onResultSwipeDown(PointerDownEvent event) {
+    if (_resultSwipePointer != null) return;
+    _resultSwipePointer = event.pointer;
+    _resultSwipeStartX = event.position.dx;
+    _resultSwipeStartY = event.position.dy;
+    _resultSwipeDx = 0;
+    _resultSwipeDy = 0;
+  }
+
+  void _onResultSwipeMove(PointerMoveEvent event) {
+    if (event.pointer != _resultSwipePointer) return;
+    _resultSwipeDx = event.position.dx - _resultSwipeStartX;
+    _resultSwipeDy = event.position.dy - _resultSwipeStartY;
+  }
+
+  void _onResultSwipeEnd(PointerEvent event) {
+    if (event.pointer != _resultSwipePointer) return;
+    final dx = _resultSwipeDx;
+    final dy = _resultSwipeDy;
+    _resultSwipePointer = null;
+    _resultSwipeDx = 0;
+    _resultSwipeDy = 0;
+    if (dy > 64 && dy > dx.abs() * 1.4) {
+      _dismissMobileResult();
+    }
+  }
+
+  void _onResultSwipeCancel(PointerEvent event) {
+    if (event.pointer != _resultSwipePointer) return;
+    _resultSwipePointer = null;
+    _resultSwipeDx = 0;
+    _resultSwipeDy = 0;
+  }
+
   /// Android: system document picker copies the chosen video into the app
   /// cache and returns a normal file path usable by FFmpeg/ffprobe.
   Future<void> _pickMobileVideo() async {
@@ -497,82 +545,90 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
   }
 
   Widget _buildMobile(BuildContext context) {
-    final resultOrBusy = c.phase == AppPhase.result ||
-        c.phase == AppPhase.encoding ||
-        c.phase == AppPhase.waitingRender;
-    return PopScope(
-      canPop: !_editing && _mobileTab == 0 && !resultOrBusy,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_editing) {
-          _closeEditor();
-        } else if (resultOrBusy) {
-          if (c.phase == AppPhase.result) c.resetToIdleAndRefresh();
-        } else if (_mobileTab != 0) {
-          setState(() => _mobileTab = 0);
-        }
-      },
-      child: Scaffold(
-        backgroundColor: ClipColors.bgTop,
-        resizeToAvoidBottomInset: false,
-        body: AnimatedBuilder(
-          animation: c,
-          builder: (context, _) {
-            final editingActive = _editing &&
-                c.phase == AppPhase.idle &&
-                c.ffmpegAvailable &&
-                c.selectedPath != null &&
-                c.selectedMedia != null &&
-                c.selectedFile != null;
-            final showNav = !editingActive && c.phase == AppPhase.idle;
-            final content = editingActive
-                ? VideoEditor(
-                    key: ValueKey('editor-${c.selectedPath}'),
-                    controller: c,
-                    path: c.selectedPath!,
-                    media: c.selectedMedia!,
-                    onClose: _closeEditor,
-                  )
-                : _buildMobileBody();
-            return SafeArea(
-              top: false,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 600;
-                  return Column(
-                    children: [
-                      _mobileHeader(),
-                      if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
-                      Expanded(
-                        child: showNav && wide
-                            ? Row(
-                                children: [
-                                  _mobileNavRail(),
-                                  Expanded(child: content),
-                                ],
-                              )
-                            : content,
-                      ),
-                      if (showNav && !wide) _buildMobileNavBar(),
-                    ],
-                  );
-                },
-              ),
+    return Scaffold(
+      backgroundColor: ClipColors.bgTop,
+      resizeToAvoidBottomInset: false,
+      body: AnimatedBuilder(
+        animation: c,
+        builder: (context, _) {
+          final editingActive = _editing &&
+              c.phase == AppPhase.idle &&
+              c.ffmpegAvailable &&
+              c.selectedPath != null &&
+              c.selectedMedia != null &&
+              c.selectedFile != null;
+          final progressActive =
+              c.phase == AppPhase.encoding || c.phase == AppPhase.waitingRender;
+          final resultActive = c.phase == AppPhase.result && c.result != null;
+          final showNav =
+              !editingActive && (c.phase == AppPhase.idle || resultActive);
+          final Widget content;
+          if (editingActive) {
+            content = VideoEditor(
+              key: ValueKey('editor-${c.selectedPath}'),
+              controller: c,
+              path: c.selectedPath!,
+              media: c.selectedMedia!,
+              onClose: _closeEditor,
             );
-          },
-        ),
+          } else if (progressActive) {
+            content = _buildMobileProgress();
+          } else {
+            // Keep the main interface alive behind the result overlay so
+            // dismissing it reveals the same file browser/folder instantly.
+            content = _buildMobileIdle();
+          }
+          final main = SafeArea(
+            top: false,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 600;
+                return Column(
+                  children: [
+                    _mobileHeader(),
+                    if (!c.ffmpegAvailable) _FfmpegMissingBar(controller: c),
+                    Expanded(
+                      child: showNav && wide
+                          ? Row(
+                              children: [
+                                _mobileNavRail(),
+                                Expanded(child: content),
+                              ],
+                            )
+                          : content,
+                    ),
+                    if (showNav && !wide) _buildMobileNavBar(),
+                  ],
+                );
+              },
+            ),
+          );
+          final resultOrBusy = resultActive || progressActive;
+          return PopScope(
+            canPop: !_editing && _mobileTab == 0 && !resultOrBusy,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (_editing) {
+                _closeEditor();
+              } else if (c.phase == AppPhase.result) {
+                _dismissMobileResult();
+              } else if (_mobileTab != 0) {
+                setState(() => _mobileTab = 0);
+              }
+            },
+            child: resultActive
+                ? Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      main,
+                      _buildMobileResultOverlay(),
+                    ],
+                  )
+                : main,
+          );
+        },
       ),
     );
-  }
-
-  Widget _buildMobileBody() {
-    if (c.phase == AppPhase.encoding || c.phase == AppPhase.waitingRender) {
-      return _buildMobileProgress();
-    }
-    if (c.phase == AppPhase.result && c.result != null) {
-      return _buildMobileResult();
-    }
-    return _buildMobileIdle();
   }
 
   Widget _buildMobileNavBar() {
@@ -1296,10 +1352,10 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
 
     final compressButton = PrimaryButton(
       label: hasSelection && c.selectedFitsLimit
-          ? S.copyToDiscordLabel
+          ? S.mobileResultAction
           : S.compressToLabel(targetLabel),
       icon: hasSelection && c.selectedFitsLimit
-          ? Icons.content_copy_rounded
+          ? Icons.arrow_forward_rounded
           : Icons.bolt_rounded,
       height: 44,
       fontSize: 12.3,
@@ -1326,22 +1382,6 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
             onPressed: c.resetAllEdits,
           )
         : null;
-    final showCopySource = hasSelection && !c.selectedFitsLimit;
-    final canCopySource = c.canEdit &&
-        hasSelection &&
-        !c.selectedIsWriting &&
-        !c.isScanning &&
-        !c.copyingSource;
-    final copySourceButton = SubtleIconButton(
-      icon: Icons.content_copy_rounded,
-      tooltip: S.copySourceTooltip,
-      width: 38,
-      height: 44,
-      iconSize: 17,
-      radius: 8,
-      onPressed: canCopySource ? () => unawaited(c.copySelectedFile()) : null,
-    );
-
     return Container(
       decoration: cardDecoration(radius: 8, elevated: false),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -1425,10 +1465,6 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
                   const SizedBox(width: 4),
                   resetEdits,
                 ],
-                if (showCopySource) ...[
-                  const SizedBox(width: 3),
-                  copySourceButton,
-                ],
               ],
             ),
           ] else
@@ -1440,10 +1476,6 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
                 if (resetEdits != null) ...[
                   const SizedBox(width: 4),
                   resetEdits,
-                ],
-                if (showCopySource) ...[
-                  const SizedBox(width: 3),
-                  copySourceButton,
                 ],
               ],
             ),
@@ -1630,7 +1662,55 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
     );
   }
 
-  Widget _buildMobileResult() {
+  Widget _buildMobileResultOverlay() {
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _onResultSwipeDown,
+      onPointerMove: _onResultSwipeMove,
+      onPointerUp: _onResultSwipeEnd,
+      onPointerCancel: _onResultSwipeCancel,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _dismissMobileResult,
+            child: const ColoredBox(color: Color(0x5C000000)),
+          ),
+          SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final maxHeight =
+                    constraints.maxHeight > 24 ? constraints.maxHeight - 24 : 0.0;
+                return Align(
+                  alignment: Alignment.center,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {},
+                          child: SingleChildScrollView(
+                            padding: EdgeInsets.zero,
+                            child: _buildMobileResultCard(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileResultCard() {
     final r = c.result!;
     final plan = r.plan;
     final skipped = r.skipped;
@@ -1638,12 +1718,12 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
     final title = skipped ? S.resultFitsTitle : S.resultDoneTitle(formatBytes(r.outputBytes), saved);
     final outName = p.basename(r.outputPath);
     final details = skipped
-        ? S.resultFitsDetails(outName, formatBytes(r.outputBytes), formatTargetLabel(r.limitMB))
+        ? S.mobileResultFitsDetails(outName, formatBytes(r.outputBytes), formatTargetLabel(r.limitMB))
         : '$outName  ·  ${plan!.outputWidth}×${plan.outputHeight} @ ${formatFps(plan.outputFps)} fps  ·  '
             '${formatDuration(plan.durationSeconds)}  ·  ${formatBytes(r.inputBytes)} → ${formatBytes(r.outputBytes)}'
             '${r.attempts > 1 ? S.resultAttemptsSuffix(r.attempts) : ''}';
 
-    final busy = c.copyingResult || c.savingResult;
+    final busy = c.savingResult;
 
     String statusText;
     IconData statusIcon;
@@ -1670,171 +1750,134 @@ class _VideoCompressorPageState extends State<Clip8Page> with WidgetsBindingObse
       statusFg = ClipColors.success;
       statusBg = ClipColors.successBg;
       statusBorder = ClipColors.successBorder;
-    } else if (c.copyingResult) {
-      statusText = S.resultCopyingClipboard;
-      statusIcon = Icons.sync_rounded;
-      statusFg = ClipColors.accentDark;
-      statusBg = ClipColors.accentSoft;
-      statusBorder = ClipColors.accentBorder;
-    } else if (c.clipboardHasResult) {
-      statusText = S.mobileClipboardCopied;
+    } else {
+      statusText = S.mobileResultReady;
       statusIcon = Icons.check_circle_outline_rounded;
       statusFg = ClipColors.success;
       statusBg = ClipColors.successBg;
       statusBorder = ClipColors.successBorder;
-    } else {
-      statusText = S.mobileClipboardFailed;
-      statusIcon = Icons.info_outline_rounded;
-      statusFg = ClipColors.warning;
-      statusBg = ClipColors.warningBg;
-      statusBorder = ClipColors.warningBorder;
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+    return _mobileCard(
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _mobileCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: ClipColors.success,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  skipped ? Icons.verified_rounded : Icons.check_rounded,
+                  color: Colors.white,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w800,
                         color: ClipColors.success,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        skipped ? Icons.verified_rounded : Icons.check_rounded,
-                        color: Colors.white,
-                        size: 21,
+                        height: 1.2,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title,
-                            style: const TextStyle(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w800,
-                              color: ClipColors.success,
-                              height: 1.2,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            details,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: ClipColors.textSecondary,
-                              fontWeight: FontWeight.w500,
-                              height: 1.3,
-                            ),
-                          ),
-                        ],
+                    const SizedBox(height: 4),
+                    Text(
+                      details,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ClipColors.textSecondary,
+                        fontWeight: FontWeight.w500,
+                        height: 1.3,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: statusBg,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: statusBorder),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 0.5),
-                        child: Icon(statusIcon, size: 16, color: statusFg),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          statusText,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: statusFg,
-                            fontWeight: FontWeight.w600,
-                            height: 1.3,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: statusBg,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: statusBorder),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 0.5),
+                  child: Icon(statusIcon, size: 16, color: statusFg),
                 ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: PrimaryButton(
-                    label: S.mobileShare,
-                    icon: Icons.share_rounded,
-                    height: 48,
-                    fontSize: 14.2,
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    radius: 8,
-                    onPressed: busy ? null : () => unawaited(c.shareResult()),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: SecondaryButton(
-                        label: c.copyingResult ? S.copyingButton : S.copyFile,
-                        icon: Icons.content_copy_rounded,
-                        height: 44,
-                        fontSize: 12.6,
-                        horizontalPadding: 8,
-                        radius: 8,
-                        onPressed: busy
-                            ? null
-                            : () => unawaited(c.copyResultAgain()),
-                      ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    statusText,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: statusFg,
+                      fontWeight: FontWeight.w600,
+                      height: 1.3,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: SecondaryButton(
-                        label: c.savingResult
-                            ? S.resultSavingButton
-                            : (c.resultSaved ? S.resultSavedButton : S.mobileSavePictures),
-                        icon: c.resultSaved ? Icons.check_rounded : Icons.save_alt_rounded,
-                        height: 44,
-                        fontSize: 12.6,
-                        horizontalPadding: 8,
-                        radius: 8,
-                        onPressed: busy || c.resultSaved
-                            ? null
-                            : () => unawaited(c.saveResult()),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: SecondaryButton(
-                    label: S.mobilePickAnother,
-                    icon: Icons.video_library_outlined,
-                    height: 44,
-                    fontSize: 13.0,
-                    radius: 8,
-                    onPressed: busy ? null : () => unawaited(_pickMobileVideo()),
                   ),
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: PrimaryButton(
+              label: S.mobileShare,
+              icon: Icons.share_rounded,
+              height: 48,
+              fontSize: 14.2,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              radius: 8,
+              onPressed: busy ? null : () => unawaited(c.shareResult()),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: SecondaryButton(
+              label: c.savingResult
+                  ? S.resultSavingButton
+                  : (c.resultSaved ? S.resultSavedButton : S.mobileSavePictures),
+              icon: c.resultSaved ? Icons.check_rounded : Icons.save_alt_rounded,
+              height: 44,
+              fontSize: 12.6,
+              horizontalPadding: 8,
+              radius: 8,
+              onPressed: busy || c.resultSaved
+                  ? null
+                  : () => unawaited(c.saveResult()),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: SecondaryButton(
+              label: S.mobileResultBack,
+              icon: Icons.arrow_back_rounded,
+              height: 44,
+              fontSize: 13.0,
+              radius: 8,
+              onPressed: _dismissMobileResult,
             ),
           ),
         ],

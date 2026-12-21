@@ -1037,8 +1037,8 @@ class AppStrings {
         'Click or drag the ruler to move the playhead; drag the segment edges to trim. Mouse wheel zooms the timeline, Shift+wheel scrolls. Space toggles playback; Left/Right arrows and , . step by frame.',
       );
   String get editTimelineHintMobile => _t(
-        'Проведите по линейке, чтобы двигать плейхед; края участка можно тянуть. Двумя пальцами по таймлайну — масштаб и прокрутка; кнопки ◀ ▶ — шаг по кадрам.',
-        'Drag the ruler to move the playhead; drag the segment edges to trim. Pinch the timeline with two fingers to zoom and scroll; ◀ ▶ buttons step by frame.',
+        'Проведите по линейке, чтобы двигать плейхед; края участка можно тянуть. При увеличении таймлайн листается одним пальцем; двумя пальцами — масштаб; кнопки ◀ ▶ — шаг по кадрам.',
+        'Drag the ruler to move the playhead; drag the segment edges to trim. When zoomed, drag the timeline body with one finger to pan; pinch with two fingers to zoom; ◀ ▶ buttons step by frame.',
       );
 
   // ---- Units, numbers, dates ------------------------------------------------
@@ -1058,11 +1058,20 @@ class AppStrings {
   // ---- Android / mobile UI ------------------------------------------------
 
   String get mobilePickVideo => _t('Выбрать видео', 'Choose video');
-  String get mobilePickAnother => _t('Другое видео', 'Choose another');
+  String get mobileResultBack => _t('Назад', 'Back');
+  String get mobileResultAction => _t('Продолжить', 'Continue');
+  String get mobileResultReady => _t(
+        'Файл готов. Отправьте его через «Поделиться» или сохраните в Pictures.',
+        'File is ready. Send it via Share or save it to Pictures.',
+      );
+  String mobileResultFitsDetails(String outName, String size, String limitLabel) => _t(
+        '$outName  ·  $size ≤ $limitLabel  ·  исходный файл не изменялся',
+        '$outName  ·  $size ≤ $limitLabel  ·  source file is unchanged',
+      );
   String get mobileIntroTitle => _t('Сжать видео под лимит', 'Compress a video to fit');
   String get mobileIntroBody => _t(
-    'Выберите ролик из памяти телефона. Оригинал не изменится. Готовый файл можно скопировать в буфер обмена, отправить в другое приложение или сохранить в Pictures/VideoCompressor.',
-    'Pick a video from your phone. The original is never changed. The result can be copied to the clipboard, shared to another app, or saved to Pictures/VideoCompressor.',
+    'Выберите ролик из памяти телефона. Оригинал не изменится. Готовый файл можно отправить через «Поделиться» или сохранить в Pictures/VideoCompressor.',
+    'Pick a video from your phone. The original is never changed. The result can be shared to another app or saved to Pictures/VideoCompressor.',
   );
   String get mobileFilesTab => _t('Файлы', 'Files');
   String get mobileYoutubeTab => _t('YouTube / Shorts', 'YouTube / Shorts');
@@ -1152,14 +1161,6 @@ class AppStrings {
       _t('Не удалось открыть меню «Поделиться»', 'Could not open the share sheet');
   String get mobileChooseFileFailed =>
       _t('Не удалось выбрать видео', 'Could not pick the video');
-  String get mobileClipboardCopied => _t(
-    'Файл скопирован в буфер обмена. Вставьте его в Discord или другое приложение.',
-    'File copied to the clipboard. Paste it into Discord or another app.',
-  );
-  String get mobileClipboardFailed => _t(
-    'Не удалось скопировать файл в буфер обмена — используйте «Поделиться» или «Сохранить в Pictures».',
-    'Could not copy the file to the clipboard — use Share or Save to Pictures instead.',
-  );
   String get mobileNoEdits => _t('Без правок', 'No edits');
 
   String targetNumber(double mb) {

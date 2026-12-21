@@ -1986,15 +1986,24 @@ class AppController extends ChangeNotifier {
       unawaited(_loadDetails());
       notifyListeners();
 
-      // Auto-copy so the user can go straight to Discord and press Ctrl+V.
-      copyingResult = true;
-      notifyListeners();
-      final copied = await _putResultOnClipboard('auto-copy');
-      copyingResult = false;
-      clipboardHasResult = copied;
-      clipboardError = copied ? null : S.clipboardWriteFailed;
-      notifyListeners();
-      log.info('auto clipboard copy: ${copied ? 'ok' : 'failed'}');
+      if (Platform.isAndroid) {
+        // Android clipboard file copies are not pasteable as videos in
+        // keyboards/Discord (only images/text work there). The mobile result
+        // screen uses the system Share sheet and Pictures export instead.
+        copyingResult = false;
+        clipboardHasResult = false;
+        clipboardError = null;
+      } else {
+        // Auto-copy so the user can go straight to Discord and press Ctrl+V.
+        copyingResult = true;
+        notifyListeners();
+        final copied = await _putResultOnClipboard('auto-copy');
+        copyingResult = false;
+        clipboardHasResult = copied;
+        clipboardError = copied ? null : S.clipboardWriteFailed;
+        notifyListeners();
+        log.info('auto clipboard copy: ${copied ? 'ok' : 'failed'}');
+      }
 
       // No native toast in the prototype: if the window was hidden while the
       // encode finished, bring it up with the result panel instead.
@@ -2015,6 +2024,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _putResultOnClipboard(String reason) async {
+    if (Platform.isAndroid) return false;
     final current = result;
     if (current == null) return false;
     return _clipboardService!.copyFile(current.outputPath, debugLabel: reason);
@@ -2068,6 +2078,7 @@ class AppController extends ChangeNotifier {
 
   // ---- Result actions -------------------------------------------------------
   Future<void> copyResultAgain() async {
+    if (Platform.isAndroid) return;
     final current = result;
     if (current == null || copyingResult || savingResult) return;
     copyingResult = true;
@@ -2086,6 +2097,7 @@ class AppController extends ChangeNotifier {
   /// the clipboard. Useful when the user wants the original file in Discord
   /// while keeping compression available as the primary action.
   Future<void> copySelectedFile() async {
+    if (Platform.isAndroid) return;
     if (phase != AppPhase.idle || copyingSource) return;
     final path = selectedPath;
     if (path == null ||
@@ -2113,6 +2125,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> copyAndOpenDiscord() async {
+    if (Platform.isAndroid) return;
     final current = result;
     if (current == null || openingDiscord || copyingResult) return;
     openingDiscord = true;

@@ -5,6 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.6] - 2026-12-21
+
+### Changed
+- Android result screen is now a dismissible card over the main interface
+  instead of a full-screen replacement:
+  - the redundant "Other video" button was removed; it actually opened the
+    system document picker instead of the app's own file list. Its slot now
+    has an explicit **Back** button that returns to the main screen with the
+    current folder/tab/selection preserved;
+  - tapping the dimmed area outside the card, swiping the card/backdrop down,
+    or pressing Android Back closes the result immediately;
+  - `PopScope` now rebuilds with the controller phase, so system Back works on
+    the first press instead of relying on stale state.
+  - Android clipboard file copy was removed from the mobile result/idle
+    screens and auto-copy is skipped there: keyboards and Discord only paste
+    images/text from the Android clipboard, not video file URIs, so the old
+    "Copied to clipboard" confirmation was misleading. The result card now
+    says the file is ready and offers Share / Save to Pictures; files already
+    under the limit use a "Continue" action instead of "Copy file".
+- Timeline panning on Android: when zoomed in, a normal one-finger horizontal
+  drag on the timeline body pans left/right. Grabbing a trim handle still drags
+  the segment boundary, and dragging in the top ruler strip still moves the
+  playhead. Two-finger pinch zoom/pan and the scrollbar keep working; the
+  mobile timeline hint was updated.
+
+### Tests
+- Added regression coverage in `test/timeline_gestures_test.dart` for
+  one-finger timeline panning after zoom; 72 tests passing.
+
 ## [1.9.5] - 2026-12-21
 
 ### Fixed
