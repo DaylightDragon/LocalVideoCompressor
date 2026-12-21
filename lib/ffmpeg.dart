@@ -268,6 +268,12 @@ class CompressionPlanner {
     }
     final crop = edit?.cropPixels(media.width, media.height);
     final hasCrop = edit != null && edit.hasCrop && crop != null;
+    final useCanvas = hasCrop &&
+        edit.extendCanvas &&
+        (crop.x < 0 ||
+            crop.y < 0 ||
+            crop.x + crop.width > media.width ||
+            crop.y + crop.height > media.height);
     final sourceWidth = hasCrop ? crop.width : media.width;
     final sourceHeight = hasCrop ? crop.height : media.height;
     final trimmed = edit != null && edit.hasTrim;
@@ -278,7 +284,24 @@ class CompressionPlanner {
       throw Clip8Exception(S.videoTooShort);
     }
     final cropFilter =
-        hasCrop ? 'crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}' : null;
+        hasCrop && !useCanvas ? 'crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}' : null;
+    final canvasComposition = useCanvas
+        ? CanvasComposition(
+            sourceWidth: media.width,
+            sourceHeight: media.height,
+            canvasX: crop.x,
+            canvasY: crop.y,
+            canvasWidth: crop.width,
+            canvasHeight: crop.height,
+            fillType: edit.fillType,
+            fillColor: edit.fillColor,
+            fillColor2: edit.fillColor2,
+            gradientDirection: edit.gradientDirection,
+            blurSigma: edit.blurSigma.clamp(1.0, 200.0).toDouble(),
+            darken: edit.darken.clamp(0.0, 1.0).toDouble(),
+            saturation: edit.saturation.clamp(0.0, 2.0).toDouble(),
+          )
+        : null;
 
     final limit = limitBytes(targetMB);
     final budget = (limit * _containerHeadroom * bitrateScale.clamp(0.05, 1.0)).floor();
@@ -391,9 +414,94 @@ class CompressionPlanner {
       hasAudio: media.hasAudio,
       bitsPerPixel: actualBpp,
       cropFilter: cropFilter,
+      canvasComposition: canvasComposition,
       trimmed: trimmed,
       trimStart: trimStart,
     );
+  }
+
+  static String buildCanvasFilterGraph(CompressionPlan plan) {
+    final c = plan.canvasComposition;
+    if (c == null) return '';
+    final outW = plan.outputWidth;
+    final outH = plan.outputHeight;
+    final sx = outW / c.canvasWidth;
+    final sy = outH / c.canvasHeight;
+    final fgW = math.max(2, (c.sourceWidth * sx).round());
+    final fgH = math.max(2, (c.sourceHeight * sy).round());
+    final offX = (-c.canvasX * sx).round();
+    final offY = (-c.canvasY * sy).round();
+    final fps = _ffNumber(plan.outputFps);
+    final tail = plan.capFps ? '[comp]fps=$fps[vout]' : '[comp]null[vout]';
+
+    String background;
+    String foregroundInput;
+    switch (c.fillType) {
+      case CanvasFillType.solid:
+        background = 'color=c=${_ffColor(c.fillColor)}:s=${outW}x$outH:r=$fps[bg]';
+        foregroundInput = '[0:v]';
+      case CanvasFillType.gradient:
+        final int x0;
+        final int y0;
+        final int x1;
+        final int y1;
+        switch (c.gradientDirection) {
+          case 1: // horizontal, left -> right
+            x0 = 0;
+            y0 = outH ~/ 2;
+            x1 = outW;
+            y1 = outH ~/ 2;
+          case 2: // diagonal, top-left -> bottom-right
+            x0 = 0;
+            y0 = 0;
+            x1 = outW;
+            y1 = outH;
+          default: // vertical, top -> bottom
+            x0 = outW ~/ 2;
+            y0 = 0;
+            x1 = outW ~/ 2;
+            y1 = outH;
+        }
+        background =
+            'gradients=s=${outW}x$outH:c0=${_ffColor(c.fillColor)}:c1=${_ffColor(c.fillColor2)}:'
+            'x0=$x0:y0=$y0:x1=$x1:y1=$y1:speed=0:type=linear:r=$fps[bg]';
+        foregroundInput = '[0:v]';
+      case CanvasFillType.blur:
+      case CanvasFillType.ambient:
+        foregroundInput = '[fg0]';
+        final filters = <String>[];
+        if (c.fillType == CanvasFillType.blur) {
+          final bgScale = math.min(1.0, 480.0 / math.max(outW, outH));
+          final bw = _evenMax2((outW * bgScale).round());
+          final bh = _evenMax2((outH * bgScale).round());
+          final sigma = math.max(1.0, c.blurSigma * bgScale);
+          filters.addAll([
+            'scale=$bw:$bh:force_original_aspect_ratio=increase:flags=bicubic',
+            'crop=$bw:$bh',
+            'gblur=sigma=${sigma.toStringAsFixed(1)}',
+            'scale=$outW:$outH:flags=bicubic',
+          ]);
+        } else {
+          filters.addAll([
+            'scale=2:2:flags=area',
+            'scale=$outW:$outH:flags=bilinear',
+          ]);
+        }
+        if (c.darken > 0.001 || (c.saturation - 1.0).abs() > 0.001) {
+          filters.add(
+            'eq=brightness=${(-c.darken).toStringAsFixed(3)}'
+            ':saturation=${c.saturation.toStringAsFixed(3)}',
+          );
+        }
+        background = '[bg0]${filters.join(',')}[bg]';
+      }
+    final split =
+        foregroundInput == '[fg0]' ? '[0:v]split=2[fg0][bg0];' : '';
+    return '$split$background;'
+        '$foregroundInput'
+        'scale=$fgW:$fgH:flags=lanczos[fg];'
+        '[bg][fg]overlay=x=$offX:y=$offY:shortest=1[comp];'
+        '$tail';
   }
 
   /// Caps the height at [maxHeight] (never upscaling) and keeps the source
@@ -410,6 +518,26 @@ class CompressionPlanner {
     if (h.isOdd) h -= 1;
     return (math.max(2, w), math.max(2, h));
   }
+}
+
+int _evenMax2(int value) {
+  var v = value < 2 ? 2 : value;
+  if (v.isOdd) v -= 1;
+  if (v < 2) v = 2;
+  return v;
+}
+
+String _ffColor(int argb) {
+  final rgb = argb & 0xFFFFFF;
+  return '0x${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
+}
+
+String _ffNumber(double value) {
+  if ((value - value.roundToDouble()).abs() < 0.0005) return '${value.round()}';
+  return value
+      .toStringAsFixed(3)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
 }
 
 class OutputNaming {
@@ -662,6 +790,9 @@ class CompressionService {
     required CompressionPlan plan,
   }) {
     final filters = plan.videoFilters;
+    final canvasGraph = plan.canvasComposition == null
+        ? null
+        : CompressionPlanner.buildCanvasFilterGraph(plan);
     final args = <String>[
       '-hide_banner',
       '-y',
@@ -674,8 +805,7 @@ class CompressionService {
       if (plan.trimmed && plan.trimStart > 0.0005) ...['-ss', plan.trimStart.toStringAsFixed(3)],
       '-i',
       inputPath,
-      '-map',
-      '0:v:0',
+      if (canvasGraph != null) ...['-filter_complex', canvasGraph, '-map', '[vout]'] else ...['-map', '0:v:0'],
       // Pass 1 maps audio too, so both passes have the same output stream
       // layout. FFmpeg can derive the passlog suffix from output stream count;
       // a video-only pass 1 wrote `x264pass-0.log` while a pass 2 with audio
@@ -702,7 +832,7 @@ class CompressionService {
       'yuv420p',
       '-profile:v',
       'high',
-      if (filters.isNotEmpty) ...['-vf', filters.join(',')],
+      if (canvasGraph == null && filters.isNotEmpty) ...['-vf', filters.join(',')],
     ];
 
     if (plan.hasAudio) {

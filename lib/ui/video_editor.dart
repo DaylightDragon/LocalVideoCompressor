@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -124,6 +125,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   int _previewRequestId = 0;
 
   Size _previewFrameSize = Size.zero;
+  Rect _previewWorld = const Rect.fromLTRB(0, 0, 1, 1);
+  Rect? _frozenPreviewWorld;
 
   /// Crop-preview viewport zoom (1.0 = whole frame fits) and the normalized
   /// frame point shown at the viewport center. Independent of the crop rect.
@@ -782,8 +785,101 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _applyEdit(_editWithTrimRange(range.$1, end));
   }
 
+  Rect _previewWorldFor(VideoEdit edit) {
+    if (!edit.extendCanvas) return const Rect.fromLTRB(0, 0, 1, 1);
+    var l = math.min(0.0, edit.cropLeft);
+    var t = math.min(0.0, edit.cropTop);
+    var r = math.max(1.0, edit.cropRight);
+    var b = math.max(1.0, edit.cropBottom);
+    final padX = math.max(0.05, (r - l) * 0.06);
+    final padY = math.max(0.05, (b - t) * 0.06);
+    l -= padX;
+    r += padX;
+    t -= padY;
+    b += padY;
+    return Rect.fromLTRB(l, t, r, b);
+  }
+
+  VideoEdit _clampInsideSource(VideoEdit edit) {
+    if (!edit.extendCanvas) return edit;
+    if (edit.cropAspect == 'original') {
+      return edit.copyWith(
+        extendCanvas: false,
+        cropLeft: 0,
+        cropTop: 0,
+        cropRight: 1,
+        cropBottom: 1,
+      );
+    }
+    if (edit.cropAspect == 'free') {
+      final w = (edit.cropRight - edit.cropLeft).clamp(0.02, 1.0).toDouble();
+      final h = (edit.cropBottom - edit.cropTop).clamp(0.02, 1.0).toDouble();
+      final l = edit.cropLeft.clamp(0.0, 1.0 - w).toDouble();
+      final t = edit.cropTop.clamp(0.0, 1.0 - h).toDouble();
+      return edit.copyWith(
+        extendCanvas: false,
+        cropLeft: l,
+        cropTop: t,
+        cropRight: l + w,
+        cropBottom: t + h,
+      );
+    }
+    return _coverCanvas(edit.copyWith(extendCanvas: false));
+  }
+
+  VideoEdit _containCanvas(VideoEdit edit) {
+    final ratio = cropAspectRatio(edit.cropAspect, widget.media.width, widget.media.height) ??
+        ((edit.cropRight - edit.cropLeft) * widget.media.width) /
+            ((edit.cropBottom - edit.cropTop) * widget.media.height);
+    final frameRatio = widget.media.width / widget.media.height;
+    double w;
+    double h;
+    if (ratio < frameRatio) {
+      w = 1;
+      h = frameRatio / ratio;
+    } else {
+      h = 1;
+      w = ratio / frameRatio;
+    }
+    final maxSpan = 1.0 + kMaxCanvasExtension;
+    if (w > maxSpan || h > maxSpan) {
+      final k = math.min(maxSpan / w, maxSpan / h);
+      w *= k;
+      h *= k;
+    }
+    final l = (1 - w) / 2;
+    final t = (1 - h) / 2;
+    return edit.copyWith(cropLeft: l, cropTop: t, cropRight: l + w, cropBottom: t + h);
+  }
+
+  VideoEdit _coverCanvas(VideoEdit edit) {
+    if (edit.cropAspect == 'original') {
+      return edit.copyWith(cropLeft: 0, cropTop: 0, cropRight: 1, cropBottom: 1);
+    }
+    final ratio = cropAspectRatio(edit.cropAspect, widget.media.width, widget.media.height);
+    if (ratio == null) {
+      final w = (edit.cropRight - edit.cropLeft).clamp(0.02, 1.0).toDouble();
+      final h = (edit.cropBottom - edit.cropTop).clamp(0.02, 1.0).toDouble();
+      final l = edit.cropLeft.clamp(0.0, 1.0 - w).toDouble();
+      final t = edit.cropTop.clamp(0.0, 1.0 - h).toDouble();
+      return edit.copyWith(cropLeft: l, cropTop: t, cropRight: l + w, cropBottom: t + h);
+    }
+    final frameRatio = widget.media.width / widget.media.height;
+    double w;
+    double h;
+    if (ratio > frameRatio) {
+      w = 1;
+      h = frameRatio / ratio;
+    } else {
+      h = 1;
+      w = ratio / frameRatio;
+    }
+    final l = (1 - w) / 2;
+    final t = (1 - h) / 2;
+    return edit.copyWith(cropLeft: l, cropTop: t, cropRight: l + w, cropBottom: t + h);
+  }
+
   void _setCropAspect(String aspect) {
-    final ratio = cropAspectRatio(aspect, widget.media.width, widget.media.height);
     if (aspect == 'original') {
       _applyEdit(_edit.copyWith(
         cropLeft: 0,
@@ -794,29 +890,40 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       ));
       return;
     }
+    final ratio = cropAspectRatio(aspect, widget.media.width, widget.media.height);
     if (ratio == null) {
       _applyEdit(_edit.copyWith(cropAspect: 'free'));
       return;
     }
-    final frameRatio = widget.media.width / widget.media.height;
-    double w = 1;
-    double h = 1;
-    if (ratio > frameRatio) {
-      w = 1;
-      h = frameRatio / ratio;
-    } else {
-      h = 1;
-      w = ratio / frameRatio;
+    final next = _edit.copyWith(cropAspect: aspect);
+    _applyEdit(_edit.extendCanvas ? _containCanvas(next) : _coverCanvas(next));
+  }
+
+  void _setCanvasExtend(bool enabled) {
+    if (enabled == _edit.extendCanvas) return;
+    if (!enabled) {
+      _applyEdit(_clampInsideSource(_edit));
+      return;
     }
-    final l = (1 - w) / 2;
-    final t = (1 - h) / 2;
-    _applyEdit(_edit.copyWith(
-      cropLeft: l,
-      cropTop: t,
-      cropRight: l + w,
-      cropBottom: t + h,
-      cropAspect: aspect,
-    ));
+    var next = _edit.copyWith(extendCanvas: true);
+    if (next.cropAspect != 'free') next = _containCanvas(next);
+    _applyEdit(next);
+  }
+
+  void _fitCanvasContain() {
+    _applyEdit(_containCanvas(_edit.copyWith(extendCanvas: true)));
+  }
+
+  void _fitCanvasCover() {
+    _applyEdit(_coverCanvas(_edit.copyWith(extendCanvas: false)));
+  }
+
+  void _setCanvasAnchor(double ax, double ay) {
+    final w = _edit.cropRight - _edit.cropLeft;
+    final h = _edit.cropBottom - _edit.cropTop;
+    final l = ax * (1 - w);
+    final t = ay * (1 - h);
+    _applyEdit(_edit.copyWith(cropLeft: l, cropTop: t, cropRight: l + w, cropBottom: t + h));
   }
 
   void _resetCrop() {
@@ -826,6 +933,14 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       cropRight: 1,
       cropBottom: 1,
       cropAspect: 'original',
+      extendCanvas: false,
+      fillType: CanvasFillType.solid,
+      fillColor: 0xFF12151D,
+      fillColor2: 0xFF2A3346,
+      gradientDirection: 0,
+      blurSigma: 32,
+      darken: 0.35,
+      saturation: 1.0,
     ));
   }
 
@@ -850,6 +965,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _cropDragStart = _edit;
     _cropDragCorner = 'move';
     _cropDragAccum = Offset.zero;
+    _frozenPreviewWorld = _previewWorld;
   }
 
   void _startCropResize(String corner) {
@@ -857,12 +973,14 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _cropDragStart = _edit;
     _cropDragCorner = corner;
     _cropDragAccum = Offset.zero;
+    _frozenPreviewWorld = _previewWorld;
   }
 
   void _endCropDrag() {
     _cropDragStart = null;
     _cropDragCorner = '';
     _cropDragAccum = Offset.zero;
+    _frozenPreviewWorld = null;
   }
 
   Offset _clampViewCenter(Offset center, double zoom) {
@@ -993,13 +1111,22 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     if (start == null || _previewFrameSize.isEmpty) return;
     _cropDragAccum += delta;
     final scale = _cropViewZoom;
-    final dx = _cropDragAccum.dx / (_previewFrameSize.width * scale);
-    final dy = _cropDragAccum.dy / (_previewFrameSize.height * scale);
+    final dx = _cropDragAccum.dx / (_previewFrameSize.width * scale) * _previewWorld.width;
+    final dy = _cropDragAccum.dy / (_previewFrameSize.height * scale) * _previewWorld.height;
+    final extend = start.extendCanvas;
+    final minEdge = extend ? -kMaxCanvasExtension : 0.0;
+    final maxEdge = extend ? 1.0 + kMaxCanvasExtension : 1.0;
     if (_cropDragCorner == 'move') {
       final w = start.cropRight - start.cropLeft;
       final h = start.cropBottom - start.cropTop;
-      final l = (start.cropLeft + dx).clamp(0.0, 1.0 - w).toDouble();
-      final t = (start.cropTop + dy).clamp(0.0, 1.0 - h).toDouble();
+      var l = (start.cropLeft + dx).clamp(minEdge, maxEdge - w).toDouble();
+      var t = (start.cropTop + dy).clamp(minEdge, maxEdge - h).toDouble();
+      if (extend) {
+        if (l + w < 0.02) l = 0.02 - w;
+        if (l > 0.98) l = 0.98;
+        if (t + h < 0.02) t = 0.02 - h;
+        if (t > 0.98) t = 0.98;
+      }
       _applyEdit(start.copyWith(
         cropLeft: l,
         cropTop: t,
@@ -1009,8 +1136,14 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       return;
     }
     final handle = _cropDragCorner;
-    final minW = math.max(0.04, 24 / (_previewFrameSize.width * _cropViewZoom));
-    final minH = math.max(0.04, 24 / (_previewFrameSize.height * _cropViewZoom));
+    final minW = math.max(
+      0.04,
+      24 / (_previewFrameSize.width * _cropViewZoom) * _previewWorld.width,
+    );
+    final minH = math.max(
+      0.04,
+      24 / (_previewFrameSize.height * _cropViewZoom) * _previewWorld.height,
+    );
     final ratio = cropAspectRatio(start.cropAspect, widget.media.width, widget.media.height);
     final isEdge = handle == 'left' || handle == 'right' || handle == 'top' || handle == 'bottom';
     final isLeft = handle == 'tl' || handle == 'bl' || handle == 'left';
@@ -1023,26 +1156,26 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       if (isEdge) {
         switch (handle) {
           case 'left':
-            l = (l + dx).clamp(0.0, r - minW).toDouble();
+            l = (l + dx).clamp(minEdge, r - minW).toDouble();
           case 'right':
-            r = (r + dx).clamp(l + minW, 1.0).toDouble();
+            r = (r + dx).clamp(l + minW, maxEdge).toDouble();
           case 'top':
-            t = (t + dy).clamp(0.0, b - minH).toDouble();
+            t = (t + dy).clamp(minEdge, b - minH).toDouble();
           case 'bottom':
-            b = (b + dy).clamp(t + minH, 1.0).toDouble();
+            b = (b + dy).clamp(t + minH, maxEdge).toDouble();
         }
         _applyEdit(start.copyWith(cropLeft: l, cropTop: t, cropRight: r, cropBottom: b));
         return;
       }
       if (isLeft) {
-        l = (l + dx).clamp(0.0, r - minW).toDouble();
+        l = (l + dx).clamp(minEdge, r - minW).toDouble();
       } else {
-        r = (r + dx).clamp(l + minW, 1.0).toDouble();
+        r = (r + dx).clamp(l + minW, maxEdge).toDouble();
       }
       if (isTop) {
-        t = (t + dy).clamp(0.0, b - minH).toDouble();
+        t = (t + dy).clamp(minEdge, b - minH).toDouble();
       } else {
-        b = (b + dy).clamp(t + minH, 1.0).toDouble();
+        b = (b + dy).clamp(t + minH, maxEdge).toDouble();
       }
     } else {
       final k = ratio * (widget.media.height / widget.media.width);
@@ -1053,13 +1186,13 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         // center along the other axis.
         if (handle == 'top' || handle == 'bottom') {
           final cx = (l + r) / 2;
-          final maxWByFrame = 2 * math.min(cx, 1 - cx);
-          final maxH = math.min(handle == 'top' ? b : 1 - t, maxWByFrame / k);
+          final maxWByBounds = 2 * math.min(cx - minEdge, maxEdge - cx);
+          final maxH = math.min(handle == 'top' ? b - minEdge : maxEdge - t, maxWByBounds / k);
           final minHeight = minWByRatio / k;
           final desiredH = handle == 'top' ? b - (t + dy) : (b + dy) - t;
           final h = desiredH.clamp(minHeight, math.max(minHeight, maxH)).toDouble();
           final w = k * h;
-          l = (cx - w / 2).clamp(0.0, 1.0 - w).toDouble();
+          l = (cx - w / 2).clamp(minEdge, maxEdge - w).toDouble();
           r = l + w;
           if (handle == 'top') {
             t = b - h;
@@ -1068,12 +1201,12 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
           }
         } else {
           final cy = (t + b) / 2;
-          final maxHByFrame = 2 * math.min(cy, 1 - cy);
-          final maxW = math.min(handle == 'left' ? r : 1 - l, k * maxHByFrame);
+          final maxHByBounds = 2 * math.min(cy - minEdge, maxEdge - cy);
+          final maxW = math.min(handle == 'left' ? r - minEdge : maxEdge - l, k * maxHByBounds);
           final desiredW = handle == 'left' ? r - (l + dx) : (r + dx) - l;
           final w = desiredW.clamp(minWByRatio, math.max(minWByRatio, maxW)).toDouble();
           final h = w / k;
-          t = (cy - h / 2).clamp(0.0, 1.0 - h).toDouble();
+          t = (cy - h / 2).clamp(minEdge, maxEdge - h).toDouble();
           b = t + h;
           if (handle == 'left') {
             l = r - w;
@@ -1089,8 +1222,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       final desiredW = isLeft ? r - (start.cropLeft + dx) : (start.cropRight + dx) - l;
       final desiredH = isTop ? b - (start.cropTop + dy) : (start.cropBottom + dy) - t;
       var w = math.max(desiredW, desiredH * k);
-      final maxWByX = isLeft ? ax : 1.0 - ax;
-      final maxHByY = isTop ? ay : 1.0 - ay;
+      final maxWByX = isLeft ? ax - minEdge : maxEdge - ax;
+      final maxHByY = isTop ? ay - minEdge : maxEdge - ay;
       final maxW = math.min(maxWByX, maxHByY * k);
       w = w.clamp(minWByRatio, math.max(minWByRatio, maxW)).toDouble();
       final h = w / k;
@@ -1469,31 +1602,34 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         builder: (context, constraints) {
           final availW = math.max(40.0, constraints.maxWidth - 24);
           final availH = math.max(40.0, constraints.maxHeight - 24);
-          final aspect = media.width / media.height;
-          double fw = availW;
-          double fh = fw / aspect;
-          if (fh > availH) {
-            fh = availH;
-            fw = fh * aspect;
-          }
-          final frameSize = Size(fw, fh);
-          _previewFrameSize = frameSize;
+          final world = _frozenPreviewWorld ?? _previewWorldFor(_edit);
+          _previewWorld = world;
+          final worldW = math.max(0.01, world.width);
+          final worldH = math.max(0.01, world.height);
+          final worldPixelW = worldW * media.width;
+          final worldPixelH = worldH * media.height;
+          final fitScale = math.min(availW / worldPixelW, availH / worldPixelH);
+          final fw = math.max(1.0, worldPixelW * fitScale);
+          final fh = math.max(1.0, worldPixelH * fitScale);
+          _previewFrameSize = Size(fw, fh);
           final left = (constraints.maxWidth - fw) / 2;
           final top = (constraints.maxHeight - fh) / 2;
           final zoom = _cropViewZoom;
           final center = _cropViewCenter;
-          final contentLeft = fw / 2 - center.dx * fw * zoom;
-          final contentTop = fh / 2 - center.dy * fh * zoom;
-          final contentWidth = fw * zoom;
-          final contentHeight = fh * zoom;
-          double mapX(double u) => (u - center.dx) * zoom * fw + fw / 2;
-          double mapY(double v) => (v - center.dy) * zoom * fh + fh / 2;
+          double mapX(double u) => ((u - world.left) / worldW - center.dx) * zoom * fw + fw / 2;
+          double mapY(double v) => ((v - world.top) / worldH - center.dy) * zoom * fh + fh / 2;
+          final sourceLeft = mapX(0);
+          final sourceTop = mapY(0);
+          final sourceWidth = mapX(1) - sourceLeft;
+          final sourceHeight = mapY(1) - sourceTop;
           final cropRect = Rect.fromLTRB(
             mapX(_edit.cropLeft),
             mapY(_edit.cropTop),
             mapX(_edit.cropRight),
             mapY(_edit.cropBottom),
           );
+          final showCanvasFill = _edit.extendCanvas && cropRect.width > 0.5 && cropRect.height > 0.5;
+          final canvasBackground = showCanvasFill ? _buildCanvasBackgroundPreview(cropRect) : null;
           final handles = <Widget>[];
           final touch = Platform.isAndroid;
           void addHandle(String corner, Offset point, MouseCursor cursor) {
@@ -1626,11 +1762,18 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                     fit: StackFit.expand,
                     children: [
                       const ColoredBox(color: Color(0xFF161B26)),
+                      if (canvasBackground != null)
+                        Positioned.fromRect(
+                          rect: cropRect,
+                          child: IgnorePointer(
+                            child: ClipRect(child: canvasBackground),
+                          ),
+                        ),
                       Positioned(
-                        left: contentLeft,
-                        top: contentTop,
-                        width: contentWidth,
-                        height: contentHeight,
+                        left: sourceLeft,
+                        top: sourceTop,
+                        width: sourceWidth,
+                        height: sourceHeight,
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
@@ -1781,6 +1924,371 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     );
   }
 
+  Widget _applySaturationPreview(Widget child, double saturation) {
+    final s = saturation.clamp(0.0, 2.0).toDouble();
+    if ((s - 1.0).abs() < 0.001) return child;
+    return ColorFiltered(
+      colorFilter: ColorFilter.matrix([
+        0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0, 0,
+        0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0, 0,
+        0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s, 0, 0,
+        0, 0, 0, 1, 0,
+      ]),
+      child: child,
+    );
+  }
+
+  Widget _buildCanvasBackgroundPreview(Rect canvasRect) {
+    final first = Color(_edit.fillColor);
+    final second = Color(_edit.fillColor2);
+    switch (_edit.fillType) {
+      case CanvasFillType.solid:
+        return ColoredBox(color: first);
+      case CanvasFillType.gradient:
+        final Alignment begin;
+        final Alignment end;
+        switch (_edit.gradientDirection) {
+          case 1:
+            begin = Alignment.centerLeft;
+            end = Alignment.centerRight;
+          case 2:
+            begin = Alignment.topLeft;
+            end = Alignment.bottomRight;
+          default:
+            begin = Alignment.topCenter;
+            end = Alignment.bottomCenter;
+        }
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: begin,
+              end: end,
+              colors: [first, second],
+            ),
+          ),
+        );
+      case CanvasFillType.blur:
+      case CanvasFillType.ambient:
+        final bytes = _previewBytes;
+        if (bytes == null) return ColoredBox(color: first);
+        final sigma = _edit.fillType == CanvasFillType.ambient
+            ? math.max(24.0, canvasRect.height * 0.12).clamp(24.0, 90.0).toDouble()
+            : (_edit.blurSigma * canvasRect.height / 1080.0).clamp(1.5, 80.0).toDouble();
+        Widget content = Transform.scale(
+          scale: 1.15,
+          child: Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.low,
+          ),
+        );
+        content = ImageFiltered(
+          imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp),
+          child: content,
+        );
+        content = _applySaturationPreview(content, _edit.saturation);
+        if (_edit.darken > 0.001) {
+          content = Stack(
+            fit: StackFit.expand,
+            children: [
+              content,
+              ColoredBox(color: Colors.black.withValues(alpha: _edit.darken.clamp(0.0, 1.0))),
+            ],
+          );
+        }
+        return ClipRect(child: content);
+    }
+  }
+
+  String _anchorTooltip(double ax, double ay) {
+    final parts = <String>[];
+    if (ay == 0) parts.add(S.editAnchorTop);
+    if (ay == 1) parts.add(S.editAnchorBottom);
+    if (ax == 0) parts.add(S.editAnchorLeft);
+    if (ax == 1) parts.add(S.editAnchorRight);
+    if (parts.isEmpty) return S.editAnchorCenter;
+    return parts.join(' · ');
+  }
+
+  Widget _buildAnchorGrid(double currentX, double currentY) {
+    const xs = [0.0, 0.5, 1.0];
+    const ys = [0.0, 0.5, 1.0];
+    const icons = <List<IconData>>[
+      [Icons.north_west_rounded, Icons.north_rounded, Icons.north_east_rounded],
+      [Icons.west_rounded, Icons.radio_button_unchecked, Icons.east_rounded],
+      [Icons.south_west_rounded, Icons.south_rounded, Icons.south_east_rounded],
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var row = 0; row < 3; row++)
+          Padding(
+            padding: EdgeInsets.only(bottom: row == 2 ? 0 : 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var col = 0; col < 3; col++)
+                  Padding(
+                    padding: EdgeInsets.only(right: col == 2 ? 0 : 4),
+                    child: _CanvasAnchorButton(
+                      icon: icons[row][col],
+                      tooltip: _anchorTooltip(xs[col], ys[row]),
+                      selected: (currentX - xs[col]).abs() < 0.25 &&
+                          (currentY - ys[row]).abs() < 0.25,
+                      onTap: () => _setCanvasAnchor(xs[col], ys[row]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  List<Widget> _buildFillParams(CanvasFillType type) {
+    const labelStyle = TextStyle(
+      fontSize: 9.4,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.6,
+      color: ClipColors.muted,
+    );
+    final edit = _edit;
+    Widget colorPicker(int value, ValueChanged<int> onChanged) {
+      return _FillColorPicker(value: value, onChanged: onChanged);
+    }
+
+    switch (type) {
+      case CanvasFillType.solid:
+        return [
+          colorPicker(edit.fillColor, (c) => _applyEdit(_edit.copyWith(fillColor: c))),
+        ];
+      case CanvasFillType.gradient:
+        return [
+          Text(S.editCanvasFillColor1, style: labelStyle),
+          const SizedBox(height: 4),
+          colorPicker(edit.fillColor, (c) => _applyEdit(_edit.copyWith(fillColor: c))),
+          const SizedBox(height: 7),
+          Text(S.editCanvasFillColor2, style: labelStyle),
+          const SizedBox(height: 4),
+          colorPicker(edit.fillColor2, (c) => _applyEdit(_edit.copyWith(fillColor2: c))),
+          const SizedBox(height: 7),
+          Text(S.editCanvasGradientDirection, style: labelStyle),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              _AspectChip(
+                label: S.editCanvasGradientVertical,
+                selected: edit.gradientDirection == 0,
+                onTap: () => _applyEdit(_edit.copyWith(gradientDirection: 0)),
+              ),
+              _AspectChip(
+                label: S.editCanvasGradientHorizontal,
+                selected: edit.gradientDirection == 1,
+                onTap: () => _applyEdit(_edit.copyWith(gradientDirection: 1)),
+              ),
+              _AspectChip(
+                label: S.editCanvasGradientDiagonal,
+                selected: edit.gradientDirection == 2,
+                onTap: () => _applyEdit(_edit.copyWith(gradientDirection: 2)),
+              ),
+            ],
+          ),
+        ];
+      case CanvasFillType.blur:
+        return [
+          _ParamSlider(
+            label: S.editCanvasBlurStrength,
+            valueText: '${edit.blurSigma.round()}',
+            value: edit.blurSigma,
+            min: 5,
+            max: 80,
+            onChanged: (v) => _applyEdit(_edit.copyWith(blurSigma: v)),
+          ),
+          _ParamSlider(
+            label: S.editCanvasDarken,
+            valueText: '${(edit.darken * 100).round()}%',
+            value: edit.darken,
+            min: 0,
+            max: 0.8,
+            onChanged: (v) => _applyEdit(_edit.copyWith(darken: v)),
+          ),
+          _ParamSlider(
+            label: S.editCanvasSaturation,
+            valueText: '${(edit.saturation * 100).round()}%',
+            value: edit.saturation,
+            min: 0.3,
+            max: 1.8,
+            onChanged: (v) => _applyEdit(_edit.copyWith(saturation: v)),
+          ),
+        ];
+      case CanvasFillType.ambient:
+        return [
+          _ParamSlider(
+            label: S.editCanvasDarken,
+            valueText: '${(edit.darken * 100).round()}%',
+            value: edit.darken,
+            min: 0,
+            max: 0.8,
+            onChanged: (v) => _applyEdit(_edit.copyWith(darken: v)),
+          ),
+          _ParamSlider(
+            label: S.editCanvasSaturation,
+            valueText: '${(edit.saturation * 100).round()}%',
+            value: edit.saturation,
+            min: 0.3,
+            max: 1.8,
+            onChanged: (v) => _applyEdit(_edit.copyWith(saturation: v)),
+          ),
+        ];
+    }
+  }
+
+  Widget _buildCanvasControls() {
+    const sectionLabelStyle = TextStyle(
+      fontSize: 9.4,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 0.7,
+      color: ClipColors.muted,
+    );
+    final edit = _edit;
+    final w = edit.cropRight - edit.cropLeft;
+    final h = edit.cropBottom - edit.cropTop;
+    final ax = (1 - w).abs() > 0.001 ? (edit.cropLeft / (1 - w)).clamp(0.0, 1.0).toDouble() : 0.5;
+    final ay = (1 - h).abs() > 0.001 ? (edit.cropTop / (1 - h)).clamp(0.0, 1.0).toDouble() : 0.5;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+          decoration: BoxDecoration(
+            color: edit.extendCanvas ? ClipColors.accentSoft : ClipColors.field,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(
+              color: edit.extendCanvas ? ClipColors.accentBorder : ClipColors.divider,
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      S.editCanvasToggle,
+                      style: TextStyle(
+                        fontSize: 11.2,
+                        fontWeight: FontWeight.w700,
+                        color: edit.extendCanvas ? ClipColors.accentDark : ClipColors.text,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      S.editCanvasToggleHint,
+                      style: const TextStyle(
+                        fontSize: 9.6,
+                        fontWeight: FontWeight.w500,
+                        color: ClipColors.muted,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Transform.scale(
+                scale: 0.78,
+                child: SwitchTheme(
+                  data: SwitchThemeData(
+                    thumbColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected) ? ClipColors.accent : null,
+                    ),
+                    trackColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? ClipColors.accent.withValues(alpha: 0.35)
+                          : null,
+                    ),
+                  ),
+                  child: Switch(
+                    value: edit.extendCanvas,
+                    onChanged: _setCanvasExtend,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (edit.extendCanvas) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              SecondaryButton(
+                label: S.editCanvasFitVideo,
+                icon: Icons.fit_screen_rounded,
+                height: 28,
+                fontSize: 10.4,
+                iconSize: 13,
+                horizontalPadding: 7,
+                radius: 4,
+                onPressed: _fitCanvasContain,
+              ),
+              SecondaryButton(
+                label: S.editCanvasFillFrame,
+                icon: Icons.crop_square_rounded,
+                height: 28,
+                fontSize: 10.4,
+                iconSize: 13,
+                horizontalPadding: 7,
+                radius: 4,
+                onPressed: _fitCanvasCover,
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Text(S.editCanvasPositionLabel, style: sectionLabelStyle),
+          const SizedBox(height: 5),
+          _buildAnchorGrid(ax, ay),
+          const SizedBox(height: 9),
+          Text(S.editCanvasFillLabel, style: sectionLabelStyle),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              _AspectChip(
+                label: S.editCanvasFillSolid,
+                selected: edit.fillType == CanvasFillType.solid,
+                onTap: () => _applyEdit(_edit.copyWith(fillType: CanvasFillType.solid)),
+              ),
+              _AspectChip(
+                label: S.editCanvasFillGradient,
+                selected: edit.fillType == CanvasFillType.gradient,
+                onTap: () => _applyEdit(_edit.copyWith(fillType: CanvasFillType.gradient)),
+              ),
+              _AspectChip(
+                label: S.editCanvasFillBlur,
+                selected: edit.fillType == CanvasFillType.blur,
+                onTap: () => _applyEdit(_edit.copyWith(fillType: CanvasFillType.blur)),
+              ),
+              _AspectChip(
+                label: S.editCanvasFillAmbient,
+                selected: edit.fillType == CanvasFillType.ambient,
+                onTap: () => _applyEdit(_edit.copyWith(fillType: CanvasFillType.ambient)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          ..._buildFillParams(edit.fillType),
+        ],
+      ],
+    );
+  }
+
   Widget _buildSidePanel({bool scrollable = true}) {
     final media = widget.media;
     final crop = _edit.cropPixels(media.width, media.height);
@@ -1819,6 +2327,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                   ),
               ],
             ),
+            const SizedBox(height: 8),
+            _buildCanvasControls(),
             const SizedBox(height: 10),
             SecondaryButton(
               label: S.editCropReset,
@@ -1827,7 +2337,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
               fontSize: 11.4,
               iconSize: 14,
               horizontalPadding: 9,
-              onPressed: _edit.hasCrop || _edit.cropAspect != 'original' ? _resetCrop : null,
+              onPressed: _edit.hasCrop || _edit.cropAspect != 'original' || _edit.extendCanvas
+                  ? _resetCrop
+                  : null,
             ),
             const SizedBox(height: 6),
             Row(
@@ -1920,6 +2432,266 @@ class _AspectChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _CanvasAnchorButton extends StatelessWidget {
+  const _CanvasAnchorButton({
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Material(
+        color: selected ? ClipColors.accent : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(3),
+          side: BorderSide(color: selected ? ClipColors.accent : ClipColors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 27,
+            height: 24,
+            child: Icon(
+              icon,
+              size: 14,
+              color: selected ? Colors.white : ClipColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ParamSlider extends StatelessWidget {
+  const _ParamSlider({
+    required this.label,
+    required this.valueText,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String valueText;
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 10.2,
+                    fontWeight: FontWeight.w600,
+                    color: ClipColors.textSecondary,
+                  ),
+                ),
+              ),
+              Text(
+                valueText,
+                style: const TextStyle(
+                  fontSize: 10.2,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.text,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 26,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2.5,
+                activeTrackColor: ClipColors.accent,
+                inactiveTrackColor: ClipColors.border,
+                thumbColor: ClipColors.accent,
+                overlayColor: ClipColors.accent.withValues(alpha: 0.12),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 9),
+                trackShape: const RectangularSliderTrackShape(),
+              ),
+              child: Slider(
+                value: value.clamp(min, max).toDouble(),
+                min: min,
+                max: max,
+                onChanged: onChanged,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FillColorPicker extends StatefulWidget {
+  const _FillColorPicker({required this.value, required this.onChanged});
+
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_FillColorPicker> createState() => _FillColorPickerState();
+}
+
+class _FillColorPickerState extends State<_FillColorPicker> {
+  static const List<int> _palette = [
+    0xFF12151D,
+    0xFF000000,
+    0xFFFFFFFF,
+    0xFF334155,
+    0xFF1D4ED8,
+    0xFF0F766E,
+    0xFF7C3AED,
+    0xFFB91C1C,
+  ];
+
+  late final TextEditingController _hexController;
+
+  @override
+  void initState() {
+    super.initState();
+    _hexController = TextEditingController(text: _toHex(widget.value));
+  }
+
+  @override
+  void didUpdateWidget(covariant _FillColorPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && _parseHex(_hexController.text) != widget.value) {
+      _hexController.text = _toHex(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _hexController.dispose();
+    super.dispose();
+  }
+
+  static String _toHex(int argb) =>
+      '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  static int? _parseHex(String text) {
+    var s = text.trim();
+    if (s.startsWith('#')) s = s.substring(1);
+    if (s.length == 3) {
+      s = s.split('').map((c) => '$c$c').join();
+    }
+    if (s.length != 6) return null;
+    final value = int.tryParse(s, radix: 16);
+    if (value == null) return null;
+    return 0xFF000000 | value;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedRgb = widget.value & 0xFFFFFF;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            for (final color in _palette)
+              Tooltip(
+                message: _toHex(color),
+                waitDuration: const Duration(milliseconds: 400),
+                child: Material(
+                  color: Color(color),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(3),
+                    side: BorderSide(
+                      color: (color & 0xFFFFFF) == selectedRgb
+                          ? ClipColors.accent
+                          : ClipColors.border,
+                      width: (color & 0xFFFFFF) == selectedRgb ? 2 : 1,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => widget.onChanged(color),
+                    child: const SizedBox(width: 21, height: 21),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Row(
+          children: [
+            Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: Color(widget.value),
+                borderRadius: BorderRadius.circular(3),
+                border: Border.all(color: ClipColors.border),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: SizedBox(
+                height: 28,
+                child: TextField(
+                  controller: _hexController,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: ClipColors.text,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '#RRGGBB',
+                    hintStyle: const TextStyle(fontSize: 10.5, color: ClipColors.muted),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(3),
+                      borderSide: const BorderSide(color: ClipColors.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(3),
+                      borderSide: const BorderSide(color: ClipColors.accent, width: 1.4),
+                    ),
+                  ),
+                  onChanged: (text) {
+                    final parsed = _parseHex(text);
+                    if (parsed != null) widget.onChanged(parsed);
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

@@ -995,6 +995,38 @@ class AppStrings {
         'Drag the rectangle to move it; drag its corners or edges to resize. Pinch with two fingers over the preview to zoom and pan.',
       );
   String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
+  String get editCanvasToggle =>
+      _t('Холст с фоном (Shorts)', 'Canvas with background (Shorts)');
+  String get editCanvasToggleHint => _t(
+        'Разрешить рамке выходить за края видео и заполнять пустое место',
+        'Allow the frame to extend past the video edges and fill the empty space',
+      );
+  String get editCanvasFitVideo => _t('Вписать видео', 'Fit video');
+  String get editCanvasFillFrame => _t('Заполнить кадр', 'Fill frame');
+  String get editCanvasPositionLabel => _t('Положение видео', 'Video position');
+  String get editAnchorTop => _t('Сверху', 'Top');
+  String get editAnchorBottom => _t('Снизу', 'Bottom');
+  String get editAnchorLeft => _t('Слева', 'Left');
+  String get editAnchorRight => _t('Справа', 'Right');
+  String get editAnchorCenter => _t('По центру', 'Center');
+  String get editCanvasFillLabel =>
+      _t('Фон пустого места', 'Empty-space fill');
+  String get editCanvasFillSolid => _t('Цвет', 'Color');
+  String get editCanvasFillGradient => _t('Градиент', 'Gradient');
+  String get editCanvasFillBlur => _t('Размытие', 'Blur');
+  String get editCanvasFillAmbient => _t('Средний цвет', 'Average color');
+  String get editCanvasFillColor1 => _t('Цвет 1', 'Color 1');
+  String get editCanvasFillColor2 => _t('Цвет 2', 'Color 2');
+  String get editCanvasGradientDirection =>
+      _t('Направление', 'Direction');
+  String get editCanvasGradientVertical => _t('Вертикально', 'Vertical');
+  String get editCanvasGradientHorizontal =>
+      _t('Горизонтально', 'Horizontal');
+  String get editCanvasGradientDiagonal => _t('Диагональ', 'Diagonal');
+  String get editCanvasBlurStrength =>
+      _t('Сила размытия', 'Blur strength');
+  String get editCanvasDarken => _t('Затемнение', 'Darken');
+  String get editCanvasSaturation => _t('Насыщенность', 'Saturation');
   String get editSegmentStart => _t('Начало здесь', 'Start here');
   String get editSegmentEnd => _t('Конец здесь', 'End here');
   String get editGoSegmentStart =>

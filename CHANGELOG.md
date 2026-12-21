@@ -5,6 +5,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.7] - 2026-12-21
+
+### Added
+- Optional Shorts-style extended canvas in the editor. A new **Canvas with
+  background (Shorts)** switch (off by default, existing crop unchanged) lets
+  the frame extend past the video bounds; the empty area is filled with the
+  selected background.
+  - Quick actions **Fit video** (contain the whole source in the selected
+    aspect) and **Fill frame** (classic crop inside the source).
+  - A 3×3 anchor grid moves the video inside the canvas (top/center/bottom,
+    left/center/right); the frame can still be dragged/resized normally.
+  - Preview renders the canvas background and source placement, while the
+    transform is frozen during a drag so handles track the finger smoothly.
+- Empty-space fill tactics with per-method parameters:
+  - **Solid color** — palette + `#RRGGBB` hex field;
+  - **Gradient** — two colors plus vertical/horizontal/diagonal direction;
+  - **Blur** — blurred cover copy of the video with blur strength, darkening
+    and saturation;
+  - **Average color** — animated average color of the video with darkening and
+    saturation.
+- FFmpeg canvas composition via `filter_complex` (color/gradients/ambient or
+  split + blurred cover + overlay), sharing the existing two-pass x264 budget
+  with canvas dimensions used for resolution tiers/bitrate. Android bundled
+  FFmpeg rebuilt with `split`, `overlay`, `gblur`, `eq`, `color` and
+  `gradients` filters.
+- Tests: canvas pixel geometry, aspect/contain placement, fill graph strings
+  for all four tactics, manual local two-pass compression coverage; 74 tests
+  passing.
+
 ## [1.9.6] - 2026-12-21
 
 ### Changed

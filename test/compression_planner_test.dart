@@ -510,6 +510,119 @@ void main() {
     expect(const VideoEdit(cropLeft: 0.2).isDefault, isFalse);
   });
 
+  test('canvas extension places the source inside a larger Shorts frame', () {
+    final source = media(duration: 10, width: 1920, height: 1080, fps: 30);
+    const containH = 256 / 81; // 16:9 source inside a 9:16 canvas
+    const extend = VideoEdit(
+      cropLeft: 0,
+      cropTop: (1 - containH) / 2,
+      cropRight: 1,
+      cropBottom: (1 + containH) / 2,
+      cropAspect: '9:16',
+      extendCanvas: true,
+      fillType: CanvasFillType.blur,
+      blurSigma: 30,
+      darken: 0.4,
+      saturation: 1.2,
+    );
+    expect(extend.isDefault, isFalse);
+    final pixels = extend.cropPixels(1920, 1080);
+    expect(pixels.x, 0);
+    expect(pixels.y, lessThan(0));
+    expect(pixels.width, 1920);
+    expect(pixels.height, greaterThan(1080));
+    expect(pixels.width.isEven, isTrue);
+    expect(pixels.height.isEven, isTrue);
+
+    final plan = CompressionPlanner.create(source, 20, maxHeight: 1080, edit: extend);
+    expect(plan.sourceWidth, pixels.width);
+    expect(plan.sourceHeight, pixels.height);
+    expect(plan.outputWidth.isEven, isTrue);
+    expect(plan.outputHeight, 1080);
+    expect(plan.outputWidth, lessThan(plan.outputHeight));
+    expect(plan.cropFilter, isNull);
+    expect(plan.videoFilters, isEmpty);
+    final canvas = plan.canvasComposition!;
+    expect(canvas.canvasX, pixels.x);
+    expect(canvas.canvasY, pixels.y);
+    expect(canvas.canvasWidth, pixels.width);
+    expect(canvas.canvasHeight, pixels.height);
+    expect(canvas.fillType, CanvasFillType.blur);
+
+    final graph = CompressionPlanner.buildCanvasFilterGraph(plan);
+    expect(graph, contains('[0:v]split=2[fg0][bg0];'));
+    expect(graph, contains('force_original_aspect_ratio=increase'));
+    expect(graph, contains('gblur=sigma='));
+    expect(graph, contains('eq=brightness=-0.400:saturation=1.200'));
+    expect(graph, contains('scale=608:342:flags=lanczos[fg];'));
+    expect(graph, contains('overlay=x=0:y=370:shortest=1[comp];'));
+    expect(graph, endsWith('[comp]null[vout]'));
+
+    final solid = CompressionPlanner.create(
+      source,
+      20,
+      maxHeight: 1080,
+      edit: extend.copyWith(
+        fillType: CanvasFillType.solid,
+        fillColor: 0xFF112233,
+      ),
+    );
+    final solidGraph = CompressionPlanner.buildCanvasFilterGraph(solid);
+    expect(solidGraph, contains('color=c=0x112233:s=608x1080:r=30[bg]'));
+    expect(solidGraph, isNot(contains('split')));
+
+    final gradient = CompressionPlanner.create(
+      source,
+      20,
+      maxHeight: 1080,
+      edit: extend.copyWith(
+        fillType: CanvasFillType.gradient,
+        fillColor: 0xFF112233,
+        fillColor2: 0xFF445566,
+        gradientDirection: 0,
+      ),
+    );
+    expect(
+      CompressionPlanner.buildCanvasFilterGraph(gradient),
+      contains(
+        'gradients=s=608x1080:c0=0x112233:c1=0x445566:'
+        'x0=304:y0=0:x1=304:y1=1080:speed=0:type=linear:r=30[bg]',
+      ),
+    );
+
+    final ambient = CompressionPlanner.create(
+      source,
+      20,
+      maxHeight: 1080,
+      edit: extend.copyWith(
+        fillType: CanvasFillType.ambient,
+        saturation: 1.0,
+        darken: 0.3,
+      ),
+    );
+    final ambientGraph = CompressionPlanner.buildCanvasFilterGraph(ambient);
+    expect(ambientGraph, contains('scale=2:2:flags=area,scale=608:1080:flags=bilinear'));
+    expect(ambientGraph, contains('eq=brightness=-0.300:saturation=1.000'));
+  });
+
+  test('canvas extension clamps inside source when disabled', () {
+    const edit = VideoEdit(
+      cropLeft: -0.2,
+      cropTop: 0.1,
+      cropRight: 0.8,
+      cropBottom: 1.2,
+      extendCanvas: false,
+    );
+    final pixels = edit.cropPixels(1920, 1080);
+    expect(pixels.x, greaterThanOrEqualTo(0));
+    expect(pixels.y, greaterThanOrEqualTo(0));
+    expect(pixels.x + pixels.width, lessThanOrEqualTo(1920));
+    expect(pixels.y + pixels.height, lessThanOrEqualTo(1080));
+    final extended = edit.copyWith(extendCanvas: true).cropPixels(1920, 1080);
+    expect(extended.x, lessThan(0));
+    expect(extended.y + extended.height, greaterThan(1080));
+  });
+
   test('OutputNaming preserves extension and avoids collisions', () async {
     final dir = await Directory.systemTemp.createTemp('vc_naming_');
     try {

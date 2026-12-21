@@ -413,7 +413,58 @@ class CropPixels {
   final int height;
 }
 
-/// Per-file, session-only edit state: export segment and frame crop.
+/// How to fill the empty canvas area when the frame extends past the video.
+enum CanvasFillType { solid, gradient, blur, ambient }
+
+/// Maximum canvas extension beyond the source frame, in source-normalized
+/// coordinates (6x the source dimension on either side).
+const double kMaxCanvasExtension = 6.0;
+
+/// Composition parameters handed to FFmpeg when a canvas extends past the
+/// source video. Coordinates are in source-video pixels; [canvasX]/[canvasY]
+/// may be negative and the source frame is placed at canvas offset
+/// `(-canvasX, -canvasY)`.
+class CanvasComposition {
+  const CanvasComposition({
+    required this.sourceWidth,
+    required this.sourceHeight,
+    required this.canvasX,
+    required this.canvasY,
+    required this.canvasWidth,
+    required this.canvasHeight,
+    required this.fillType,
+    required this.fillColor,
+    required this.fillColor2,
+    required this.gradientDirection,
+    required this.blurSigma,
+    required this.darken,
+    required this.saturation,
+  });
+
+  final int sourceWidth;
+  final int sourceHeight;
+  final int canvasX;
+  final int canvasY;
+  final int canvasWidth;
+  final int canvasHeight;
+  final CanvasFillType fillType;
+
+  /// ARGB color values (the alpha channel is ignored by the encoder).
+  final int fillColor;
+  final int fillColor2;
+
+  /// 0 = vertical, 1 = horizontal, 2 = diagonal.
+  final int gradientDirection;
+  final double blurSigma;
+
+  /// 0..1 additive darkening for blur/ambient backgrounds.
+  final double darken;
+
+  /// 0..2 saturation multiplier for blur/ambient backgrounds.
+  final double saturation;
+}
+
+/// Per-file, session-only edit state: export segment and frame crop/canvas.
 class VideoEdit {
   const VideoEdit({
     this.trimStart = 0,
@@ -423,6 +474,14 @@ class VideoEdit {
     this.cropRight = 1,
     this.cropBottom = 1,
     this.cropAspect = 'original',
+    this.extendCanvas = false,
+    this.fillType = CanvasFillType.solid,
+    this.fillColor = 0xFF12151D,
+    this.fillColor2 = 0xFF2A3346,
+    this.gradientDirection = 0,
+    this.blurSigma = 32,
+    this.darken = 0.35,
+    this.saturation = 1.0,
   });
 
   static const VideoEdit empty = VideoEdit();
@@ -433,22 +492,41 @@ class VideoEdit {
   /// Export segment end in seconds (`null` = until the end of the source).
   final double? trimEnd;
 
-  /// Crop rectangle as fractions of the source frame (0..1).
+  /// Output canvas rectangle as fractions of the source frame. Values are
+  /// normally inside 0..1; with [extendCanvas] enabled they may go outside the
+  /// source bounds and the empty area is filled by the selected tactic.
   final double cropLeft;
   final double cropTop;
   final double cropRight;
   final double cropBottom;
 
   /// Last selected aspect preset ('original', 'free', '16:9', ...). UI state
-  /// used to constrain resizing; the actual crop is the normalized rect.
+  /// used to constrain resizing; the actual crop/canvas is the normalized rect.
   final String cropAspect;
+
+  /// Allows the output canvas to extend beyond the source video bounds.
+  final bool extendCanvas;
+
+  /// Empty-space fill settings (only visible when the canvas extends outside).
+  final CanvasFillType fillType;
+  final int fillColor;
+  final int fillColor2;
+
+  /// 0 = vertical, 1 = horizontal, 2 = diagonal.
+  final int gradientDirection;
+  final double blurSigma;
+  final double darken;
+  final double saturation;
 
   bool get hasTrim => trimStart > 0.0005 || trimEnd != null;
 
   bool get hasCrop =>
-      cropLeft > 0.0005 || cropTop > 0.0005 || cropRight < 0.9995 || cropBottom < 0.9995;
+      cropLeft.abs() > 0.0005 ||
+      cropTop.abs() > 0.0005 ||
+      (cropRight - 1).abs() > 0.0005 ||
+      (cropBottom - 1).abs() > 0.0005;
 
-  bool get isDefault => !hasTrim && !hasCrop;
+  bool get isDefault => !hasTrim && !hasCrop && !extendCanvas;
 
   /// Resolves the export segment against the source duration.
   (double, double) trimRange(double sourceDuration) {
@@ -459,17 +537,68 @@ class VideoEdit {
     return (start, end);
   }
 
-  /// Pixel crop rectangle for the given source dimensions.
+  /// Pixel crop/canvas rectangle for the given source dimensions.
+  ///
+  /// Without [extendCanvas] the rectangle is clamped to the source frame (the
+  /// historical crop behavior). With it enabled the rectangle may be negative
+  /// or larger than the source; width/height stay even for yuv420p.
   CropPixels cropPixels(int sourceWidth, int sourceHeight) {
-    if (!hasCrop || sourceWidth <= 0 || sourceHeight <= 0) {
-      return CropPixels(0, 0, sourceWidth, sourceHeight);
+    if (sourceWidth <= 0 || sourceHeight <= 0) {
+      return CropPixels(0, 0, math.max(0, sourceWidth), math.max(0, sourceHeight));
     }
-    final l = cropLeft.clamp(0.0, 1.0).toDouble();
-    final t = cropTop.clamp(0.0, 1.0).toDouble();
-    final r = cropRight.clamp(l, 1.0).toDouble();
-    final b = cropBottom.clamp(t, 1.0).toDouble();
-    var w = ((r - l) * sourceWidth).round().clamp(2, sourceWidth).toInt();
-    var h = ((b - t) * sourceHeight).round().clamp(2, sourceHeight).toInt();
+    if (!extendCanvas) {
+      if (!hasCrop) return CropPixels(0, 0, sourceWidth, sourceHeight);
+      final l = cropLeft.clamp(0.0, 1.0).toDouble();
+      final t = cropTop.clamp(0.0, 1.0).toDouble();
+      final r = cropRight.clamp(l, 1.0).toDouble();
+      final b = cropBottom.clamp(t, 1.0).toDouble();
+      var w = ((r - l) * sourceWidth).round().clamp(2, sourceWidth).toInt();
+      var h = ((b - t) * sourceHeight).round().clamp(2, sourceHeight).toInt();
+      w = w.isOdd ? w - 1 : w;
+      h = h.isOdd ? h - 1 : h;
+      if (w < 2) w = 2;
+      if (h < 2) h = 2;
+      var x = (l * sourceWidth).round();
+      var y = (t * sourceHeight).round();
+      x = x.isOdd ? x - 1 : x;
+      y = y.isOdd ? y - 1 : y;
+      if (x + w > sourceWidth) x = ((sourceWidth - w) ~/ 2) * 2;
+      if (y + h > sourceHeight) y = ((sourceHeight - h) ~/ 2) * 2;
+      x = x.clamp(0, sourceWidth - w).toInt();
+      y = y.clamp(0, sourceHeight - h).toInt();
+      return CropPixels(x, y, w, h);
+    }
+
+    final minEdge = -kMaxCanvasExtension;
+    final maxEdge = 1.0 + kMaxCanvasExtension;
+    if (!hasCrop) return CropPixels(0, 0, sourceWidth, sourceHeight);
+    var l = cropLeft.clamp(minEdge, maxEdge).toDouble();
+    var t = cropTop.clamp(minEdge, maxEdge).toDouble();
+    var r = cropRight.clamp(minEdge, maxEdge).toDouble();
+    var b = cropBottom.clamp(minEdge, maxEdge).toDouble();
+    if (r - l < 0.02) r = l + 0.02;
+    if (b - t < 0.02) b = t + 0.02;
+    // Keep at least a sliver of the source inside the canvas.
+    if (r < 0.01) {
+      final shift = 0.01 - r;
+      l += shift;
+      r += shift;
+    } else if (l > 0.99) {
+      final shift = l - 0.99;
+      l -= shift;
+      r -= shift;
+    }
+    if (b < 0.01) {
+      final shift = 0.01 - b;
+      t += shift;
+      b += shift;
+    } else if (t > 0.99) {
+      final shift = t - 0.99;
+      t -= shift;
+      b -= shift;
+    }
+    var w = ((r - l) * sourceWidth).round();
+    var h = ((b - t) * sourceHeight).round();
     w = w.isOdd ? w - 1 : w;
     h = h.isOdd ? h - 1 : h;
     if (w < 2) w = 2;
@@ -478,10 +607,6 @@ class VideoEdit {
     var y = (t * sourceHeight).round();
     x = x.isOdd ? x - 1 : x;
     y = y.isOdd ? y - 1 : y;
-    if (x + w > sourceWidth) x = ((sourceWidth - w) ~/ 2) * 2;
-    if (y + h > sourceHeight) y = ((sourceHeight - h) ~/ 2) * 2;
-    x = x.clamp(0, sourceWidth - w).toInt();
-    y = y.clamp(0, sourceHeight - h).toInt();
     return CropPixels(x, y, w, h);
   }
 
@@ -493,6 +618,14 @@ class VideoEdit {
     double? cropRight,
     double? cropBottom,
     String? cropAspect,
+    bool? extendCanvas,
+    CanvasFillType? fillType,
+    int? fillColor,
+    int? fillColor2,
+    int? gradientDirection,
+    double? blurSigma,
+    double? darken,
+    double? saturation,
   }) {
     return VideoEdit(
       trimStart: trimStart ?? this.trimStart,
@@ -502,6 +635,14 @@ class VideoEdit {
       cropRight: cropRight ?? this.cropRight,
       cropBottom: cropBottom ?? this.cropBottom,
       cropAspect: cropAspect ?? this.cropAspect,
+      extendCanvas: extendCanvas ?? this.extendCanvas,
+      fillType: fillType ?? this.fillType,
+      fillColor: fillColor ?? this.fillColor,
+      fillColor2: fillColor2 ?? this.fillColor2,
+      gradientDirection: gradientDirection ?? this.gradientDirection,
+      blurSigma: blurSigma ?? this.blurSigma,
+      darken: darken ?? this.darken,
+      saturation: saturation ?? this.saturation,
     );
   }
 }
@@ -558,6 +699,7 @@ class CompressionPlan {
     required this.hasAudio,
     required this.bitsPerPixel,
     this.cropFilter,
+    this.canvasComposition,
     this.trimmed = false,
     this.trimStart = 0,
   });
@@ -590,8 +732,12 @@ class CompressionPlan {
   final bool hasAudio;
   final double bitsPerPixel;
 
-  /// Source crop filter (`crop=w:h:x:y`) when a crop is applied, else null.
+  /// Source crop filter (`crop=w:h:x:y`) when a simple in-frame crop is
+  /// applied, else null.
   final String? cropFilter;
+
+  /// Canvas composition when the output frame extends beyond the source video.
+  final CanvasComposition? canvasComposition;
 
   /// Whether an export segment (trim) is applied.
   final bool trimmed;
@@ -604,11 +750,13 @@ class CompressionPlan {
 
   int get totalKbps => videoKbps + audioKbps;
 
-  List<String> get videoFilters => [
-        if (capFps) 'fps=${_formatNumber(outputFps)}',
-        if (cropFilter != null) cropFilter!,
-        if (resize) 'scale=$outputWidth:$outputHeight:flags=lanczos',
-      ];
+  List<String> get videoFilters => canvasComposition != null
+      ? const []
+      : [
+          if (capFps) 'fps=${_formatNumber(outputFps)}',
+          if (cropFilter != null) cropFilter!,
+          if (resize) 'scale=$outputWidth:$outputHeight:flags=lanczos',
+        ];
 }
 
 class EncodeProgress {
