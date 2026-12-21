@@ -524,6 +524,7 @@ void main() {
       blurSigma: 30,
       darken: 0.4,
       saturation: 1.2,
+      backgroundZoom: 1.5,
     );
     expect(extend.isDefault, isFalse);
     final pixels = extend.cropPixels(1920, 1080);
@@ -551,7 +552,8 @@ void main() {
 
     final graph = CompressionPlanner.buildCanvasFilterGraph(plan);
     expect(graph, contains('[0:v]split=2[fg0][bg0];'));
-    expect(graph, contains('force_original_aspect_ratio=increase'));
+    expect(graph, contains('scale=404:720:force_original_aspect_ratio=increase:flags=bicubic'));
+    expect(graph, contains('crop=270:480'));
     expect(graph, contains('gblur=sigma='));
     expect(graph, contains('eq=brightness=-0.400:saturation=1.200'));
     expect(graph, contains('scale=608:342:flags=lanczos[fg];'));

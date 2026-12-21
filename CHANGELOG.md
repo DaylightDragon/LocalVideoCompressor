@@ -5,6 +5,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.9] - 2026-12-21
+
+### Added
+- Timeline **A-B** mode toggle button: playback stops automatically at the
+  end of the selected segment and shows the exact last frame at that boundary,
+  so you can preview the last frame and where the audio is cut.
+- **Background zoom** slider (100–300%) for the blurred canvas fill, applied to
+  both the preview and the FFmpeg canvas filter graph.
+- A short hint in **Average color** canvas mode explaining that the background
+  is filled with the average color of each current video frame.
+
+### Changed
+- Jumping to the segment start/end (**⏮ / ⏭**) during playback now performs a
+  live seek instead of pausing playback first.
+- On desktop, minimizing or unfocusing the window keeps preview playback
+  running; only hiding the app to the tray pauses it. Android lifecycle
+  behavior is unchanged.
+
 ## [1.9.8] - 2026-12-21
 
 ### Changed

@@ -1034,6 +1034,12 @@ class AppStrings {
   String get editCanvasGradientDiagonal => _t('Диагональ', 'Diagonal');
   String get editCanvasBlurStrength =>
       _t('Сила размытия', 'Blur strength');
+  String get editCanvasBackgroundZoom =>
+      _t('Масштаб фона', 'Background zoom');
+  String get editCanvasAmbientHint => _t(
+        'Фон заливается средним цветом текущего кадра видео и плавно меняется при воспроизведении.',
+        'The background is filled with the average color of the current video frame and changes smoothly during playback.',
+      );
   String get editCanvasDarken => _t('Затемнение', 'Darken');
   String get editCanvasSaturation => _t('Насыщенность', 'Saturation');
   String get editSegmentStart => _t('Начало здесь', 'Start here');
@@ -1042,6 +1048,11 @@ class AppStrings {
       _t('Перейти к началу участка', 'Go to segment start');
   String get editGoSegmentEnd =>
       _t('Перейти к концу участка', 'Go to segment end');
+  String get editAbMode => _t('A-B', 'A-B');
+  String get editAbModeTooltip => _t(
+        'Режим A-B: воспроизведение остановится в конце участка',
+        'A-B mode: playback stops at the end of the segment',
+      );
   String get editPlay => _t('Воспроизвести', 'Play');
   String get editPause => _t('Пауза', 'Pause');
   String get editPlayTooltip =>

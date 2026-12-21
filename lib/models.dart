@@ -439,6 +439,7 @@ class CanvasComposition {
     required this.blurSigma,
     required this.darken,
     required this.saturation,
+    required this.backgroundZoom,
   });
 
   final int sourceWidth;
@@ -462,6 +463,9 @@ class CanvasComposition {
 
   /// 0..2 saturation multiplier for blur/ambient backgrounds.
   final double saturation;
+
+  /// Zoom (>= 1) applied to the blurred cover copy of the video.
+  final double backgroundZoom;
 }
 
 /// Per-file, session-only edit state: export segment and frame crop/canvas.
@@ -482,6 +486,7 @@ class VideoEdit {
     this.blurSigma = 32,
     this.darken = 0.35,
     this.saturation = 1.0,
+    this.backgroundZoom = 1.0,
   });
 
   static const VideoEdit empty = VideoEdit();
@@ -517,6 +522,7 @@ class VideoEdit {
   final double blurSigma;
   final double darken;
   final double saturation;
+  final double backgroundZoom;
 
   bool get hasTrim => trimStart > 0.0005 || trimEnd != null;
 
@@ -626,6 +632,7 @@ class VideoEdit {
     double? blurSigma,
     double? darken,
     double? saturation,
+    double? backgroundZoom,
   }) {
     return VideoEdit(
       trimStart: trimStart ?? this.trimStart,
@@ -643,6 +650,7 @@ class VideoEdit {
       blurSigma: blurSigma ?? this.blurSigma,
       darken: darken ?? this.darken,
       saturation: saturation ?? this.saturation,
+      backgroundZoom: backgroundZoom ?? this.backgroundZoom,
     );
   }
 }

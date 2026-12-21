@@ -116,6 +116,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   double _playerPosition = 0;
   Timer? _startTimeout;
   double _playhead = 0;
+  bool _abMode = false;
 
   Uint8List? _previewBytes;
   double _displayedFrameTime = -1;
@@ -202,6 +203,10 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Desktop minimizing/unfocusing keeps playing; only hiding to the tray
+    // pauses playback (via notifyWindowHidden/windowHiddenEpoch). On Android
+    // the OS lifecycle still controls background audio.
+    if (!Platform.isAndroid) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       if (_playing) {
         widget.controller.log.info('editor playback paused: app lifecycle $state');
@@ -469,7 +474,11 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
 
   Future<void> _startPlayback() async {
     if (_duration <= 0.1) return;
-    final startAt = _playhead >= _duration - 0.05 ? 0.0 : _playhead;
+    final range = _edit.trimRange(_duration);
+    var startAt = _playhead >= _duration - 0.05 ? 0.0 : _playhead;
+    if (_abMode && (startAt < range.$1 - 0.02 || startAt >= range.$2 - 0.03)) {
+      startAt = range.$1;
+    }
     _cancelStartTimeout();
     final attempt = ++_playbackAttempt;
     _scrubResumePlayback = false;
@@ -573,17 +582,33 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     }
   }
 
-  void _finishPlayback() {
+  void _finishPlayback({double? stopAt}) {
     if (!mounted) return;
     _cancelStartTimeout();
     _stopAndroidFramePreview();
     _playbackAttempt++;
     _scrubResumePlayback = false;
-    unawaited(_player.pause());
-    // Reach the end: do not request a static preview at the exact end (some
-    // files have no extractable frame there, which left the preview stuck on
-    // "Syncing frame…"). Just freeze the last live frame until the user seeks
-    // or starts playback again.
+    final endTime = (stopAt ?? _duration).clamp(0.0, _duration).toDouble();
+    final atFileEnd = endTime >= _duration - 0.02;
+    double? lastFrameTime;
+    if (!atFileEnd) {
+      lastFrameTime = math.max(0.0, endTime - math.min(_frameDuration * 0.5, 0.04));
+      unawaited(() async {
+        try {
+          await _player.pause();
+          if (!mounted) return;
+          await _player.seek(
+            Duration(microseconds: (lastFrameTime! * 1e6).round()),
+          );
+        } catch (_) {}
+      }());
+    } else {
+      // Reach the end: do not request a static preview at the exact end (some
+      // files have no extractable frame there, which left the preview stuck on
+      // "Syncing frame…"). Just freeze the last live frame until the user seeks
+      // or starts playback again.
+      unawaited(_player.pause());
+    }
     _previewRequestId++;
     _previewLoading = false;
     _pendingPreviewTime = null;
@@ -597,8 +622,13 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       _playIssued = false;
       _holdLastVideoFrame = _liveVideoSupported;
       _reachedEnd = true;
-      _playhead = _duration;
+      _playhead = endTime;
     });
+    if (!atFileEnd && lastFrameTime != null) {
+      // Decode the exact last frame of the segment (also covers platforms
+      // without the live video layer, like the Android emulator).
+      unawaited(_fetchPreview(_frameTime(lastFrameTime)));
+    }
   }
 
   void _onPlayerPosition(Duration position) {
@@ -635,6 +665,13 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       });
       return;
     }
+    if (_abMode) {
+      final range = _edit.trimRange(_duration);
+      if (seconds >= range.$2 - 0.03) {
+        _finishPlayback(stopAt: range.$2);
+        return;
+      }
+    }
     if (seconds >= _duration - 0.03) {
       _finishPlayback();
       return;
@@ -669,7 +706,13 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _onPlayerCompleted(bool value) {
-    if (value && _playing) _finishPlayback();
+    if (!value || !_playing) return;
+    if (_abMode) {
+      final range = _edit.trimRange(_duration);
+      _finishPlayback(stopAt: range.$2);
+    } else {
+      _finishPlayback();
+    }
   }
 
   void _onPlayerError(String message) {
@@ -712,14 +755,73 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     }
   }
 
+  void _jumpPlaybackTo(double value) {
+    final target = value.clamp(0.0, _duration).toDouble();
+    if (!_playing) {
+      _setPlayhead(target);
+      return;
+    }
+    _cancelStartTimeout();
+    final attempt = ++_playbackAttempt;
+    setState(() {
+      _playhead = target;
+      _playerPosition = target;
+      _reachedEnd = false;
+      _awaitingStartPosition = true;
+      _startSeekIssued = false;
+      _playIssued = false;
+      _playStartTarget = target;
+    });
+    unawaited(() async {
+      try {
+        await _ensureMediaOpened();
+        if (!mounted || !_playing || attempt != _playbackAttempt) return;
+        final wasPlaying = _player.state.playing;
+        await _player.seek(Duration(microseconds: (target * 1e6).round()));
+        if (!mounted || !_playing || attempt != _playbackAttempt) return;
+        _startSeekIssued = true;
+        _startTimeout = Timer(const Duration(seconds: 3), () {
+          _startTimeout = null;
+          if (!mounted || !_playing || !_awaitingStartPosition || attempt != _playbackAttempt) {
+            return;
+          }
+          setState(() {
+            _awaitingStartPosition = false;
+          });
+          if ((_playerPosition - target).abs() > _playingSyncThreshold) {
+            unawaited(_player.seek(Duration(microseconds: (target * 1e6).round())));
+          }
+        });
+        if (wasPlaying) {
+          _playIssued = true;
+          unawaited(_player.play());
+        } else {
+          await _player.play();
+          if (!mounted || !_playing || attempt != _playbackAttempt) return;
+          _playIssued = true;
+        }
+      } catch (error) {
+        if (!mounted || attempt != _playbackAttempt) return;
+        widget.controller.log.error('playback jump failed', error);
+      }
+    }());
+  }
+
   void _goToSegmentStart() {
     final range = _edit.trimRange(_duration);
-    _setPlayhead(range.$1);
+    _jumpPlaybackTo(range.$1);
   }
 
   void _goToSegmentEnd() {
     final range = _edit.trimRange(_duration);
-    _setPlayhead(range.$2);
+    _jumpPlaybackTo(range.$2);
+  }
+
+  void _toggleAbMode() {
+    setState(() {
+      _abMode = !_abMode;
+    });
+    widget.controller.log.info('editor A-B mode: ${_abMode ? 'on' : 'off'}');
   }
 
   double get _frameDuration {
@@ -1607,6 +1709,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         onStepForward: () => _stepFrame(1),
                         onGoSegmentStart: _goToSegmentStart,
                         onGoSegmentEnd: _goToSegmentEnd,
+                        abMode: _abMode,
+                        onToggleAbMode: _toggleAbMode,
                         onVolumeChanged: _onVolumeChanged,
                         onVolumeChangeEnd: _onVolumeChangeEnd,
                       ),
@@ -1720,6 +1824,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         onStepForward: () => _stepFrame(1),
                         onGoSegmentStart: _goToSegmentStart,
                         onGoSegmentEnd: _goToSegmentEnd,
+                        abMode: _abMode,
+                        onToggleAbMode: _toggleAbMode,
                         onVolumeChanged: _onVolumeChanged,
                         onVolumeChangeEnd: _onVolumeChangeEnd,
                       ),
@@ -2317,8 +2423,11 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         final sigma = _edit.fillType == CanvasFillType.ambient
             ? math.max(24.0, canvasRect.height * 0.12).clamp(24.0, 90.0).toDouble()
             : (_edit.blurSigma * canvasRect.height / 1080.0).clamp(1.5, 80.0).toDouble();
+        final zoom = _edit.fillType == CanvasFillType.blur
+            ? _edit.backgroundZoom.clamp(1.0, 3.0).toDouble()
+            : 1.15;
         Widget content = Transform.scale(
-          scale: 1.15,
+          scale: zoom,
           child: source,
         );
         content = ImageFiltered(
@@ -2446,6 +2555,14 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             onChanged: (v) => _applyEdit(_edit.copyWith(blurSigma: v)),
           ),
           _ParamSlider(
+            label: S.editCanvasBackgroundZoom,
+            valueText: '${(edit.backgroundZoom * 100).round()}%',
+            value: edit.backgroundZoom,
+            min: 1.0,
+            max: 3.0,
+            onChanged: (v) => _applyEdit(_edit.copyWith(backgroundZoom: v)),
+          ),
+          _ParamSlider(
             label: S.editCanvasDarken,
             valueText: '${(edit.darken * 100).round()}%',
             value: edit.darken,
@@ -2464,6 +2581,18 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
         ];
       case CanvasFillType.ambient:
         return [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              S.editCanvasAmbientHint,
+              style: const TextStyle(
+                fontSize: 9.8,
+                fontWeight: FontWeight.w500,
+                color: ClipColors.muted,
+                height: 1.25,
+              ),
+            ),
+          ),
           _ParamSlider(
             label: S.editCanvasDarken,
             valueText: '${(edit.darken * 100).round()}%',
@@ -3159,6 +3288,8 @@ class TimelineEditor extends StatefulWidget {
     required this.onStepForward,
     required this.onGoSegmentStart,
     required this.onGoSegmentEnd,
+    this.abMode = false,
+    this.onToggleAbMode,
     required this.onVolumeChanged,
     required this.onVolumeChangeEnd,
   });
@@ -3182,6 +3313,8 @@ class TimelineEditor extends StatefulWidget {
   final VoidCallback onStepForward;
   final VoidCallback onGoSegmentStart;
   final VoidCallback onGoSegmentEnd;
+  final bool abMode;
+  final VoidCallback? onToggleAbMode;
   final ValueChanged<double> onVolumeChanged;
   final ValueChanged<double> onVolumeChangeEnd;
 
@@ -3557,6 +3690,20 @@ class TimelineEditorState extends State<TimelineEditor> {
                 onPressed: widget.onSetEndHere,
               ),
             ),
+            const SizedBox(width: 6),
+            SecondaryButton(
+              label: S.editAbMode,
+              icon: Icons.repeat_rounded,
+              height: 32,
+              fontSize: 11.4,
+              iconSize: 14,
+              horizontalPadding: 8,
+              tooltip: S.editAbModeTooltip,
+              background: widget.abMode ? ClipColors.accentSoft : null,
+              foreground: widget.abMode ? ClipColors.accentDark : null,
+              borderColor: widget.abMode ? ClipColors.accentBorder : null,
+              onPressed: widget.onToggleAbMode,
+            ),
           ],
         ),
         const SizedBox(height: 6),
@@ -3688,6 +3835,20 @@ class TimelineEditorState extends State<TimelineEditor> {
                   iconSize: 14,
                   horizontalPadding: 8,
                   onPressed: widget.onSetEndHere,
+                ),
+                const SizedBox(width: 5),
+                SecondaryButton(
+                  label: S.editAbMode,
+                  icon: Icons.repeat_rounded,
+                  height: 28,
+                  fontSize: 11.2,
+                  iconSize: 14,
+                  horizontalPadding: 8,
+                  tooltip: S.editAbModeTooltip,
+                  background: widget.abMode ? ClipColors.accentSoft : null,
+                  foreground: widget.abMode ? ClipColors.accentDark : null,
+                  borderColor: widget.abMode ? ClipColors.accentBorder : null,
+                  onPressed: widget.onToggleAbMode,
                 ),
                 const Spacer(),
                 Tooltip(

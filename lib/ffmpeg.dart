@@ -300,6 +300,7 @@ class CompressionPlanner {
             blurSigma: edit.blurSigma.clamp(1.0, 200.0).toDouble(),
             darken: edit.darken.clamp(0.0, 1.0).toDouble(),
             saturation: edit.saturation.clamp(0.0, 2.0).toDouble(),
+            backgroundZoom: edit.backgroundZoom.clamp(1.0, 3.0).toDouble(),
           )
         : null;
 
@@ -474,9 +475,12 @@ class CompressionPlanner {
           final bgScale = math.min(1.0, 480.0 / math.max(outW, outH));
           final bw = _evenMax2((outW * bgScale).round());
           final bh = _evenMax2((outH * bgScale).round());
+          final zoom = c.backgroundZoom.clamp(1.0, 3.0).toDouble();
+          final zoomW = _evenMax2((bw * zoom).round());
+          final zoomH = _evenMax2((bh * zoom).round());
           final sigma = math.max(1.0, c.blurSigma * bgScale);
           filters.addAll([
-            'scale=$bw:$bh:force_original_aspect_ratio=increase:flags=bicubic',
+            'scale=$zoomW:$zoomH:force_original_aspect_ratio=increase:flags=bicubic',
             'crop=$bw:$bh',
             'gblur=sigma=${sigma.toStringAsFixed(1)}',
             'scale=$outW:$outH:flags=bicubic',
