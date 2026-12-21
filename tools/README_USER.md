@@ -35,7 +35,10 @@ progress and result screens.
   MediaStore (no permission needed on Android 10+).
 - **Editor playback on emulators:** video preview falls back to refreshed
   FFmpeg frames while audio/timeline are driven by the player; real phones
-  use hardware video output.
+  use hardware video output. On phones preview volume defaults to 50%; crop
+  handles have large touch targets, two-finger pinch zooms the preview and
+  timeline, and the timeline toolbar has previous/next frame buttons. AV1
+  sources decode in software (bundled dav1d), so edited AV1 videos compress.
 - **Bundled tools:** FFmpeg/ffprobe and yt-dlp (with Python) are included in
   the APK; no separate FFmpeg or yt-dlp installation is needed. An internet
   connection is required for YouTube metadata/download (yt-dlp may update

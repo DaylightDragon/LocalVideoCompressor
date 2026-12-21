@@ -33,9 +33,14 @@ const double kDefaultTargetMB = 20;
 const int kDefaultMaxHeight = 720;
 /// Fresh installs keep audio at the source bitrate (capped at 320 kbps).
 const AudioQualityMode kDefaultAudioMode = AudioQualityMode.source;
-/// Default preview volume in the editor (10%). Many apps play previews much
-/// louder than the user's usual system/app mix, so a quiet default is safer.
+/// Default preview volume in the editor on desktop (10%). Many apps play
+/// previews much louder than the user's usual system/app mix, so a quiet
+/// default is safer on desktop. Android phones default to 50% instead (see
+/// [defaultPreviewVolume]).
 const double kDefaultPreviewVolume = 0.1;
+
+/// Platform-aware fresh-install editor preview volume.
+double defaultPreviewVolume() => Platform.isAndroid ? 0.5 : kDefaultPreviewVolume;
 const List<double> kTargetPresetsMB = [8, 10, 12, 20, 25, 50, 100];
 const List<String> kX264Presets = [
   'ultrafast',
@@ -148,14 +153,16 @@ class AppConfig {
     this.preset = kDefaultPreset,
     this.audioKbps = kDefaultAudioKbps,
     this.audioMode = kDefaultAudioMode,
-    this.previewVolume = kDefaultPreviewVolume,
+    double? previewVolume,
     this.ffmpegPath = 'ffmpeg',
     this.ffprobePath = 'ffprobe',
     this.ytDlpPath = 'yt-dlp',
     this.youtubeCookiesFile = '',
     this.maxListedFiles = 40,
     this.maxHeight = kDefaultMaxHeight,
-  })  : favoriteFolders = favoriteFolders ?? [],
+    this.mobileDefaultVolumeMigrated = false,
+  })  : previewVolume = previewVolume ?? defaultPreviewVolume(),
+        favoriteFolders = favoriteFolders ?? [],
         folderSorts = folderSorts ?? {};
 
   /// Folder where compressed copies are written. Originals are never touched.
@@ -190,11 +197,15 @@ class AppConfig {
   /// Audio allocation policy; see [AudioQualityMode].
   AudioQualityMode audioMode;
 
-  /// Editor preview playback volume, 0.0–1.0 (0.1 = 10%). Persisted in
-  /// config.json so the chosen loudness survives restarts.
+  /// Editor preview playback volume, 0.0-1.0 (0.1 = 10% on desktop, 0.5 on
+  /// Android). Persisted in config.json so the chosen loudness survives restarts.
   double previewVolume;
   String ffmpegPath;
   String ffprobePath;
+
+  /// One-time migration marker: Android used 10% as the default in 1.9.x and
+  /// switches fresh installs to 50%; existing default entries are upgraded once.
+  bool mobileDefaultVolumeMigrated;
 
   /// yt-dlp executable (name in PATH or a full path). The portable Windows
   /// build also ships yt-dlp.exe next to VideoCompressor.exe as a fallback.
@@ -221,6 +232,7 @@ class AppConfig {
         'audioKbps': audioKbps,
         'audioMode': audioMode.name,
         'previewVolume': previewVolume,
+        'mobileDefaultVolumeMigrated': mobileDefaultVolumeMigrated,
         'ffmpegPath': ffmpegPath,
         'ffprobePath': ffprobePath,
         'ytDlpPath': ytDlpPath,
@@ -289,7 +301,8 @@ class AppConfig {
       preset: asString(json['preset'], kDefaultPreset),
       audioKbps: asInt(json['audioKbps'], kDefaultAudioKbps),
       audioMode: _parseAudioMode(json['audioMode']),
-      previewVolume: asDouble(json['previewVolume'], kDefaultPreviewVolume),
+      previewVolume: asDouble(json['previewVolume'], defaultPreviewVolume()),
+      mobileDefaultVolumeMigrated: json['mobileDefaultVolumeMigrated'] == true,
       ffmpegPath: asString(json['ffmpegPath'], 'ffmpeg'),
       ffprobePath: asString(json['ffprobePath'], 'ffprobe'),
       ytDlpPath: asString(json['ytDlpPath'], 'yt-dlp'),
@@ -304,7 +317,7 @@ class AppConfig {
     targetMB = double.parse(targetMB.clamp(0.5, 2000.0).toStringAsFixed(1));
     audioKbps = audioKbps.clamp(32, 320);
     if (previewVolume.isNaN || previewVolume.isInfinite) {
-      previewVolume = kDefaultPreviewVolume;
+      previewVolume = defaultPreviewVolume();
     }
     previewVolume = double.parse(previewVolume.clamp(0.0, 1.0).toStringAsFixed(2));
     // audioMode is validated by _parseAudioMode when loading JSON; keep it

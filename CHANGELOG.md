@@ -5,6 +5,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.4] - 2026-12-21
+
+### Fixed
+- Android compression of edited AV1 videos (YouTube downloads in AV1) failed
+  with FFmpeg exit code 69 and `dec:av1 ... Your platform doesn't support
+  hardware accelerated AV1 decoding`. The lean Android FFmpeg build only had
+  the native hardware-oriented `av1` decoder, so any re-encode (edits force
+  re-encoding even under the size limit) failed. `tools/build_android_ffmpeg.sh`
+  now builds static `dav1d 1.5.1` (software AV1 decoder) for both ABIs and
+  enables `libdav1d` instead of the hardware-only decoder; bundled
+  `libvcffmpeg.so`/`libvcffprobe.so` rebuilt (~6.4-7.7 MB per binary).
+- Static preview no longer stays on "Syncing frame…" forever: the AV1 decoder
+  fix makes frame extraction succeed for AV1, and if a frame still cannot be
+  extracted the overlay is dismissed and the status badge shows an error
+  tooltip instead of spinning indefinitely.
+
+### Changed
+- Android editor preview volume now defaults to **50%** (desktop keeps 10%).
+  Existing Android configs still at the old untouched 10% default are migrated
+  once to 50%; custom values are preserved.
+- Mobile editor touch controls:
+  - crop corner handles get 44×44 dp invisible hit targets with larger 18 dp
+    visible squares; edge handles get 28 dp hit bands and 42 dp visual grips,
+    with 28 dp clearance around corners so corners are easy to grab;
+  - two-finger pinch zooms (and pans when zoomed) the crop preview around the
+    fingers; single-finger crop drags are ignored during a pinch;
+  - two-finger pinch zooms and horizontally pans the timeline around the pinch
+    midpoint; ruler/trim/scrollbar drags are cancelled/suppressed during pinch;
+  - added previous/next frame buttons (chevron icons with tooltips) to the
+    mobile timeline toolbar; mobile crop/timeline hints mention pinch and
+    frame-step buttons.
+- `models.dart`/`config_store.dart`: platform-aware `defaultPreviewVolume()`
+  (0.5 on Android, 0.1 desktop), `mobileDefaultVolumeMigrated` config marker.
+- Tests: 71 passing (l10n coverage for new editor strings).
+
 ## [1.9.3] - 2026-12-21
 
 ### Changed

@@ -119,6 +119,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   Uint8List? _previewBytes;
   double _displayedFrameTime = -1;
   bool _previewLoading = false;
+  bool _previewFailed = false;
   double? _pendingPreviewTime;
   int _previewRequestId = 0;
 
@@ -130,6 +131,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   Offset _cropViewCenter = const Offset(0.5, 0.5);
   int? _panPointerId;
   Offset _lastPanPosition = Offset.zero;
+  final Map<int, Offset> _previewPointers = {};
+  double _previewPinchDistance = 0;
+  Offset _previewPinchMidpoint = Offset.zero;
 
   VideoEdit? _cropDragStart;
   String _cropDragCorner = '';
@@ -263,10 +267,11 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   double _frameTime(double time) => time.clamp(0.0, math.max(0.0, _duration - 0.04)).toDouble();
 
   bool get _pausedFrameSynced =>
-      _previewBytes != null &&
-      !_previewLoading &&
-      _pendingPreviewTime == null &&
-      (_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold;
+      _previewFailed ||
+      (_previewBytes != null &&
+          !_previewLoading &&
+          _pendingPreviewTime == null &&
+          (_displayedFrameTime - _playhead).abs() < _pausedSyncThreshold);
 
   bool get _playingSynced =>
       _playing &&
@@ -333,6 +338,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   String get _syncTooltip {
+    if (_previewFailed && !_playing) return S.editFrameUnavailable;
     if (_previewSynced) {
       if (_reachedEnd) return S.editPlaybackEnded;
       return _playing ? S.editPlaybackSynced : S.editFrameSynced;
@@ -342,6 +348,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
 
   Future<void> _fetchPreview(double time) async {
     _previewLoading = true;
+    _previewFailed = false;
     _pendingPreviewTime = null;
     final requestId = ++_previewRequestId;
     final bytes = await widget.controller.frameAt(
@@ -364,6 +371,11 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       if (!mounted || requestId != _previewRequestId) return;
       _previewBytes = bytes;
       _displayedFrameTime = time;
+      _previewFailed = false;
+    } else {
+      // Don't leave "Syncing frame…" up forever when FFmpeg cannot decode
+      // this timestamp/codec; show the last frame (if any) with an error badge.
+      _previewFailed = true;
     }
     final pending = _pendingPreviewTime;
     if (pending != null && (pending - _displayedFrameTime).abs() > 0.015) {
@@ -831,12 +843,14 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   // ---- Crop dragging ------------------------------------------------------
 
   void _startCropMove() {
+    if (_previewPointers.length > 1) return;
     _cropDragStart = _edit;
     _cropDragCorner = 'move';
     _cropDragAccum = Offset.zero;
   }
 
   void _startCropResize(String corner) {
+    if (_previewPointers.length > 1) return;
     _cropDragStart = _edit;
     _cropDragCorner = corner;
     _cropDragAccum = Offset.zero;
@@ -911,14 +925,49 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     }
   }
 
+  void _beginPreviewPinch() {
+    if (_previewPointers.length < 2) return;
+    final points = _previewPointers.values.take(2).toList();
+    _previewPinchDistance = (points[1] - points[0]).distance;
+    _previewPinchMidpoint = (points[0] + points[1]) / 2;
+    _panPointerId = null;
+  }
+
   void _onPreviewPointerDown(PointerDownEvent event) {
+    _previewPointers[event.pointer] = event.localPosition;
     if ((event.buttons & (kMiddleMouseButton | kSecondaryMouseButton)) != 0) {
       _panPointerId = event.pointer;
       _lastPanPosition = event.position;
     }
+    if (_previewPointers.length == 2) {
+      // Second finger: switch from crop/pan drag to pinch zoom + pan.
+      _endCropDrag();
+      _beginPreviewPinch();
+    }
   }
 
   void _onPreviewPointerMove(PointerMoveEvent event) {
+    if (_previewPointers.containsKey(event.pointer)) {
+      _previewPointers[event.pointer] = event.localPosition;
+    }
+    if (_previewPointers.length >= 2) {
+      final points = _previewPointers.values.take(2).toList();
+      final distance = (points[1] - points[0]).distance;
+      final midpoint = (points[0] + points[1]) / 2;
+      if (_previewPinchDistance > 1.0 && distance > 1.0) {
+        final factor = (distance / _previewPinchDistance).clamp(0.7, 1.4).toDouble();
+        final panDelta = midpoint - _previewPinchMidpoint;
+        if ((factor - 1.0).abs() > 0.001) {
+          _zoomCropViewAt(midpoint, factor);
+        }
+        if (_cropViewZoom > 1.0001 && panDelta != Offset.zero) {
+          _panCropView(panDelta);
+        }
+      }
+      _previewPinchDistance = distance;
+      _previewPinchMidpoint = midpoint;
+      return;
+    }
     if (_panPointerId != event.pointer) return;
     final delta = event.position - _lastPanPosition;
     _lastPanPosition = event.position;
@@ -926,10 +975,17 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _onPreviewPointerEnd(PointerEvent event) {
+    _previewPointers.remove(event.pointer);
     if (_panPointerId == event.pointer) _panPointerId = null;
+    if (_previewPointers.length < 2) {
+      _previewPinchDistance = 0;
+      _previewPinchMidpoint = Offset.zero;
+    }
+    if (_previewPointers.isEmpty) _endCropDrag();
   }
 
   void _updateCropDrag(Offset delta) {
+    if (_previewPointers.length > 1) return;
     final start = _cropDragStart;
     if (start == null || _previewFrameSize.isEmpty) return;
     _cropDragAccum += delta;
@@ -1099,6 +1155,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         onTogglePlay: _togglePlayback,
                         onSetStartHere: _setStartHere,
                         onSetEndHere: _setEndHere,
+                        onStepBackward: () => _stepFrame(-1),
+                        onStepForward: () => _stepFrame(1),
                         onGoSegmentStart: _goToSegmentStart,
                         onGoSegmentEnd: _goToSegmentEnd,
                         onVolumeChanged: _onVolumeChanged,
@@ -1150,6 +1208,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         onTogglePlay: _togglePlayback,
                         onSetStartHere: _setStartHere,
                         onSetEndHere: _setEndHere,
+                        onStepBackward: () => _stepFrame(-1),
+                        onStepForward: () => _stepFrame(1),
                         onGoSegmentStart: _goToSegmentStart,
                         onGoSegmentEnd: _goToSegmentEnd,
                         onVolumeChanged: _onVolumeChanged,
@@ -1372,13 +1432,20 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             mapY(_edit.cropBottom),
           );
           final handles = <Widget>[];
+          final touch = Platform.isAndroid;
           void addHandle(String corner, Offset point, MouseCursor cursor) {
             if (point.dx < -0.5 || point.dx > fw + 0.5 || point.dy < -0.5 || point.dy > fh + 0.5) {
               return;
             }
+            // Touch phones need a forgiving invisible hit target; the visible
+            // square stays compact and centered inside it.
+            final hit = touch ? 44.0 : 28.0;
+            final visual = touch ? 18.0 : 12.0;
             handles.add(Positioned(
-              left: (point.dx - 6).clamp(0.0, math.max(0.0, fw - 12)).toDouble(),
-              top: (point.dy - 6).clamp(0.0, math.max(0.0, fh - 12)).toDouble(),
+              left: (point.dx - hit / 2).clamp(0.0, math.max(0.0, fw - hit)).toDouble(),
+              top: (point.dy - hit / 2).clamp(0.0, math.max(0.0, fh - hit)).toDouble(),
+              width: hit,
+              height: hit,
               child: MouseRegion(
                 cursor: cursor,
                 child: GestureDetector(
@@ -1387,14 +1454,18 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                   onPanUpdate: (details) => _updateCropDrag(details.delta),
                   onPanEnd: (_) => _endCropDrag(),
                   onPanCancel: _endCropDrag,
-                  child: Container(
-                    width: 12,
-                    height: 12,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(2),
-                      border: Border.all(color: ClipColors.accent, width: 1.6),
-                      boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4)],
+                  child: Center(
+                    child: IgnorePointer(
+                      child: Container(
+                        width: visual,
+                        height: visual,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(touch ? 3 : 2),
+                          border: Border.all(color: ClipColors.accent, width: touch ? 2.2 : 1.6),
+                          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4)],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1402,8 +1473,8 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             ));
           }
           void addEdgeHandle(String edge, MouseCursor cursor) {
-            const thickness = 10.0;
-            const clearance = 9.0;
+            final thickness = touch ? 28.0 : 10.0;
+            final clearance = touch ? 28.0 : 9.0;
             final horizontalEdge = edge == 'top' || edge == 'bottom';
             final double edgeWidth;
             final double edgeHeight;
@@ -1429,8 +1500,10 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                   .clamp(thickness / 2, math.max(thickness / 2, fw - thickness / 2))
                   .toDouble() - thickness / 2;
             }
-            final gripWidth = horizontalEdge ? math.min(28.0, edgeWidth) : 4.0;
-            final gripHeight = horizontalEdge ? 4.0 : math.min(28.0, edgeHeight);
+            final gripThickness = touch ? 6.0 : 4.0;
+            final gripLength = touch ? 42.0 : 28.0;
+            final gripWidth = horizontalEdge ? math.min(gripLength, edgeWidth) : gripThickness;
+            final gripHeight = horizontalEdge ? gripThickness : math.min(gripLength, edgeHeight);
             handles.add(Positioned(
               left: edgeLeft,
               top: edgeTop,
@@ -1530,7 +1603,11 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                             cursor: SystemMouseCursors.grab,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onPanUpdate: (details) => _panCropView(details.delta),
+                              onPanUpdate: (details) {
+                                if (_previewPointers.length <= 1) {
+                                  _panCropView(details.delta);
+                                }
+                              },
                             ),
                           ),
                         ),
@@ -1612,19 +1689,21 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                               color: const Color(0xB30B0F16),
                               borderRadius: BorderRadius.circular(3),
                               border: Border.all(
-                                color: _previewSynced
+                                color: _previewSynced && !_previewFailed
                                     ? const Color(0xFF62D19A).withValues(alpha: 0.7)
                                     : const Color(0xFFFFB74D).withValues(alpha: 0.7),
                               ),
                             ),
                             alignment: Alignment.center,
-                            child: _previewSynced
-                                ? const Icon(Icons.check_rounded, size: 15, color: Color(0xFF62D19A))
-                                : const SizedBox(
-                                    width: 12,
-                                    height: 12,
-                                    child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFFFB74D)),
-                                  ),
+                            child: _previewFailed && !_playing
+                                ? const Icon(Icons.error_outline_rounded, size: 15, color: Color(0xFFFFB74D))
+                                : _previewSynced
+                                    ? const Icon(Icons.check_rounded, size: 15, color: Color(0xFF62D19A))
+                                    : const SizedBox(
+                                        width: 12,
+                                        height: 12,
+                                        child: CircularProgressIndicator(strokeWidth: 1.8, color: Color(0xFFFFB74D)),
+                                      ),
                           ),
                         ),
                       ),
@@ -1709,7 +1788,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 6),
             Text(
-              S.editCropHint,
+              Platform.isAndroid ? S.editCropHintMobile : S.editCropHint,
               style: const TextStyle(fontSize: 10.8, color: ClipColors.muted, height: 1.32, fontWeight: FontWeight.w500),
             ),
             const SizedBox(height: 10),
@@ -1726,7 +1805,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 6),
             Text(
-              S.editTimelineHint,
+              Platform.isAndroid ? S.editTimelineHintMobile : S.editTimelineHint,
               style: const TextStyle(fontSize: 10.4, color: ClipColors.muted, height: 1.3, fontWeight: FontWeight.w500),
             ),
             const SizedBox(height: 10),
@@ -1837,6 +1916,8 @@ class _TimelineEditor extends StatefulWidget {
     required this.onTogglePlay,
     required this.onSetStartHere,
     required this.onSetEndHere,
+    required this.onStepBackward,
+    required this.onStepForward,
     required this.onGoSegmentStart,
     required this.onGoSegmentEnd,
     required this.onVolumeChanged,
@@ -1858,6 +1939,8 @@ class _TimelineEditor extends StatefulWidget {
   final VoidCallback onTogglePlay;
   final VoidCallback onSetStartHere;
   final VoidCallback onSetEndHere;
+  final VoidCallback onStepBackward;
+  final VoidCallback onStepForward;
   final VoidCallback onGoSegmentStart;
   final VoidCallback onGoSegmentEnd;
   final ValueChanged<double> onVolumeChanged;
@@ -1882,6 +1965,9 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   int? _scrollbarPointer;
   double _scrollbarLastX = 0;
   int? _rulerPointer;
+  final Map<int, Offset> _timelinePointers = {};
+  double _timelinePinchDistance = 0;
+  Offset _timelinePinchMidpoint = Offset.zero;
 
   double get _duration => math.max(0.1, widget.media.durationSeconds);
   double get _minPps => _viewportWidth / _duration;
@@ -1910,7 +1996,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   /// trim boundaries never disagree for a frame. When the mouse is near the
   /// playhead, the playhead is the anchor (magnetic), which makes deep zooming
   /// around it predictable instead of magnifying a small cursor offset.
-  void _zoomAt(double focalX, double factor) {
+  void _zoomAt(double focalX, double factor, {bool magnet = true}) {
     if (_viewportWidth <= 0 || _pps <= 0 || !factor.isFinite || factor <= 0) return;
     final oldPps = _pps;
     final newPps = (oldPps * factor).clamp(_minPps, _maxPps).toDouble();
@@ -1921,7 +2007,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
     double anchorX;
     double anchorTime;
     const playheadMagnetPx = 72.0;
-    if (playX >= -1 && playX <= _viewportWidth + 1 && (x - playX).abs() <= playheadMagnetPx) {
+    if (magnet && playX >= -1 && playX <= _viewportWidth + 1 && (x - playX).abs() <= playheadMagnetPx) {
       anchorX = playX.clamp(0.0, _viewportWidth).toDouble();
       anchorTime = playhead;
     } else {
@@ -1964,6 +2050,60 @@ class _TimelineEditorState extends State<_TimelineEditor> {
       _zoomAt(event.localPosition.dx, factor);
     } else if (event is PointerScaleEvent) {
       _zoomAt(event.localPosition.dx, event.scale.clamp(0.7, 1.4).toDouble());
+    }
+  }
+
+  void _beginTimelinePinch() {
+    if (_timelinePointers.length < 2) return;
+    final points = _timelinePointers.values.take(2).toList();
+    _timelinePinchDistance = (points[1] - points[0]).distance;
+    _timelinePinchMidpoint = (points[0] + points[1]) / 2;
+  }
+
+  void _onTimelinePointerDown(PointerDownEvent event) {
+    _timelinePointers[event.pointer] = event.localPosition;
+    if (_timelinePointers.length == 2) {
+      // Two fingers: cancel any in-flight single-finger scrub/trim/scrollbar
+      // drag and switch to pinch zoom + horizontal pan.
+      if (_rulerPointer != null) {
+        _rulerPointer = null;
+        widget.onPlayheadEnd();
+      }
+      _scrollbarPointer = null;
+      _draggingStart = false;
+      _draggingEnd = false;
+      _beginTimelinePinch();
+    }
+  }
+
+  void _onTimelinePointerMove(PointerMoveEvent event) {
+    if (_timelinePointers.containsKey(event.pointer)) {
+      _timelinePointers[event.pointer] = event.localPosition;
+    }
+    if (_timelinePointers.length >= 2) {
+      final points = _timelinePointers.values.take(2).toList();
+      final distance = (points[1] - points[0]).distance;
+      final midpoint = (points[0] + points[1]) / 2;
+      if (_timelinePinchDistance > 1.0 && distance > 1.0) {
+        final factor = (distance / _timelinePinchDistance).clamp(0.7, 1.4).toDouble();
+        final panDx = midpoint.dx - _timelinePinchMidpoint.dx;
+        if ((factor - 1.0).abs() > 0.001) {
+          _zoomAt(midpoint.dx, factor, magnet: false);
+        }
+        if (panDx.abs() > 0.01) {
+          _panByPixels(-panDx);
+        }
+      }
+      _timelinePinchDistance = distance;
+      _timelinePinchMidpoint = midpoint;
+    }
+  }
+
+  void _onTimelinePointerEnd(PointerEvent event) {
+    _timelinePointers.remove(event.pointer);
+    if (_timelinePointers.length < 2) {
+      _timelinePinchDistance = 0;
+      _timelinePinchMidpoint = Offset.zero;
     }
   }
 
@@ -2028,6 +2168,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   }
 
   void _onScrollbarPointerDown(PointerDownEvent event) {
+    if (_timelinePointers.isNotEmpty) return;
     final vw = _viewportWidth;
     final max = _maxScrollOffset;
     if (vw <= 0 || max <= 0.5) return;
@@ -2043,6 +2184,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
   }
 
   void _onScrollbarPointerMove(PointerMoveEvent event) {
+    if (_timelinePointers.length > 1) return;
     if (_scrollbarPointer != event.pointer) return;
     final dx = event.localPosition.dx - _scrollbarLastX;
     _scrollbarLastX = event.localPosition.dx;
@@ -2064,14 +2206,29 @@ class _TimelineEditorState extends State<_TimelineEditor> {
               tooltip: widget.playing ? S.editPause : S.editPlay,
               onTap: widget.onTogglePlay,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 4),
+            IconAction(
+              icon: Icons.chevron_left_rounded,
+              tooltip: S.editPrevFrame,
+              size: 30,
+              iconSize: 22,
+              onPressed: widget.onStepBackward,
+            ),
+            IconAction(
+              icon: Icons.chevron_right_rounded,
+              tooltip: S.editNextFrame,
+              size: 30,
+              iconSize: 22,
+              onPressed: widget.onStepForward,
+            ),
+            const SizedBox(width: 4),
             Expanded(
               child: Text(
                 '${formatEditTime(playhead)} / ${formatEditTime(_duration)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 11.8,
+                  fontSize: 11.4,
                   fontWeight: FontWeight.w700,
                   color: ClipColors.text,
                   fontFeatures: [FontFeature.tabularFigures()],
@@ -2412,6 +2569,10 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                 return Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerSignal: _onPointerSignal,
+                  onPointerDown: _onTimelinePointerDown,
+                  onPointerMove: _onTimelinePointerMove,
+                  onPointerUp: _onTimelinePointerEnd,
+                  onPointerCancel: _onTimelinePointerEnd,
                   child: ClipRect(
                     child: Stack(
                       fit: StackFit.expand,
@@ -2451,6 +2612,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                                 behavior: HitTestBehavior.opaque,
                                 onPointerDown: (event) {
                                   if ((event.buttons & kPrimaryButton) == 0) return;
+                                  if (_timelinePointers.isNotEmpty) return;
                                   if (_rulerPointer != null) return;
                                   _rulerPointer = event.pointer;
                                   widget.onPlayheadStart();
@@ -2459,6 +2621,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                                   );
                                 },
                                 onPointerMove: (event) {
+                                  if (_timelinePointers.length > 1) return;
                                   if (_rulerPointer != event.pointer) return;
                                   widget.onPlayhead(
                                     (event.localPosition.dx / _pps).clamp(0.0, _duration).toDouble(),
@@ -2518,6 +2681,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                             height: thumbHeight + 6,
                             width: handleWidth,
                             onStart: () {
+                              if (_timelinePointers.isNotEmpty) return;
                               _draggingStart = true;
                               _draggingEnd = false;
                               _dragTrimStart = trimStart;
@@ -2525,6 +2689,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                               _dragValue = trimStart;
                             },
                             onUpdate: (delta) {
+                              if (_timelinePointers.length > 1) return;
                               if (!_draggingStart) return;
                               _dragValue = (_dragValue + delta / _pps).clamp(0.0, math.max(0.0, _dragTrimEnd - 0.05)).toDouble();
                               widget.onTrimChanged(_dragValue, _dragTrimEnd);
@@ -2539,6 +2704,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                             height: thumbHeight + 6,
                             width: handleWidth,
                             onStart: () {
+                              if (_timelinePointers.isNotEmpty) return;
                               _draggingEnd = true;
                               _draggingStart = false;
                               _dragTrimStart = trimStart;
@@ -2546,6 +2712,7 @@ class _TimelineEditorState extends State<_TimelineEditor> {
                               _dragValue = trimEnd;
                             },
                             onUpdate: (delta) {
+                              if (_timelinePointers.length > 1) return;
                               if (!_draggingEnd) return;
                               _dragValue = (_dragValue + delta / _pps).clamp(math.min(_duration, _dragTrimStart + 0.05), _duration).toDouble();
                               widget.onTrimChanged(_dragTrimStart, _dragValue);

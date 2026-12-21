@@ -15,11 +15,13 @@
 #   WORK_DIR          cache/build folder (default: .android_ffmpeg_build in repo)
 #   FFMPEG_VERSION    FFmpeg release (default: 8.1.4)
 #   X264_ARCHIVE_URL  x264 source archive (default: videolan master tarball)
+#   DAV1D_VERSION     dav1d source version (default: 1.5.1)
+#   DAV1D_ARCHIVE_URL dav1d source archive
 #   OUT_DIR           output jniLibs directory (default: android/app/src/main/jniLibs)
 #
-# Build dependencies: make, gcc/g++, nasm (x86_64), bzip2, xz-utils, curl, tar.
-# On Ubuntu/Debian:
-#   sudo apt-get install -y build-essential nasm bzip2 xz-utils curl pkg-config
+# Build dependencies: make, gcc/g++, nasm (x86_64), bzip2, xz-utils, curl, tar,
+# meson, ninja-build, pkg-config. On Ubuntu/Debian:
+#   sudo apt-get install -y build-essential nasm bzip2 xz-utils curl pkg-config meson ninja-build
 
 set -euo pipefail
 
@@ -36,6 +38,8 @@ WORK_DIR="${WORK_DIR:-$ROOT/.android_ffmpeg_build}"
 OUT_DIR="${OUT_DIR:-$ROOT/android/app/src/main/jniLibs}"
 FFMPEG_VERSION="${FFMPEG_VERSION:-8.1.4}"
 X264_ARCHIVE_URL="${X264_ARCHIVE_URL:-https://code.videolan.org/videolan/x264/-/archive/master/x264-master.tar.bz2}"
+DAV1D_VERSION="${DAV1D_VERSION:-1.5.1}"
+DAV1D_ARCHIVE_URL="${DAV1D_ARCHIVE_URL:-https://code.videolan.org/videolan/dav1d/-/archive/$DAV1D_VERSION/dav1d-$DAV1D_VERSION.tar.bz2}"
 
 HOST_TAG="linux-x86_64"
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
@@ -48,6 +52,7 @@ fi
 mkdir -p "$WORK_DIR" "$OUT_DIR"
 FFMPEG_SRC="$WORK_DIR/ffmpeg-$FFMPEG_VERSION"
 X264_SRC="$WORK_DIR/x264-master"
+DAV1D_SRC="$WORK_DIR/dav1d-$DAV1D_VERSION"
 
 if [ ! -d "$FFMPEG_SRC" ]; then
     if [ ! -f "$WORK_DIR/ffmpeg-$FFMPEG_VERSION.tar.xz" ]; then
@@ -63,6 +68,13 @@ if [ ! -d "$X264_SRC" ]; then
         curl -fL --retry 3 -o "$WORK_DIR/x264-master.tar.bz2" "$X264_ARCHIVE_URL"
     fi
     tar -xjf "$WORK_DIR/x264-master.tar.bz2" -C "$WORK_DIR"
+fi
+if [ ! -d "$DAV1D_SRC" ]; then
+    if [ ! -f "$WORK_DIR/dav1d-$DAV1D_VERSION.tar.bz2" ]; then
+        echo "Downloading dav1d $DAV1D_VERSION..."
+        curl -fL --retry 3 -o "$WORK_DIR/dav1d-$DAV1D_VERSION.tar.bz2" "$DAV1D_ARCHIVE_URL"
+    fi
+    tar -xjf "$WORK_DIR/dav1d-$DAV1D_VERSION.tar.bz2" -C "$WORK_DIR"
 fi
 
 for ABI in $ABIS; do
@@ -120,12 +132,44 @@ for ABI in $ABIS; do
         make install
     )
 
+    echo "=== [$ABI] building dav1d (software AV1 decoder) ==="
+    rm -rf "$WORK_DIR/dav1d-build-$ABI"
+    cat > "$WORK_DIR/dav1d-cross-$ABI.txt" <<EOF
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+ar = '$AR'
+strip = '$STRIP'
+pkgconfig = 'pkg-config'
+
+[host_machine]
+system = 'android'
+cpu_family = '$FF_ARCH'
+cpu = '$FF_ARCH'
+endian = 'little'
+
+[properties]
+sys_root = '$SYSROOT'
+EOF
+    meson setup "$WORK_DIR/dav1d-build-$ABI" "$DAV1D_SRC" \
+        --cross-file "$WORK_DIR/dav1d-cross-$ABI.txt" \
+        --prefix="$PREFIX/dav1d" \
+        --buildtype=release \
+        --default-library=static \
+        -Denable_tools=false \
+        -Denable_tests=false \
+        -Denable_examples=false \
+        -Denable_asm=true \
+        -Denable_docs=false
+    ninja -C "$WORK_DIR/dav1d-build-$ABI"
+    ninja -C "$WORK_DIR/dav1d-build-$ABI" install
+
     echo "=== [$ABI] building ffmpeg + ffprobe ==="
     rm -rf "$WORK_DIR/ffmpeg-build-$ABI"
     mkdir -p "$WORK_DIR/ffmpeg-build-$ABI"
     (
         cd "$WORK_DIR/ffmpeg-build-$ABI"
-        PKG_CONFIG_PATH="$PREFIX/x264/lib/pkgconfig" \
+        PKG_CONFIG_PATH="$PREFIX/x264/lib/pkgconfig:$PREFIX/dav1d/lib/pkgconfig" \
         "$FFMPEG_SRC/configure" \
             --prefix="$PREFIX/ffmpeg" \
             --target-os=android \
@@ -141,8 +185,8 @@ for ABI in $ABIS; do
             --sysroot="$SYSROOT" \
             --pkg-config="$(command -v pkg-config)" \
             --pkg-config-flags="--static" \
-            --extra-cflags="-O2 -fPIC -I$PREFIX/x264/include" \
-            --extra-ldflags="-L$PREFIX/x264/lib" \
+            --extra-cflags="-O2 -fPIC -I$PREFIX/x264/include -I$PREFIX/dav1d/include" \
+            --extra-ldflags="-L$PREFIX/x264/lib -L$PREFIX/dav1d/lib" \
             --enable-static \
             --disable-shared \
             --disable-x86asm \
@@ -153,10 +197,11 @@ for ABI in $ABIS; do
             --enable-small \
             --enable-gpl \
             --enable-libx264 \
+            --enable-libdav1d \
             --enable-protocol=file,pipe \
             --enable-demuxer=mov,matroska,avi,mpegts,flv,ogg,mp3,wav,aac,flac,mjpeg,image2 \
             --enable-muxer=mp4,mov,null,image2,image2pipe,mjpeg \
-            --enable-decoder=h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video,mjpeg,aac,mp3,opus,vorbis,flac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le \
+            --enable-decoder=h264,hevc,libdav1d,vp8,vp9,mpeg4,mpeg2video,mjpeg,aac,mp3,opus,vorbis,flac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le \
             --enable-encoder=libx264,aac,mjpeg \
             --enable-parser=h264,hevc,av1,vp8,vp9,mpeg4video,mpegvideo,mjpeg,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3 \
             --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \

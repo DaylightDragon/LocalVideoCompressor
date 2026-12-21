@@ -168,6 +168,7 @@ class ConfigStore {
     AppConfig defaults() => AppConfig(
           outputFolder: defaultOutput,
           favoriteFolders: defaultFavoriteFolders(),
+          mobileDefaultVolumeMigrated: Platform.isAndroid,
         );
 
     try {
@@ -188,9 +189,19 @@ class ConfigStore {
       _ensureFolders(cfg);
       // Persist the new schema immediately when an old config was upgraded in
       // place (legacy sourceFolder or missing favourites/lastOpenedFolder).
-      final needsRewrite = map.containsKey('sourceFolder') ||
+      var needsRewrite = map.containsKey('sourceFolder') ||
           !map.containsKey('favoriteFolders') ||
           !map.containsKey('lastOpenedFolder');
+      // Android 1.9.x used the desktop 10% preview volume default. Upgrade
+      // untouched configs once to the phone-friendly 50% default (custom
+      // values are preserved).
+      if (Platform.isAndroid && !cfg.mobileDefaultVolumeMigrated) {
+        if ((cfg.previewVolume - kDefaultPreviewVolume).abs() < 0.001) {
+          cfg.previewVolume = defaultPreviewVolume();
+        }
+        cfg.mobileDefaultVolumeMigrated = true;
+        needsRewrite = true;
+      }
       if (needsRewrite) {
         try {
           save(cfg);

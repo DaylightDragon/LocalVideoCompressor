@@ -990,6 +990,10 @@ class AppStrings {
         'Тяните рамку, чтобы двигать, углы или стороны — чтобы менять размер. Колесо мыши над кадром — масштаб, средняя или правая кнопка мыши — сдвиг вида.',
         'Drag the rectangle to move it; drag its corners or edges to resize. Mouse wheel over the frame zooms the view; middle or right mouse button drags it.',
       );
+  String get editCropHintMobile => _t(
+        'Тяните рамку, чтобы двигать, углы или стороны — чтобы менять размер. Двумя пальцами по превью — масштаб и сдвиг вида.',
+        'Drag the rectangle to move it; drag its corners or edges to resize. Pinch with two fingers over the preview to zoom and pan.',
+      );
   String editCropSummary(String value) => _t('Кадр: $value', 'Frame: $value');
   String get editSegmentStart => _t('Начало здесь', 'Start here');
   String get editSegmentEnd => _t('Конец здесь', 'End here');
@@ -1018,15 +1022,23 @@ class AppStrings {
   String get editZoomOut => _t('Отдалить таймлайн', 'Zoom timeline out');
   String get editZoomIn => _t('Приблизить таймлайн', 'Zoom timeline in');
   String get editZoomFit => _t('Весь таймлайн', 'Full timeline');
+  String get editPrevFrame => _t('Предыдущий кадр', 'Previous frame');
+  String get editNextFrame => _t('Следующий кадр', 'Next frame');
   String get editSyncingFrame => _t('Синхронизация кадра…', 'Syncing frame…');
   String get editFrameSynced =>
       _t('Кадр совпадает с плейхедом', 'Frame matches the playhead');
+  String get editFrameUnavailable =>
+      _t('Не удалось получить кадр', 'Could not extract frame');
   String editSegmentSummary(String value) => _t('Участок: $value', 'Segment: $value');
   String editDurationOfSource(String effective, String source) =>
       _t('$effective (из $source)', '$effective (of $source)');
   String get editTimelineHint => _t(
         'Клик или перетаскивание по линейке двигают плейхед; края участка можно тянуть. Колесо мыши — масштаб таймлайна, Shift+колесо — прокрутка. Пробел — воспроизведение, стрелки ←/→ и , . — шаг по кадрам.',
         'Click or drag the ruler to move the playhead; drag the segment edges to trim. Mouse wheel zooms the timeline, Shift+wheel scrolls. Space toggles playback; Left/Right arrows and , . step by frame.',
+      );
+  String get editTimelineHintMobile => _t(
+        'Проведите по линейке, чтобы двигать плейхед; края участка можно тянуть. Двумя пальцами по таймлайну — масштаб и прокрутка; кнопки ◀ ▶ — шаг по кадрам.',
+        'Drag the ruler to move the playhead; drag the segment edges to trim. Pinch the timeline with two fingers to zoom and scroll; ◀ ▶ buttons step by frame.',
       );
 
   // ---- Units, numbers, dates ------------------------------------------------
