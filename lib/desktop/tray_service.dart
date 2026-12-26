@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:tray_manager/tray_manager.dart';
 
 import '../app_controller.dart';
@@ -28,13 +30,35 @@ class TrayService with TrayListener {
   static const _keyAutostart = 'autostart';
   static const _keyExit = 'exit';
 
+  static const MethodChannel _trayChannel = MethodChannel('tray_manager');
+  // Stable StatusNotifierItem id on Linux. tray_manager 0.5.3 passes a random
+  // shortid to app_indicator_new, and KDE Plasma stores the per-application
+  // tray visibility ("Always show" etc.) keyed by this id — so a random id
+  // made the setting reset on every launch.
+  static const String _linuxTrayId = 'videocompressor';
+
   Future<void> init() async {
     trayManager.addListener(this);
     try {
       // tray_manager expects .ico on Windows and .png on macOS/Linux.
       final iconPath = Platform.isWindows ? 'assets/icons/tray_icon.ico' : 'assets/icons/tray_icon.png';
-      await trayManager.setIcon(iconPath);
-      await trayManager.setToolTip(S.trayTooltip(controller.hotkeyDisplay));
+      if (Platform.isLinux) {
+        final resolvedIcon = p.joinAll([
+          p.dirname(Platform.resolvedExecutable),
+          'data/flutter_assets',
+          iconPath,
+        ]);
+        await _trayChannel.invokeMethod('setIcon', {
+          'id': _linuxTrayId,
+          'iconPath': resolvedIcon,
+          'isTemplate': false,
+          'iconPosition': 'left',
+          'iconSize': 18,
+        });
+      } else {
+        await trayManager.setIcon(iconPath);
+        await trayManager.setToolTip(S.trayTooltip(controller.hotkeyDisplay));
+      }
     } catch (error) {
       log.error('tray icon init failed', error);
     }
