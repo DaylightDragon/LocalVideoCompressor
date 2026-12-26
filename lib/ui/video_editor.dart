@@ -3118,7 +3118,12 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
                   child: scrollable
-                      ? SingleChildScrollView(child: body)
+                      ? SingleChildScrollView(
+                          // Reserve a gutter so the overlay scrollbar never
+                          // covers track buttons, fields or hint text.
+                          padding: const EdgeInsets.only(right: 14, bottom: 4),
+                          child: body,
+                        )
                       : body,
                 ),
               ),

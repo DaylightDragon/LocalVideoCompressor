@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.13] - 2026-12-26
+
+### Fixed
+- Side panel (frame and audio tabs) now reserves a right gutter inside the
+  scroll view, so the overlay scrollbar no longer covers track M/S buttons,
+  gain fields or hint text.
+
 ## [1.9.12] - 2026-12-26
 
 ### Added
