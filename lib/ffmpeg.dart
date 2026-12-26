@@ -193,13 +193,29 @@ class MediaProbe {
     if (fps <= 0 || !fps.isFinite) fps = 30;
     fps = fps.clamp(1.0, 240.0);
 
-    Map<String, dynamic>? audio;
+    final audioTracks = <AudioTrackInfo>[];
     for (final stream in streams) {
-      if (stream['codec_type'] == 'audio') {
-        audio = stream;
-        break;
-      }
+      if (stream['codec_type'] != 'audio') continue;
+      final tagsRaw = stream['tags'];
+      final tags = tagsRaw is Map
+          ? Map<String, dynamic>.from(tagsRaw)
+          : const <String, dynamic>{};
+      String tagText(String key) => '${tags[key] ?? ''}'.trim();
+      final bitrateRaw = _toInt(stream['bit_rate']) ??
+          int.tryParse('${tags['BPS'] ?? ''}') ??
+          0;
+      audioTracks.add(AudioTrackInfo(
+        audioIndex: audioTracks.length,
+        streamIndex: _toInt(stream['index']) ?? audioTracks.length,
+        codec: '${stream['codec_name'] ?? 'audio'}',
+        channels: _toInt(stream['channels']) ?? 0,
+        sampleRate: _toInt(stream['sample_rate']) ?? 0,
+        bitrateKbps: (bitrateRaw / 1000).round(),
+        language: tagText('language'),
+        title: tagText('title'),
+      ));
     }
+    final audio = audioTracks.isEmpty ? null : audioTracks.first;
 
     final fileSize = _toInt(format['size']) ?? await File(path).length();
     return MediaInfo(
@@ -210,12 +226,11 @@ class MediaProbe {
       height: height,
       fps: fps,
       videoCodec: '${video['codec_name'] ?? 'unknown'}',
-      hasAudio: audio != null,
-      audioChannels: audio == null ? 0 : (_toInt(audio['channels']) ?? 0),
-      audioSampleRate: audio == null ? 0 : (_toInt(audio['sample_rate']) ?? 0),
-      sourceAudioKbps: audio == null
-          ? 0
-          : (((_toInt(audio['bit_rate']) ?? 0) / 1000).round()),
+      hasAudio: audioTracks.isNotEmpty,
+      audioChannels: audio?.channels ?? 0,
+      audioSampleRate: audio?.sampleRate ?? 0,
+      sourceAudioKbps: audio?.bitrateKbps ?? 0,
+      audioTracks: audioTracks,
     );
   }
 }
@@ -304,13 +319,28 @@ class CompressionPlanner {
           )
         : null;
 
+    final audioMix = <AudioMixTrack>[];
+    if (media.hasAudio) {
+      final audioEdit = edit ?? VideoEdit.empty;
+      for (final track in media.allAudioTracks) {
+        if (!audioEdit.isAudioTrackAudible(track.audioIndex)) continue;
+        final rawGain = audioEdit.audioTrackState(track.audioIndex).gainDb;
+        final gain = rawGain.clamp(kMinAudioGainDb, kMaxAudioGainDb).toDouble();
+        audioMix.add(AudioMixTrack(
+          audioIndex: track.audioIndex,
+          gainDb: gain.abs() < 0.0005 ? 0.0 : gain,
+        ));
+      }
+    }
+    final hasAudio = audioMix.isNotEmpty;
+
     final limit = limitBytes(targetMB);
     final budget = (limit * _containerHeadroom * bitrateScale.clamp(0.05, 1.0)).floor();
     final totalKbps = budget * 8.0 / durationSeconds / 1000.0;
 
     var audioKbps = 0;
     var audioRequestedKbps = 0;
-    if (media.hasAudio) {
+    if (hasAudio) {
       switch (audioMode) {
         case AudioQualityMode.auto:
           audioRequestedKbps = preferredAudioKbps.clamp(32, 320);
@@ -412,7 +442,8 @@ class CompressionPlanner {
       audioKbps: audioKbps,
       audioRequestedKbps: audioRequestedKbps,
       audioSourceKbps: media.sourceAudioKbps,
-      hasAudio: media.hasAudio,
+      hasAudio: hasAudio,
+      audioTracks: audioMix,
       bitsPerPixel: actualBpp,
       cropFilter: cropFilter,
       canvasComposition: canvasComposition,
@@ -508,6 +539,56 @@ class CompressionPlanner {
         '$tail';
   }
 
+  static String _audioGainFilter(double gainDb) =>
+      'volume=${_ffNumber(gainDb.clamp(kMinAudioGainDb, kMaxAudioGainDb).toDouble())}dB';
+
+  /// Audio filter graph for gain/mixdown, or null when the single audible
+  /// track can be mapped directly without processing. Outputs `[aout]`.
+  static String? buildAudioFilterGraph(CompressionPlan plan) {
+    final tracks = plan.audioTracks;
+    if (tracks.isEmpty) return null;
+    final needsFilter =
+        tracks.length > 1 || tracks.first.gainDb.abs() > 0.0005;
+    if (!needsFilter) return null;
+    if (tracks.length == 1) {
+      final track = tracks.first;
+      return '[0:a:${track.audioIndex}]'
+          '${_audioGainFilter(track.gainDb)}[aout]';
+    }
+    final chains = <String>[];
+    final labels = <String>[];
+    for (var i = 0; i < tracks.length; i++) {
+      final track = tracks[i];
+      final filters = <String>[
+        'aresample=48000',
+        'aformat=sample_fmts=fltp:channel_layouts=stereo',
+        if (track.gainDb.abs() > 0.0005) _audioGainFilter(track.gainDb),
+      ];
+      chains.add('[0:a:${track.audioIndex}]${filters.join(',')}[a$i]');
+      labels.add('[a$i]');
+    }
+    chains.add(
+      '${labels.join()}amix=inputs=${tracks.length}:duration=longest:'
+      'dropout_transition=0:normalize=0[aout]',
+    );
+    return chains.join(';');
+  }
+
+  /// Combined video (canvas/simple filters) + audio filter graph for an
+  /// encode pass. Returns null when neither side needs filter_complex.
+  static String? buildComplexFilterGraph(CompressionPlan plan) {
+    final parts = <String>[];
+    final audio = buildAudioFilterGraph(plan);
+    if (plan.canvasComposition != null) {
+      parts.add(buildCanvasFilterGraph(plan));
+    } else if (audio != null && plan.videoFilters.isNotEmpty) {
+      parts.add('[0:v]${plan.videoFilters.join(',')}[vout]');
+    }
+    if (audio != null) parts.add(audio);
+    if (parts.isEmpty) return null;
+    return parts.join(';');
+  }
+
   /// Caps the height at [maxHeight] (never upscaling) and keeps the source
   /// aspect ratio with even width/height for yuv420p. Works for any aspect:
   /// the width is derived from the source ratio rather than a 16:9 box, so
@@ -589,6 +670,12 @@ MediaInfo applySourceAudioKbpsHint(MediaInfo media, int? hintKbps) {
     audioChannels: media.audioChannels,
     audioSampleRate: media.audioSampleRate,
     sourceAudioKbps: hintKbps,
+    audioTracks: [
+      for (final track in media.audioTracks)
+        track.audioIndex == 0 && track.bitrateKbps <= 0
+            ? track.copyWith(bitrateKbps: hintKbps)
+            : track,
+    ],
   );
 }
 
@@ -797,6 +884,10 @@ class CompressionService {
     final canvasGraph = plan.canvasComposition == null
         ? null
         : CompressionPlanner.buildCanvasFilterGraph(plan);
+    final audioGraph = CompressionPlanner.buildAudioFilterGraph(plan);
+    final complexGraph = CompressionPlanner.buildComplexFilterGraph(plan);
+    final videoInComplex =
+        canvasGraph != null || (audioGraph != null && filters.isNotEmpty);
     final args = <String>[
       '-hide_banner',
       '-y',
@@ -809,13 +900,20 @@ class CompressionService {
       if (plan.trimmed && plan.trimStart > 0.0005) ...['-ss', plan.trimStart.toStringAsFixed(3)],
       '-i',
       inputPath,
-      if (canvasGraph != null) ...['-filter_complex', canvasGraph, '-map', '[vout]'] else ...['-map', '0:v:0'],
+      if (complexGraph != null) ...['-filter_complex', complexGraph],
+      if (videoInComplex) ...['-map', '[vout]'] else ...['-map', '0:v:0'],
       // Pass 1 maps audio too, so both passes have the same output stream
       // layout. FFmpeg can derive the passlog suffix from output stream count;
       // a video-only pass 1 wrote `x264pass-0.log` while a pass 2 with audio
       // looked for `x264pass-1.log` (newer FFmpeg builds) and failed with
       // "Error reading log file ... for pass-2 encoding".
-      if (plan.hasAudio) ...['-map', '0:a:0?'],
+      if (plan.hasAudio)
+        ...[
+          '-map',
+          audioGraph != null
+              ? '[aout]'
+              : '0:a:${plan.audioTracks.isEmpty ? 0 : plan.audioTracks.first.audioIndex}?',
+        ],
       '-sn',
       '-dn',
       '-map_metadata',
@@ -836,7 +934,7 @@ class CompressionService {
       'yuv420p',
       '-profile:v',
       'high',
-      if (canvasGraph == null && filters.isNotEmpty) ...['-vf', filters.join(',')],
+      if (!videoInComplex && filters.isNotEmpty) ...['-vf', filters.join(',')],
     ];
 
     if (plan.hasAudio) {

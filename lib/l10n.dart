@@ -1042,6 +1042,40 @@ class AppStrings {
       );
   String get editCanvasDarken => _t('Затемнение', 'Darken');
   String get editCanvasSaturation => _t('Насыщенность', 'Saturation');
+  String get editTabFrame => _t('Кадр', 'Frame');
+  String get editTabFrameTooltip =>
+      _t('Кадр, кроп и холст', 'Frame, crop and canvas');
+  String get editTabAudio => _t('Аудио', 'Audio');
+  String get editTabAudioTooltip =>
+      _t('Звуковые дорожки', 'Audio tracks');
+  String get editAudioTitle => _t('Звуковые дорожки', 'Audio tracks');
+  String get editAudioNoTracks => _t(
+        'В этом видео нет звуковых дорожек.',
+        'This video has no audio tracks.',
+      );
+  String editAudioTrackTitle(int number) =>
+      _t('Дорожка $number', 'Track $number');
+  String get editAudioMuteOn => _t('Заглушить дорожку', 'Mute track');
+  String get editAudioMuteOff => _t('Включить дорожку', 'Unmute track');
+  String get editAudioSoloOn =>
+      _t('Соло: только эта дорожка', 'Solo: only this track');
+  String get editAudioSoloOff => _t('Снять соло', 'Unsolo track');
+  String get editAudioGain => _t('Усиление', 'Gain');
+  String get editAudioReset => _t('Сбросить звук', 'Reset audio');
+  String editAudioMixSummary(int active, int total) =>
+      _t('В миксе: $active из $total', 'In mix: $active of $total');
+  String get editAudioHint => _t(
+        'M — заглушить дорожку, S — оставить только эту. Включённые дорожки смешиваются в один звук при сжатии; gain задаётся в дБ.',
+        'M mutes a track, S makes it the only audible one. Enabled tracks are mixed into one audio stream on compression; gain is in dB.',
+      );
+  String get editAudioPreviewHint => _t(
+        'Предпросмотр играет первую включённую (или соло) дорожку с её gain; в итоговый файл попадают все включённые дорожки.',
+        'Preview plays the first audible (or soloed) track with its gain; the output mixes all enabled tracks.',
+      );
+  String get editAudioDefaultHint => _t(
+        'По умолчанию в экспорт идёт первая дорожка — остальные показаны заглушёнными.',
+        'By default only the first track is exported — further tracks start muted.',
+      );
   String get editSegmentStart => _t('Начало здесь', 'Start here');
   String get editSegmentEnd => _t('Конец здесь', 'End here');
   String get editGoSegmentStart =>

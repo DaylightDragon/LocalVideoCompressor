@@ -607,6 +607,136 @@ void main() {
     expect(ambientGraph, contains('eq=brightness=-0.300:saturation=1.000'));
   });
 
+  test('audio track mute/solo/gain builds FFmpeg mix filter graph', () {
+    const tracks = [
+      AudioTrackInfo(
+        audioIndex: 0,
+        streamIndex: 1,
+        codec: 'aac',
+        channels: 2,
+        sampleRate: 48000,
+        bitrateKbps: 128,
+      ),
+      AudioTrackInfo(
+        audioIndex: 1,
+        streamIndex: 2,
+        codec: 'aac',
+        channels: 1,
+        sampleRate: 44100,
+        bitrateKbps: 96,
+        language: 'eng',
+        title: 'Mic',
+      ),
+    ];
+    const source = MediaInfo(
+      path: 'x.mp4',
+      fileSizeBytes: 100000000,
+      durationSeconds: 60,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      videoCodec: 'h264',
+      hasAudio: true,
+      audioChannels: 2,
+      audioSampleRate: 48000,
+      sourceAudioKbps: 128,
+      audioTracks: tracks,
+    );
+    expect(source.allAudioTracks.length, 2);
+
+    // Default: only the first track is exported, matching legacy behavior.
+    final base = CompressionPlanner.create(source, 20, maxHeight: 1080);
+    expect(base.hasAudio, isTrue);
+    expect(base.audioTracks.length, 1);
+    expect(base.audioTracks.first.audioIndex, 0);
+    expect(CompressionPlanner.buildAudioFilterGraph(base), isNull);
+    expect(const VideoEdit().isDefault, isTrue);
+    expect(const VideoEdit().audioTrackState(0).muted, isFalse);
+    expect(const VideoEdit().audioTrackState(1).muted, isTrue);
+
+    // Unmute track 2 and boost it by +30 dB -> both tracks mixed.
+    const both = VideoEdit(audioTracks: [
+      AudioTrackEdit(audioIndex: 1, gainDb: 30),
+    ]);
+    final mixed = CompressionPlanner.create(
+      source,
+      20,
+      maxHeight: 1080,
+      edit: both,
+    );
+    expect(mixed.audioTracks.length, 2);
+    final mixGraph = CompressionPlanner.buildAudioFilterGraph(mixed)!;
+    expect(
+      mixGraph,
+      contains(
+        '[0:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a0];',
+      ),
+    );
+    expect(
+      mixGraph,
+      contains(
+        '[0:a:1]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=30dB[a1];',
+      ),
+    );
+    expect(
+      mixGraph,
+      contains(
+        '[a0][a1]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[aout]',
+      ),
+    );
+
+    // Solo makes track 2 the only audible track, with a single-track gain.
+    const soloEdit = VideoEdit(audioTracks: [
+      AudioTrackEdit(
+        audioIndex: 1,
+        muted: false,
+        solo: true,
+        gainDb: -6.5,
+      ),
+    ]);
+    final solo = CompressionPlanner.create(
+      source,
+      20,
+      maxHeight: 1080,
+      edit: soloEdit,
+    );
+    expect(solo.audioTracks.length, 1);
+    expect(solo.audioTracks.first.audioIndex, 1);
+    expect(
+      CompressionPlanner.buildAudioFilterGraph(solo),
+      '[0:a:1]volume=-6.5dB[aout]',
+    );
+
+    // Muting the first track with the second still implicitly muted leaves no
+    // audio; the video bitrate gets the unused audio budget.
+    const mutedEdit = VideoEdit(audioTracks: [
+      AudioTrackEdit(audioIndex: 0, muted: true),
+    ]);
+    final muted = CompressionPlanner.create(
+      source,
+      20,
+      maxHeight: 1080,
+      edit: mutedEdit,
+    );
+    expect(muted.hasAudio, isFalse);
+    expect(muted.audioTracks, isEmpty);
+    expect(muted.audioKbps, 0);
+    expect(muted.videoKbps, greaterThan(base.videoKbps));
+
+    // Editing gain on the default-muted second track stores the override and
+    // keeps that track excluded until it is unmuted.
+    final mutedSecond = const VideoEdit().withAudioTrack(
+      const AudioTrackEdit(audioIndex: 1, muted: true, gainDb: 12),
+    );
+    expect(mutedSecond.audioTrackState(1).muted, isTrue);
+    expect(mutedSecond.audioTrackState(1).gainDb, 12);
+    expect(mutedSecond.isDefault, isFalse);
+    final cleared = mutedSecond.withAudioTrack(
+      const AudioTrackEdit(audioIndex: 1, muted: true),
+    );
+    expect(cleared.isDefault, isTrue);
+  });
+
   test('canvas extension clamps inside source when disabled', () {
     const edit = VideoEdit(
       cropLeft: -0.2,

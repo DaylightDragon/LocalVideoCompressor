@@ -117,6 +117,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   Timer? _startTimeout;
   double _playhead = 0;
   bool _abMode = false;
+  int _sideTab = 0;
+  String? _appliedPreviewTrackKey;
+  double _appliedPreviewGainDb = 0;
 
   Uint8List? _previewBytes;
   double _displayedFrameTime = -1;
@@ -184,6 +187,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _playerSubs.add(_player.stream.buffering.listen(_onPlayerBuffering));
     _playerSubs.add(_player.stream.completed.listen(_onPlayerCompleted));
     _playerSubs.add(_player.stream.error.listen(_onPlayerError));
+    _playerSubs.add(_player.stream.tracks.listen(_onPlayerTracks));
     unawaited(_fetchPreview(_playhead));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _editorFocus.requestFocus();
@@ -459,6 +463,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
           },
         );
         _mediaOpened = true;
+        unawaited(_applyPreviewAudio());
       } finally {
         await durationSub?.cancel();
         _openFuture = null;
@@ -849,10 +854,12 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _applyEdit(VideoEdit next) {
+    final audioChanged = !identical(_edit.audioTracks, next.audioTracks);
     setState(() {
       _edit = next;
     });
     widget.controller.setEdit(widget.path, next);
+    if (audioChanged) unawaited(_applyPreviewAudio());
   }
 
   void _setTrimRange(double start, double end) {
@@ -1167,6 +1174,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     setState(() {
       _edit = VideoEdit.empty;
     });
+    unawaited(_applyPreviewAudio());
   }
 
   void _resetAllEdits() {
@@ -1174,6 +1182,107 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     setState(() {
       _edit = VideoEdit.empty;
     });
+    unawaited(_applyPreviewAudio());
+  }
+
+  // ---- Audio tracks -------------------------------------------------------
+
+  void _toggleAudioMute(int audioIndex) {
+    final current = _edit.audioTrackState(audioIndex);
+    _applyEdit(_edit.withAudioTrack(current.copyWith(muted: !current.muted)));
+  }
+
+  void _toggleAudioSolo(int audioIndex) {
+    final current = _edit.audioTrackState(audioIndex);
+    final enabling = !current.solo;
+    var next = _edit;
+    for (final track in _edit.audioTracks) {
+      if (track.solo) next = next.withAudioTrack(track.copyWith(solo: false));
+    }
+    if (enabling) {
+      next = next.withAudioTrack(current.copyWith(solo: true, muted: false));
+    } else {
+      next = next.withAudioTrack(current.copyWith(solo: false));
+    }
+    _applyEdit(next);
+  }
+
+  void _setAudioGain(int audioIndex, double gainDb) {
+    final current = _edit.audioTrackState(audioIndex);
+    final clamped = gainDb.clamp(kMinAudioGainDb, kMaxAudioGainDb).toDouble();
+    if ((current.gainDb - clamped).abs() < 0.0005) return;
+    _applyEdit(_edit.withAudioTrack(current.copyWith(gainDb: clamped)));
+  }
+
+  void _resetAudioTracks() {
+    if (!_edit.hasAudioEdit) return;
+    _applyEdit(_edit.copyWith(audioTracks: const []));
+  }
+
+  void _onPlayerTracks(Tracks _) {
+    // open()/reload may reset mpv's aid/af properties, so re-apply them.
+    _appliedPreviewTrackKey = null;
+    unawaited(_applyPreviewAudio());
+  }
+
+  /// Best-effort preview sync: mpv plays one audio track at a time, so it
+  /// auditions the first audible (or soloed) track and applies its gain via
+  /// the audio filter property. The exported file mixes all audible tracks.
+  Future<void> _applyPreviewAudio() async {
+    if (!mounted) return;
+    final infoTracks = widget.media.allAudioTracks;
+    final audible = <AudioTrackInfo>[];
+    for (final track in infoTracks) {
+      if (_edit.isAudioTrackAudible(track.audioIndex)) audible.add(track);
+    }
+    final mpvTracks = _player.state.tracks.audio;
+    var trackKey = 'none';
+    AudioTrack? target;
+    if (audible.isNotEmpty) {
+      final audioIndex = audible.first.audioIndex;
+      if (audioIndex >= 0 && audioIndex < mpvTracks.length) {
+        target = mpvTracks[audioIndex];
+        trackKey = 'track:${target.id}';
+      } else {
+        trackKey = 'pending:$audioIndex';
+      }
+    }
+    if (!trackKey.startsWith('pending:') && trackKey != _appliedPreviewTrackKey) {
+      _appliedPreviewTrackKey = trackKey;
+      try {
+        if (audible.isEmpty) {
+          await _player.setAudioTrack(AudioTrack.no());
+        } else if (target != null) {
+          await _player.setAudioTrack(target);
+        }
+      } catch (error) {
+        widget.controller.log.error('preview audio track selection failed', error);
+      }
+    }
+    final gain = audible.isEmpty
+        ? 0.0
+        : _edit
+            .audioTrackState(audible.first.audioIndex)
+            .gainDb
+            .clamp(kMinAudioGainDb, kMaxAudioGainDb)
+            .toDouble();
+    if ((gain - _appliedPreviewGainDb).abs() > 0.0005) {
+      _appliedPreviewGainDb = gain;
+      try {
+        final platform = _player.platform;
+        if (platform != null) {
+          final gainText = (gain - gain.roundToDouble()).abs() < 0.05
+              ? gain.round().toString()
+              : gain.toStringAsFixed(1);
+          await (platform as dynamic).setProperty(
+            'af',
+            gain.abs() < 0.0005 ? '' : 'volume=${gainText}dB',
+          );
+        }
+      } catch (error) {
+        widget.controller.log.error('preview audio gain update failed', error);
+      }
+    }
   }
 
   // ---- Crop dragging ------------------------------------------------------
@@ -1682,7 +1791,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         children: [
                           Expanded(child: _buildPreviewPane()),
                           const SizedBox(width: 12),
-                          SizedBox(width: 252, child: _buildSidePanel()),
+                          SizedBox(width: 292, child: _buildSidePanel()),
                         ],
                       ),
                     ),
@@ -2766,7 +2875,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildSidePanel({bool scrollable = true}) {
+  Widget _buildFrameTabContent() {
     final media = widget.media;
     final crop = _edit.cropPixels(media.width, media.height);
     final cropSummary = _edit.hasCrop
@@ -2906,10 +3015,536 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
             ),
       ],
     );
+    return content;
+  }
+
+  Widget _buildSidePanel({bool scrollable = true}) {
+    final body = _sideTab == 0
+        ? _buildFrameTabContent()
+        : _buildAudioTabContent();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bounded = constraints.hasBoundedHeight;
+        return Container(
+          decoration: cardDecoration(radius: 4, elevated: true),
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            crossAxisAlignment:
+                bounded ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+                  child: scrollable
+                      ? SingleChildScrollView(child: body)
+                      : body,
+                ),
+              ),
+              Container(
+                width: 32,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFF5F7FA),
+                  border: Border(left: BorderSide(color: ClipColors.divider)),
+                ),
+                padding: const EdgeInsets.fromLTRB(3, 8, 3, 8),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _SideTabButton(
+                        icon: Icons.crop_rounded,
+                        tooltip: S.editTabFrameTooltip,
+                        selected: _sideTab == 0,
+                        onTap: () => setState(() => _sideTab = 0),
+                      ),
+                      const SizedBox(height: 4),
+                      _SideTabButton(
+                        icon: Icons.graphic_eq_rounded,
+                        tooltip: S.editTabAudioTooltip,
+                        selected: _sideTab == 1,
+                        showDot: _edit.hasAudioEdit,
+                        onTap: () => setState(() => _sideTab = 1),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAudioTabContent() {
+    const titleStyle = TextStyle(
+      fontSize: 12.8,
+      fontWeight: FontWeight.w800,
+      color: ClipColors.text,
+      height: 1.1,
+    );
+    const hintStyle = TextStyle(
+      fontSize: 10.2,
+      fontWeight: FontWeight.w500,
+      color: ClipColors.muted,
+      height: 1.3,
+    );
+    final tracks = widget.media.allAudioTracks;
+    if (tracks.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            S.editAudioTitle,
+            style: titleStyle,
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: ClipColors.field,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: ClipColors.divider),
+            ),
+            child: Text(
+              S.editAudioNoTracks,
+              style: const TextStyle(
+                fontSize: 11.2,
+                color: ClipColors.textSecondary,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    var audibleCount = 0;
+    for (final track in tracks) {
+      if (_edit.isAudioTrackAudible(track.audioIndex)) audibleCount++;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                S.editAudioTitle,
+                style: titleStyle,
+              ),
+            ),
+            if (_edit.hasAudioEdit)
+              IconAction(
+                icon: Icons.restart_alt_rounded,
+                tooltip: S.editAudioReset,
+                size: 28,
+                iconSize: 16,
+                onPressed: _resetAudioTracks,
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          S.editAudioMixSummary(audibleCount, tracks.length),
+          style: const TextStyle(
+            fontSize: 10.6,
+            fontWeight: FontWeight.w700,
+            color: ClipColors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final track in tracks)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _buildAudioTrackCard(track),
+          ),
+        const SizedBox(height: 2),
+        Text(S.editAudioHint, style: hintStyle),
+        if (tracks.length > 1) ...[
+          const SizedBox(height: 6),
+          Text(S.editAudioDefaultHint, style: hintStyle),
+        ],
+        const SizedBox(height: 6),
+        Text(S.editAudioPreviewHint, style: hintStyle),
+      ],
+    );
+  }
+
+  Widget _buildAudioTrackCard(AudioTrackInfo track) {
+    final state = _edit.audioTrackState(track.audioIndex);
+    final audible = _edit.isAudioTrackAudible(track.audioIndex);
+    final meta = <String>[
+      if (track.codec.trim().isNotEmpty) track.codec.trim().toUpperCase(),
+      if (track.channels > 0) '${track.channels} ch',
+      if (track.sampleRate > 0)
+        '${(track.sampleRate / 1000).toStringAsFixed(track.sampleRate % 1000 == 0 ? 0 : 1)} kHz',
+      if (track.bitrateKbps > 0) '${track.bitrateKbps} kbps',
+      if (track.displayLabel.isNotEmpty) track.displayLabel,
+    ].join(' · ');
     return Container(
-      decoration: cardDecoration(radius: 4, elevated: true),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      child: scrollable ? SingleChildScrollView(child: content) : content,
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      decoration: BoxDecoration(
+        color: state.solo ? ClipColors.accentSoft : Colors.white,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: state.solo ? ClipColors.accentBorder : ClipColors.divider,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: audible
+                        ? const Color(0xFF22A06B)
+                        : const Color(0xFFB8C0CC),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      S.editAudioTrackTitle(track.audioIndex + 1),
+                      style: TextStyle(
+                        fontSize: 11.4,
+                        fontWeight: FontWeight.w800,
+                        color: audible ? ClipColors.text : ClipColors.muted,
+                        height: 1.15,
+                      ),
+                    ),
+                    if (meta.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        meta,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 9.4,
+                          fontWeight: FontWeight.w500,
+                          color: ClipColors.muted,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              _MsToggleButton(
+                label: 'M',
+                active: state.muted,
+                tooltip: state.muted ? S.editAudioMuteOff : S.editAudioMuteOn,
+                activeBackground: const Color(0xFFFFE8E8),
+                activeForeground: const Color(0xFFB42318),
+                activeBorder: const Color(0xFFF1A7A7),
+                onTap: () => _toggleAudioMute(track.audioIndex),
+              ),
+              const SizedBox(width: 4),
+              _MsToggleButton(
+                label: 'S',
+                active: state.solo,
+                tooltip: state.solo ? S.editAudioSoloOff : S.editAudioSoloOn,
+                onTap: () => _toggleAudioSolo(track.audioIndex),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Text(
+                S.editAudioGain,
+                style: const TextStyle(
+                  fontSize: 9.6,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.muted,
+                ),
+              ),
+              const Spacer(),
+              _AudioGainField(
+                value: state.gainDb,
+                onChanged: (v) => _setAudioGain(track.audioIndex, v),
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 26,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2.5,
+                activeTrackColor: ClipColors.accent,
+                inactiveTrackColor: ClipColors.border,
+                thumbColor: ClipColors.accent,
+                overlayColor: ClipColors.accent.withValues(alpha: 0.12),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 9),
+                trackShape: const RectangularSliderTrackShape(),
+              ),
+              child: Slider(
+                value: state.gainDb
+                    .clamp(kMinAudioGainDb, kMaxAudioGainDb)
+                    .toDouble(),
+                min: kMinAudioGainDb,
+                max: kMaxAudioGainDb,
+                divisions: 240,
+                onChanged: (v) => _setAudioGain(track.audioIndex, v),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SideTabButton extends StatelessWidget {
+  const _SideTabButton({
+    required this.icon,
+    required this.tooltip,
+    required this.selected,
+    required this.onTap,
+    this.showDot = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool showDot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Material(
+        color: selected ? ClipColors.accentSoft : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(3),
+          side: BorderSide(
+            color: selected ? ClipColors.accentBorder : Colors.transparent,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            width: 26,
+            height: 28,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected ? ClipColors.accentDark : ClipColors.muted,
+                ),
+                if (showDot)
+                  Positioned(
+                    right: 3,
+                    top: 3,
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: ClipColors.accent,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MsToggleButton extends StatelessWidget {
+  const _MsToggleButton({
+    required this.label,
+    required this.active,
+    required this.tooltip,
+    required this.onTap,
+    this.activeBackground = ClipColors.accentSoft,
+    this.activeForeground = ClipColors.accentDark,
+    this.activeBorder = ClipColors.accentBorder,
+  });
+
+  final String label;
+  final bool active;
+  final String tooltip;
+  final VoidCallback onTap;
+  final Color activeBackground;
+  final Color activeForeground;
+  final Color activeBorder;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Material(
+        color: active ? activeBackground : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(3),
+          side: BorderSide(color: active ? activeBorder : ClipColors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: const Color(0xFFF3F5F8),
+          child: SizedBox(
+            width: 25,
+            height: 24,
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10.6,
+                  fontWeight: FontWeight.w800,
+                  color: active ? activeForeground : ClipColors.textSecondary,
+                  height: 1,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AudioGainField extends StatefulWidget {
+  const _AudioGainField({required this.value, required this.onChanged});
+
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_AudioGainField> createState() => _AudioGainFieldState();
+}
+
+class _AudioGainFieldState extends State<_AudioGainField> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+
+  static String _format(double value) {
+    if (value.abs() < 0.05) return '0';
+    final rounded = value.roundToDouble();
+    final text = (rounded - value).abs() < 0.05
+        ? rounded.round().toString()
+        : value.toStringAsFixed(1);
+    return value > 0 ? '+$text' : text;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _format(widget.value));
+    _focusNode = FocusNode()..addListener(_onFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AudioGainField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focusNode.hasFocus &&
+        (oldWidget.value - widget.value).abs() > 0.0005) {
+      _controller.text = _format(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusChanged);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onFocusChanged() {
+    if (!_focusNode.hasFocus) _commit();
+  }
+
+  void _commit() {
+    final raw = _controller.text
+        .trim()
+        .replaceAll(',', '.')
+        .replaceAll('+', '');
+    final parsed = double.tryParse(raw);
+    if (parsed == null || parsed.isNaN || parsed.isInfinite) {
+      _controller.text = _format(widget.value);
+      return;
+    }
+    final clamped = parsed.clamp(kMinAudioGainDb, kMaxAudioGainDb).toDouble();
+    _controller.text = _format(clamped);
+    if ((clamped - widget.value).abs() >= 0.05) {
+      widget.onChanged(clamped);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: S.editAudioGain,
+      waitDuration: const Duration(milliseconds: 400),
+      child: SizedBox(
+        width: 64,
+        height: 28,
+        child: TextField(
+          controller: _controller,
+          focusNode: _focusNode,
+          textAlign: TextAlign.right,
+          keyboardType: const TextInputType.numberWithOptions(
+            signed: true,
+            decimal: true,
+          ),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9+\-.,]')),
+          ],
+          style: const TextStyle(
+            fontSize: 11.0,
+            fontWeight: FontWeight.w700,
+            color: ClipColors.text,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+            suffixText: 'dB',
+            suffixStyle: const TextStyle(
+              fontSize: 9.4,
+              fontWeight: FontWeight.w600,
+              color: ClipColors.muted,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(3),
+              borderSide: const BorderSide(color: ClipColors.border),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(3),
+              borderSide: const BorderSide(color: ClipColors.accent),
+            ),
+          ),
+          onSubmitted: (_) {
+            _commit();
+            _focusNode.unfocus();
+          },
+        ),
+      ),
     );
   }
 }

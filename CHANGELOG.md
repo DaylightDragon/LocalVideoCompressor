@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.10] - 2026-12-26
+
+### Added
+- Audio tracks editor tab in the side panel (second tab in the small icon
+  rail on the right). It lists every audio stream without a timeline and lets
+  each track be muted (**M**) or soloed (**S**, exclusive) and given a
+  per-track **Gain** in dB (-60…+60, slider + numeric field).
+- Preview plays the first audible/soloed track and applies its gain; the
+  encoded file mixes all audible tracks (with `amix normalize=0`) into one
+  stereo AAC stream. By default only the first audio track is exported, which
+  preserves the previous behavior for multi-language files; further tracks
+  can be unmuted, soloed or adjusted individually.
+- If every track is muted the output is encoded without an audio stream and
+  the unused audio bitrate goes to video.
+- Android bundled FFmpeg filters now include `volume` and `amix` for the new
+  audio mixing and gain controls.
+
 ## [1.9.9] - 2026-12-21
 
 ### Added

@@ -413,6 +413,96 @@ class CropPixels {
   final int height;
 }
 
+/// Gain range offered per audio track (decibels). Wide enough for very quiet
+/// recordings that need a large boost, while still allowing attenuation.
+const double kMinAudioGainDb = -60.0;
+const double kMaxAudioGainDb = 60.0;
+
+/// Metadata for one audio stream reported by ffprobe.
+class AudioTrackInfo {
+  const AudioTrackInfo({
+    required this.audioIndex,
+    required this.streamIndex,
+    required this.codec,
+    required this.channels,
+    required this.sampleRate,
+    this.bitrateKbps = 0,
+    this.language = '',
+    this.title = '',
+  });
+
+  /// Zero-based index among audio streams (used for FFmpeg `0:a:N`).
+  final int audioIndex;
+
+  /// Absolute stream index in the container.
+  final int streamIndex;
+  final String codec;
+  final int channels;
+  final int sampleRate;
+  final int bitrateKbps;
+  final String language;
+  final String title;
+
+  String get displayLabel {
+    final t = title.trim();
+    if (t.isNotEmpty) return t;
+    final l = language.trim();
+    if (l.isNotEmpty) return l.toUpperCase();
+    return '';
+  }
+
+  AudioTrackInfo copyWith({int? bitrateKbps}) => AudioTrackInfo(
+        audioIndex: audioIndex,
+        streamIndex: streamIndex,
+        codec: codec,
+        channels: channels,
+        sampleRate: sampleRate,
+        bitrateKbps: bitrateKbps ?? this.bitrateKbps,
+        language: language,
+        title: title,
+      );
+}
+
+/// Per-track audio settings in [VideoEdit].
+class AudioTrackEdit {
+  const AudioTrackEdit({
+    required this.audioIndex,
+    this.muted = false,
+    this.solo = false,
+    this.gainDb = 0,
+  });
+
+  final int audioIndex;
+  final bool muted;
+  final bool solo;
+  final double gainDb;
+
+  bool get isDefault => !muted && !solo && gainDb.abs() < 0.0005;
+
+  AudioTrackEdit copyWith({
+    bool? muted,
+    bool? solo,
+    double? gainDb,
+  }) =>
+      AudioTrackEdit(
+        audioIndex: audioIndex,
+        muted: muted ?? this.muted,
+        solo: solo ?? this.solo,
+        gainDb: gainDb ?? this.gainDb,
+      );
+}
+
+/// One active track in the FFmpeg audio mix.
+class AudioMixTrack {
+  const AudioMixTrack({
+    required this.audioIndex,
+    required this.gainDb,
+  });
+
+  final int audioIndex;
+  final double gainDb;
+}
+
 /// How to fill the empty canvas area when the frame extends past the video.
 enum CanvasFillType { solid, gradient, blur, ambient }
 
@@ -487,6 +577,7 @@ class VideoEdit {
     this.darken = 0.35,
     this.saturation = 1.0,
     this.backgroundZoom = 1.0,
+    this.audioTracks = const [],
   });
 
   static const VideoEdit empty = VideoEdit();
@@ -524,6 +615,9 @@ class VideoEdit {
   final double saturation;
   final double backgroundZoom;
 
+  /// Per-track audio overrides (mute/solo/gain), keyed by audio index.
+  final List<AudioTrackEdit> audioTracks;
+
   bool get hasTrim => trimStart > 0.0005 || trimEnd != null;
 
   bool get hasCrop =>
@@ -532,7 +626,40 @@ class VideoEdit {
       (cropRight - 1).abs() > 0.0005 ||
       (cropBottom - 1).abs() > 0.0005;
 
-  bool get isDefault => !hasTrim && !hasCrop && !extendCanvas;
+  bool get hasAudioEdit => audioTracks.any((t) => !t.isDefault);
+
+  bool get isDefault => !hasTrim && !hasCrop && !extendCanvas && !hasAudioEdit;
+
+  /// Effective state of an audio track. Missing overrides default to track 1
+  /// enabled and further tracks muted, preserving the historical behavior of
+  /// exporting only the first audio stream until the user changes something.
+  AudioTrackEdit audioTrackState(int audioIndex) {
+    for (final track in audioTracks) {
+      if (track.audioIndex == audioIndex) return track;
+    }
+    return AudioTrackEdit(audioIndex: audioIndex, muted: audioIndex > 0);
+  }
+
+  bool get hasSoloAudioTrack => audioTracks.any((t) => t.solo);
+
+  bool isAudioTrackAudible(int audioIndex) {
+    final state = audioTrackState(audioIndex);
+    if (hasSoloAudioTrack) return state.solo && !state.muted;
+    return !state.muted;
+  }
+
+  /// Stores [entry] (or removes it when it matches the implicit default).
+  VideoEdit withAudioTrack(AudioTrackEdit entry) {
+    final next = audioTracks
+        .where((t) => t.audioIndex != entry.audioIndex)
+        .toList(growable: true);
+    final isImplicitDefault = entry.muted == (entry.audioIndex > 0) &&
+        !entry.solo &&
+        entry.gainDb.abs() < 0.0005;
+    if (!isImplicitDefault) next.add(entry);
+    next.sort((a, b) => a.audioIndex.compareTo(b.audioIndex));
+    return copyWith(audioTracks: next);
+  }
 
   /// Resolves the export segment against the source duration.
   (double, double) trimRange(double sourceDuration) {
@@ -633,6 +760,7 @@ class VideoEdit {
     double? darken,
     double? saturation,
     double? backgroundZoom,
+    List<AudioTrackEdit>? audioTracks,
   }) {
     return VideoEdit(
       trimStart: trimStart ?? this.trimStart,
@@ -651,6 +779,7 @@ class VideoEdit {
       darken: darken ?? this.darken,
       saturation: saturation ?? this.saturation,
       backgroundZoom: backgroundZoom ?? this.backgroundZoom,
+      audioTracks: audioTracks ?? this.audioTracks,
     );
   }
 }
@@ -668,6 +797,7 @@ class MediaInfo {
     required this.audioChannels,
     required this.audioSampleRate,
     this.sourceAudioKbps = 0,
+    this.audioTracks = const [],
   });
 
   final String path;
@@ -685,6 +815,26 @@ class MediaInfo {
 
   /// Source audio bitrate in kbps (0 when ffprobe did not report it).
   final int sourceAudioKbps;
+
+  /// All audio streams reported by ffprobe, in container order.
+  final List<AudioTrackInfo> audioTracks;
+
+  /// Audio tracks with a synthetic fallback for tests/predictions that only
+  /// populate the legacy single-track fields.
+  List<AudioTrackInfo> get allAudioTracks {
+    if (audioTracks.isNotEmpty) return audioTracks;
+    if (!hasAudio) return const [];
+    return [
+      AudioTrackInfo(
+        audioIndex: 0,
+        streamIndex: 0,
+        codec: 'audio',
+        channels: audioChannels,
+        sampleRate: audioSampleRate,
+        bitrateKbps: sourceAudioKbps,
+      ),
+    ];
+  }
 }
 
 class CompressionPlan {
@@ -706,6 +856,7 @@ class CompressionPlan {
     required this.audioSourceKbps,
     required this.hasAudio,
     required this.bitsPerPixel,
+    this.audioTracks = const [],
     this.cropFilter,
     this.canvasComposition,
     this.trimmed = false,
@@ -739,6 +890,10 @@ class CompressionPlan {
 
   final bool hasAudio;
   final double bitsPerPixel;
+
+  /// Audible tracks (with gain) mixed into the single output audio stream.
+  /// Empty when there is no audio or every track is muted.
+  final List<AudioMixTrack> audioTracks;
 
   /// Source crop filter (`crop=w:h:x:y`) when a simple in-frame crop is
   /// applied, else null.

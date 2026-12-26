@@ -205,7 +205,7 @@ EOF
             --enable-encoder=libx264,aac,mjpeg \
             --enable-parser=h264,hevc,av1,vp8,vp9,mpeg4video,mpegvideo,mjpeg,aac,aac_latm,mpegaudio,opus,vorbis,flac,ac3 \
             --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata \
-            --enable-filter=scale,crop,fps,format,pad,null,setsar,setpts,aresample,aformat,anull,trim,atrim,split,overlay,gblur,eq,color,gradients \
+            --enable-filter=scale,crop,fps,format,pad,null,setsar,setpts,aresample,aformat,anull,trim,atrim,volume,amix,split,overlay,gblur,eq,color,gradients \
             --disable-doc \
             --disable-htmlpages \
             --disable-manpages \
