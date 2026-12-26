@@ -1061,6 +1061,13 @@ class AppStrings {
       _t('Соло: только эта дорожка', 'Solo: only this track');
   String get editAudioSoloOff => _t('Снять соло', 'Unsolo track');
   String get editAudioGain => _t('Усиление', 'Gain');
+  String get editAudioPeak => _t('Пик', 'Peak');
+  String get editAudioPeakAnalyzing => _t('Анализ…', 'Analyzing…');
+  String get editAudioPeakClipping => _t('перегрузка', 'clipping');
+  String editAudioPeakTooltip(String source, String gain, String result) => _t(
+        'Пик исходной дорожки (первые 45 с): $source. С усилением $gain: $result.',
+        'Source track peak (first 45 s): $source. With gain $gain: $result.',
+      );
   String get editAudioReset => _t('Сбросить звук', 'Reset audio');
   String editAudioMixSummary(int active, int total) =>
       _t('В миксе: $active из $total', 'In mix: $active of $total');

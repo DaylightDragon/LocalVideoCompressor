@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.12] - 2026-12-26
+
+### Added
+- Per-track **Peak** meter in the audio tab: FFmpeg `volumedetect` analyzes
+  the first 45 seconds of each track and draws a colored peak bar (green →
+  yellow → red) that moves with the track's Gain, shows the resulting peak in
+  dBFS and flags clipping when boosted above 0 dBFS. Results are cached.
+- Android bundled FFmpeg rebuilt with the `volumedetect` filter.
+
+### Fixed
+- Master preview volume slider no longer saturates at a fixed level when a
+  large per-track gain is active: levels above 100% are compressed smoothly
+  toward mpv's 500% limit, so moving the slider changes loudness across its
+  range while still boosting quiet tracks.
+
 ## [1.9.11] - 2026-12-26
 
 ### Fixed

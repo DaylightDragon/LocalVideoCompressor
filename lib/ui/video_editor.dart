@@ -122,6 +122,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   String _mpvTrackIdsKey = '';
   double _previewAudioGainDb = 0;
   int? _previewAudioFocusIndex;
+  final Map<int, double?> _audioPeakDb = {};
+  final Set<int> _audioPeaksLoading = {};
+  bool _audioPeaksStarted = false;
 
   Uint8List? _previewBytes;
   double _displayedFrameTime = -1;
@@ -223,9 +226,20 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
 
   Future<void> _applyPreviewVolume() async {
     final linear = math.pow(10.0, _previewAudioGainDb / 20.0).toDouble();
-    final target = (_volume * 100.0 * linear).clamp(0.0, 500.0).toDouble();
+    final raw = _volume * 100.0 * linear;
+    // mpv caps volume at 500%. With a strong gain the raw value saturates
+    // instantly, making the master slider feel like only 0% works. Compress
+    // only the part above 100% asymptotically toward 500% so the slider stays
+    // smooth while quiet tracks still get a noticeable boost.
+    double target;
+    if (raw <= 100.0) {
+      target = raw;
+    } else {
+      const knee = 400.0;
+      target = 100.0 + knee * (1.0 - math.exp(-(raw - 100.0) / knee));
+    }
     try {
-      await _player.setVolume(target);
+      await _player.setVolume(target.clamp(0.0, 500.0).toDouble());
     } catch (error) {
       widget.controller.log.error('preview volume update failed', error);
     }
@@ -1235,6 +1249,32 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _previewAudioFocusIndex = null;
     if (!_edit.hasAudioEdit) return;
     _applyEdit(_edit.copyWith(audioTracks: const []));
+  }
+
+  void _selectSideTab(int tab) {
+    if (_sideTab == tab) return;
+    setState(() {
+      _sideTab = tab;
+    });
+    if (tab == 1) unawaited(_loadAudioPeaks());
+  }
+
+  Future<void> _loadAudioPeaks() async {
+    if (_audioPeaksStarted) return;
+    _audioPeaksStarted = true;
+    for (final track in widget.media.allAudioTracks) {
+      if (!mounted) return;
+      setState(() {
+        _audioPeaksLoading.add(track.audioIndex);
+      });
+      final peak =
+          await widget.controller.audioPeakDb(widget.path, track.audioIndex);
+      if (!mounted) return;
+      setState(() {
+        _audioPeaksLoading.remove(track.audioIndex);
+        _audioPeakDb[track.audioIndex] = peak;
+      });
+    }
   }
 
   void _onPlayerTracks(Tracks tracks) {
@@ -3098,7 +3138,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         icon: Icons.crop_rounded,
                         tooltip: S.editTabFrameTooltip,
                         selected: _sideTab == 0,
-                        onTap: () => setState(() => _sideTab = 0),
+                        onTap: () => _selectSideTab(0),
                       ),
                       const SizedBox(height: 4),
                       _SideTabButton(
@@ -3106,7 +3146,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                         tooltip: S.editTabAudioTooltip,
                         selected: _sideTab == 1,
                         showDot: _edit.hasAudioEdit,
-                        onTap: () => setState(() => _sideTab = 1),
+                        onTap: () => _selectSideTab(1),
                       ),
                     ],
                   ),
@@ -3344,6 +3384,12 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
                 onChanged: (v) => _setAudioGain(track.audioIndex, v),
               ),
             ),
+          ),
+          const SizedBox(height: 2),
+          _AudioPeakMeter(
+            loading: _audioPeaksLoading.contains(track.audioIndex),
+            sourcePeakDb: _audioPeakDb[track.audioIndex],
+            gainDb: state.gainDb,
           ),
         ],
       ),
@@ -3586,6 +3632,140 @@ class _AudioGainFieldState extends State<_AudioGainField> {
             _focusNode.unfocus();
           },
         ),
+      ),
+    );
+  }
+}
+
+class _AudioPeakMeter extends StatelessWidget {
+  const _AudioPeakMeter({
+    required this.loading,
+    required this.sourcePeakDb,
+    required this.gainDb,
+  });
+
+  final bool loading;
+  final double? sourcePeakDb;
+  final double gainDb;
+
+  static String _dbText(double db, {bool forceSign = false}) {
+    final sign = forceSign && db > 0.05 ? '+' : '';
+    final abs = db.abs();
+    final text = abs >= 100 ? db.toStringAsFixed(0) : db.toStringAsFixed(1);
+    return '$sign$text dB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = sourcePeakDb;
+    final output = source == null ? null : source + gainDb;
+    final clipping = output != null && output > 0.0;
+    final norm = output == null
+        ? 0.0
+        : ((output + 60.0) / 66.0).clamp(0.0, 1.0).toDouble();
+    final String valueText;
+    if (loading) {
+      valueText = S.editAudioPeakAnalyzing;
+    } else if (output == null) {
+      valueText = '—';
+    } else {
+      valueText =
+          '${_dbText(output)}${clipping ? ' · ${S.editAudioPeakClipping}' : ''}';
+    }
+    final tooltip = source == null || output == null
+        ? S.editAudioPeak
+        : S.editAudioPeakTooltip(
+            _dbText(source),
+            _dbText(gainDb, forceSign: true),
+            _dbText(output),
+          );
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 450),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                S.editAudioPeak,
+                style: const TextStyle(
+                  fontSize: 9.4,
+                  fontWeight: FontWeight.w700,
+                  color: ClipColors.muted,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  valueText,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.4,
+                    fontWeight: FontWeight.w700,
+                    color: clipping
+                        ? const Color(0xFFB42318)
+                        : ClipColors.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Container(
+            height: 10,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: ClipColors.divider),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final w = constraints.maxWidth;
+                return Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: output == null ? 0.3 : 1.0,
+                        child: const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Color(0xFF2FB170),
+                                Color(0xFFF0B429),
+                                Color(0xFFE5484D),
+                              ],
+                              stops: [0.0, 0.72, 0.9],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (output != null && norm < 1.0)
+                      Positioned(
+                        left: w * norm,
+                        right: 0,
+                        top: 0,
+                        bottom: 0,
+                        child: const ColoredBox(color: Color(0xE8F7F9FC)),
+                      ),
+                    if (output != null)
+                      Positioned(
+                        left: (w * norm - 1).clamp(0.0, math.max(0.0, w - 2)),
+                        top: 0,
+                        bottom: 0,
+                        width: 2,
+                        child: const ColoredBox(color: Color(0xFF1C2430)),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

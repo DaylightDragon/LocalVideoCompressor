@@ -151,6 +151,7 @@ class AppController extends ChangeNotifier {
   int _scanGeneration = 0;
   int _detailsGeneration = 0;
   final Map<String, _ProbeCacheEntry> _probeCache = {};
+  final Map<String, double?> _audioPeakCache = {};
 
   // ---- Details / plan for the selected file -----------------------------
   bool detailsLoading = false;
@@ -1228,6 +1229,49 @@ class AppController extends ChangeNotifier {
       );
     } catch (error) {
       log.error('frame request failed', error);
+      return null;
+    }
+  }
+
+  /// Peak level (dBFS) of an audio track over the first 45 seconds, used for
+  /// the peak meter in the editor's audio tab. Cached per file/track.
+  Future<double?> audioPeakDb(String path, int audioIndex) async {
+    final key = '${p.normalize(path)}|$audioIndex';
+    if (_audioPeakCache.containsKey(key)) return _audioPeakCache[key];
+    try {
+      final tools = FfmpegLocator.resolve(config);
+      final result = await Process.run(tools.ffmpeg, [
+        '-hide_banner',
+        '-nostdin',
+        '-v',
+        'info',
+        '-i',
+        path,
+        '-map',
+        '0:a:$audioIndex',
+        '-vn',
+        '-sn',
+        '-dn',
+        '-t',
+        '45',
+        '-af',
+        'volumedetect',
+        '-f',
+        'null',
+        '-',
+      ]);
+      double? peak;
+      if (result.exitCode == 0) {
+        final text = '${result.stderr ?? ''}';
+        final match =
+            RegExp(r'max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB').firstMatch(text);
+        if (match != null) peak = double.tryParse(match.group(1)!);
+      }
+      _audioPeakCache[key] = peak;
+      return peak;
+    } catch (error) {
+      log.error('audio peak analysis failed: $path [$audioIndex]', error);
+      _audioPeakCache[key] = null;
       return null;
     }
   }
