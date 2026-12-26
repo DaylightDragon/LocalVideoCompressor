@@ -5,6 +5,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the project uses [Semantic Versioning](https://semver.org/):
 `MAJOR.MINOR.PATCH` (fixes and small improvements bump PATCH: `1.0.1 -> 1.0.2`).
 
+## [1.9.11] - 2026-12-26
+
+### Fixed
+- Preview audio tracks now skip media_kit/libmpv pseudo-tracks (`auto`/`no`)
+  when mapping source audio streams. Previously the second audio track mapped
+  to `no` (silence), and forced track selection could make previews much
+  quieter than before.
+- Preview gain is now applied by scaling the actual player volume
+  (`base volume × 10^(dB/20)`, capped at mpv's 500% limit) instead of an
+  unsupported `af=volume` filter, so adjusting gain in the audio tab is
+  audible in preview.
+- Preview now plays the track currently being adjusted (M/S/gain) among the
+  audible tracks, so boosting a quiet second track is heard immediately.
+- With no audio edits mpv keeps its original automatic track selection,
+  restoring the previous preview behavior.
+
 ## [1.9.10] - 2026-12-26
 
 ### Added

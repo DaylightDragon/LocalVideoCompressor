@@ -119,7 +119,9 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   bool _abMode = false;
   int _sideTab = 0;
   String? _appliedPreviewTrackKey;
-  double _appliedPreviewGainDb = 0;
+  String _mpvTrackIdsKey = '';
+  double _previewAudioGainDb = 0;
+  int? _previewAudioFocusIndex;
 
   Uint8List? _previewBytes;
   double _displayedFrameTime = -1;
@@ -173,7 +175,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     _lastWindowHiddenEpoch = widget.controller.windowHiddenEpoch;
     widget.controller.addListener(_onControllerChanged);
     _player = Player();
-    unawaited(_player.setVolume(_volume * 100));
+    unawaited(_applyPreviewVolume());
     final output = _playerOutputSize();
     _videoController = VideoController(
       _player,
@@ -219,13 +221,23 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _applyPreviewVolume() async {
+    final linear = math.pow(10.0, _previewAudioGainDb / 20.0).toDouble();
+    final target = (_volume * 100.0 * linear).clamp(0.0, 500.0).toDouble();
+    try {
+      await _player.setVolume(target);
+    } catch (error) {
+      widget.controller.log.error('preview volume update failed', error);
+    }
+  }
+
   void _onVolumeChanged(double value) {
     final clamped = value.clamp(0.0, 1.0).toDouble();
     if ((clamped - _volume).abs() >= 0.00001) {
       setState(() {
         _volume = clamped;
       });
-      unawaited(_player.setVolume(clamped * 100));
+      unawaited(_applyPreviewVolume());
     }
     _volumeSaveTimer?.cancel();
     _volumeSaveTimer = Timer(const Duration(milliseconds: 350), _persistVolume);
@@ -237,7 +249,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       setState(() {
         _volume = clamped;
       });
-      unawaited(_player.setVolume(clamped * 100));
+      unawaited(_applyPreviewVolume());
     }
     _persistVolume();
   }
@@ -508,7 +520,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
       if (!mounted || !_playing || attempt != _playbackAttempt) return;
       // Re-apply the chosen (usually quiet) volume before playback starts so
       // a new file can never blip at the player's default 100%.
-      await _player.setVolume(_volume * 100);
+      await _applyPreviewVolume();
       if (!mounted || !_playing || attempt != _playbackAttempt) return;
       _startSeekIssued = true;
       await _player.seek(Duration(microseconds: (startAt * 1e6).round()));
@@ -1173,6 +1185,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     widget.controller.resetEditFor(widget.path);
     setState(() {
       _edit = VideoEdit.empty;
+      _previewAudioFocusIndex = null;
     });
     unawaited(_applyPreviewAudio());
   }
@@ -1181,6 +1194,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     widget.controller.resetAllEdits();
     setState(() {
       _edit = VideoEdit.empty;
+      _previewAudioFocusIndex = null;
     });
     unawaited(_applyPreviewAudio());
   }
@@ -1188,11 +1202,13 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   // ---- Audio tracks -------------------------------------------------------
 
   void _toggleAudioMute(int audioIndex) {
+    _previewAudioFocusIndex = audioIndex;
     final current = _edit.audioTrackState(audioIndex);
     _applyEdit(_edit.withAudioTrack(current.copyWith(muted: !current.muted)));
   }
 
   void _toggleAudioSolo(int audioIndex) {
+    _previewAudioFocusIndex = audioIndex;
     final current = _edit.audioTrackState(audioIndex);
     final enabling = !current.solo;
     var next = _edit;
@@ -1208,6 +1224,7 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _setAudioGain(int audioIndex, double gainDb) {
+    _previewAudioFocusIndex = audioIndex;
     final current = _edit.audioTrackState(audioIndex);
     final clamped = gainDb.clamp(kMinAudioGainDb, kMaxAudioGainDb).toDouble();
     if ((current.gainDb - clamped).abs() < 0.0005) return;
@@ -1215,19 +1232,30 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
   }
 
   void _resetAudioTracks() {
+    _previewAudioFocusIndex = null;
     if (!_edit.hasAudioEdit) return;
     _applyEdit(_edit.copyWith(audioTracks: const []));
   }
 
-  void _onPlayerTracks(Tracks _) {
+  void _onPlayerTracks(Tracks tracks) {
+    // mpv's track list starts with pseudo-tracks (auto/no) and then fills in
+    // the real streams. Only re-apply when the real track set actually changed.
+    final realIds = tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .map((t) => t.id)
+        .join(',');
+    if (realIds == _mpvTrackIdsKey) return;
+    _mpvTrackIdsKey = realIds;
     // open()/reload may reset mpv's aid/af properties, so re-apply them.
     _appliedPreviewTrackKey = null;
     unawaited(_applyPreviewAudio());
   }
 
   /// Best-effort preview sync: mpv plays one audio track at a time, so it
-  /// auditions the first audible (or soloed) track and applies its gain via
-  /// the audio filter property. The exported file mixes all audible tracks.
+  /// auditions the focused audible track (or the first audible/soloed one) and
+  /// scales playback volume by its gain. The exported file mixes all audible
+  /// tracks. Without audio edits mpv keeps its automatic track selection,
+  /// preserving the original preview behavior.
   Future<void> _applyPreviewAudio() async {
     if (!mounted) return;
     final infoTracks = widget.media.allAudioTracks;
@@ -1235,54 +1263,68 @@ class _VideoEditorState extends State<VideoEditor> with WidgetsBindingObserver {
     for (final track in infoTracks) {
       if (_edit.isAudioTrackAudible(track.audioIndex)) audible.add(track);
     }
-    final mpvTracks = _player.state.tracks.audio;
-    var trackKey = 'none';
-    AudioTrack? target;
-    if (audible.isNotEmpty) {
-      final audioIndex = audible.first.audioIndex;
-      if (audioIndex >= 0 && audioIndex < mpvTracks.length) {
-        target = mpvTracks[audioIndex];
-        trackKey = 'track:${target.id}';
-      } else {
-        trackKey = 'pending:$audioIndex';
+    if (!_edit.hasAudioEdit) {
+      if (_appliedPreviewTrackKey != null &&
+          _appliedPreviewTrackKey != 'auto') {
+        try {
+          await _player.setAudioTrack(AudioTrack.auto());
+        } catch (error) {
+          widget.controller.log.error('preview audio track selection failed', error);
+        }
+      }
+      _appliedPreviewTrackKey = 'auto';
+      _previewAudioGainDb = 0;
+      await _applyPreviewVolume();
+      return;
+    }
+
+    AudioTrackInfo? selected;
+    if (_previewAudioFocusIndex != null) {
+      for (final track in audible) {
+        if (track.audioIndex == _previewAudioFocusIndex) {
+          selected = track;
+          break;
+        }
       }
     }
-    if (!trackKey.startsWith('pending:') && trackKey != _appliedPreviewTrackKey) {
-      _appliedPreviewTrackKey = trackKey;
-      try {
-        if (audible.isEmpty) {
+    if (selected == null && audible.isNotEmpty) selected = audible.first;
+
+    if (selected == null) {
+      if (_appliedPreviewTrackKey != 'none') {
+        _appliedPreviewTrackKey = 'none';
+        try {
           await _player.setAudioTrack(AudioTrack.no());
-        } else if (target != null) {
+        } catch (error) {
+          widget.controller.log.error('preview audio track selection failed', error);
+        }
+      }
+      _previewAudioGainDb = 0;
+      await _applyPreviewVolume();
+      return;
+    }
+
+    final audioIndex = selected.audioIndex;
+    final realTracks = _player.state.tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .toList();
+    if (audioIndex >= 0 && audioIndex < realTracks.length) {
+      final target = realTracks[audioIndex];
+      final trackKey = 'track:${target.id}';
+      if (trackKey != _appliedPreviewTrackKey) {
+        _appliedPreviewTrackKey = trackKey;
+        try {
           await _player.setAudioTrack(target);
+        } catch (error) {
+          widget.controller.log.error('preview audio track selection failed', error);
         }
-      } catch (error) {
-        widget.controller.log.error('preview audio track selection failed', error);
       }
     }
-    final gain = audible.isEmpty
-        ? 0.0
-        : _edit
-            .audioTrackState(audible.first.audioIndex)
-            .gainDb
-            .clamp(kMinAudioGainDb, kMaxAudioGainDb)
-            .toDouble();
-    if ((gain - _appliedPreviewGainDb).abs() > 0.0005) {
-      _appliedPreviewGainDb = gain;
-      try {
-        final platform = _player.platform;
-        if (platform != null) {
-          final gainText = (gain - gain.roundToDouble()).abs() < 0.05
-              ? gain.round().toString()
-              : gain.toStringAsFixed(1);
-          await (platform as dynamic).setProperty(
-            'af',
-            gain.abs() < 0.0005 ? '' : 'volume=${gainText}dB',
-          );
-        }
-      } catch (error) {
-        widget.controller.log.error('preview audio gain update failed', error);
-      }
-    }
+    _previewAudioGainDb = _edit
+        .audioTrackState(audioIndex)
+        .gainDb
+        .clamp(kMinAudioGainDb, kMaxAudioGainDb)
+        .toDouble();
+    await _applyPreviewVolume();
   }
 
   // ---- Crop dragging ------------------------------------------------------

@@ -1069,8 +1069,8 @@ class AppStrings {
         'M mutes a track, S makes it the only audible one. Enabled tracks are mixed into one audio stream on compression; gain is in dB.',
       );
   String get editAudioPreviewHint => _t(
-        'Предпросмотр играет первую включённую (или соло) дорожку с её gain; в итоговый файл попадают все включённые дорожки.',
-        'Preview plays the first audible (or soloed) track with its gain; the output mixes all enabled tracks.',
+        'Предпросмотр играет дорожку, которую вы сейчас настраиваете (или первую включённую/соло), с её gain; в итоговый файл попадают все включённые дорожки.',
+        'Preview plays the track you are adjusting (or the first audible/soloed track) with its gain; the output mixes all enabled tracks.',
       );
   String get editAudioDefaultHint => _t(
         'По умолчанию в экспорт идёт первая дорожка — остальные показаны заглушёнными.',
